@@ -86,9 +86,14 @@ jobs:
   # role separation is identical.
   # ───────────────────────────────────────────────────────────────────────────
   test:
-    name: Tests (real PostgreSQL)
+    name: Tests (real PostgreSQL) ${{ matrix.shard }}/4
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 20
+    strategy:
+      # One failing part must not hide what the others would have said.
+      fail-fast: false
+      matrix:
+        shard: [1, 2, 3, 4]
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
@@ -114,8 +119,36 @@ jobs:
 
       # No TEST_DATABASE_URL is set, so the harness provisions its own
       # container. This is the blocking cross-tenant isolation gate.
-      - name: Run test suites
-        run: pnpm test
+      #
+      # Not through turbo: it holds the output back until the end, so a run that
+      # hangs says nothing about where.
+      - name: Test the API
+        run: pnpm --filter @delivery/api exec vitest run --shard="$SHARD/4"
+        env:
+          NODE_ENV: test
+          SHARD: ${{ matrix.shard }}
+
+  test-apps:
+    name: Tests (sites and driver app)
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - uses: pnpm/action-setup@0ebf47130e4866e96fce0953f49152a61190b271 # v6.0.9
+
+      - uses: actions/setup-node@820762786026740c76f36085b0efc47a31fe5020 # v7.0.0
+        with:
+          node-version: ${{ env.NODE_VERSION }}
+          cache: pnpm
+
+      - name: Install dependencies
+        run: pnpm install --frozen-lockfile
+
+      - name: Test everything but the API
+        run: pnpm --filter "./apps/*" --filter "!@delivery/api" run test
         env:
           NODE_ENV: test
 
@@ -253,7 +286,8 @@ jobs:
   ci-passed:
     name: CI passed
     runs-on: ubuntu-24.04
-    needs: [static-analysis, test, secret-scan, dependency-audit, sast, images, terraform]
+    needs:
+      [static-analysis, test, test-apps, secret-scan, dependency-audit, sast, images, terraform]
     if: always()
     steps:
       - name: Fail if any required job did not succeed
