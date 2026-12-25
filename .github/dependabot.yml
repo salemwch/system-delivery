@@ -59,3 +59,9 @@ updates:
     labels: [dependencies, infra]
     commit-message:
       prefix: "chore(infra)"
+    ignore:
+      # Production is DigitalOcean managed Valkey 8 (infra/terraform/modules/
+      # database). Developing on a newer major hides what production lacks:
+      # raise both together.
+      - dependency-name: valkey/valkey
+        versions: [">=9"]

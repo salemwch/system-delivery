@@ -1,5 +1,4 @@
 import path from "node:path";
-import process from "node:process";
 
 import postgres from "postgres";
 import type { Sql, TransactionSql } from "postgres";
@@ -10,6 +9,7 @@ import {
   DEFAULT_WORKING_WEEK,
 } from "../src/modules/platform/domain/operating-defaults.js";
 import { runMigrations } from "../src/shared/database/migrator.js";
+import { env } from "./test-services.js";
 
 /**
  * Integration-test database harness.
@@ -20,10 +20,10 @@ import { runMigrations } from "../src/shared/database/migrator.js";
  * defence against cross-tenant data exposure.
  *
  * Two ways to provide that database:
- *   - TEST_DATABASE_URL / TEST_MIGRATION_DATABASE_URL set (local dev, CI service
- *     container) — use it directly. Fast.
- *   - Otherwise, start a disposable container via Testcontainers. Hermetic, and
- *     what CI uses when no service container is provided.
+ *   - TEST_DATABASE_URL / DATABASE_URL and their siblings set (local dev) — used
+ *     directly. Fast.
+ *   - Otherwise `global-setup.ts` starts one disposable container for the whole
+ *     run. Hermetic, and what CI does.
  */
 
 export interface TestDatabase {
@@ -41,68 +41,12 @@ export interface TestDatabase {
 
 const MIGRATIONS_DIR = path.resolve(import.meta.dirname, "../migrations");
 
-async function startEphemeralContainer(): Promise<{
-  appUrl: string;
-  migratorUrl: string;
-  relayUrl: string;
-  stop: () => Promise<void>;
-}> {
-  const { GenericContainer, Wait } = await import("testcontainers");
-
-  const container = await new GenericContainer(
-    "timescale/timescaledb-ha:pg18@sha256:9702ce302f55817ee9cff9d5b4f45dfe31415b7e58bdfde6b512e8dd1ee927a0",
-  )
-    .withEnvironment({
-      POSTGRES_DB: "delivery_test",
-      POSTGRES_USER: "postgres",
-      POSTGRES_PASSWORD: "postgres",
-    })
-    .withBindMounts([
-      {
-        source: path.resolve(import.meta.dirname, "../../../infra/docker/initdb"),
-        target: "/docker-entrypoint-initdb.d",
-        mode: "ro",
-      },
-    ])
-    .withExposedPorts(5432)
-    .withWaitStrategy(Wait.forLogMessage(/database system is ready to accept connections/, 2))
-    .withStartupTimeout(180_000)
-    .start();
-
-  const host = container.getHost();
-  const port = container.getMappedPort(5432);
-
-  return {
-    appUrl: `postgresql://dp_app:app_dev_password@${host}:${port}/delivery_test`,
-    migratorUrl: `postgresql://dp_migrator:migrator_dev_password@${host}:${port}/delivery_test`,
-    relayUrl: `postgresql://dp_relay:relay_dev_password@${host}:${port}/delivery_test`,
-    stop: async () => {
-      await container.stop();
-    },
-  };
-}
-
 export async function createTestDatabase(): Promise<TestDatabase> {
-  const providedApp = process.env["TEST_DATABASE_URL"] ?? process.env["DATABASE_URL"];
-  const providedMigrator =
-    process.env["TEST_MIGRATION_DATABASE_URL"] ?? process.env["MIGRATION_DATABASE_URL"];
-  const providedRelay = process.env["TEST_RELAY_DATABASE_URL"] ?? process.env["RELAY_DATABASE_URL"];
-
-  let appUrl: string;
-  let migratorUrl: string;
-  let relayUrl: string;
-  let stopContainer: (() => Promise<void>) | undefined;
-
-  if (providedApp !== undefined && providedMigrator !== undefined && providedRelay !== undefined) {
-    appUrl = providedApp;
-    migratorUrl = providedMigrator;
-    relayUrl = providedRelay;
-  } else {
-    const container = await startEphemeralContainer();
-    appUrl = container.appUrl;
-    migratorUrl = container.migratorUrl;
-    relayUrl = container.relayUrl;
-    stopContainer = container.stop;
+  const appUrl = env("TEST_DATABASE_URL") ?? env("DATABASE_URL");
+  const migratorUrl = env("TEST_MIGRATION_DATABASE_URL") ?? env("MIGRATION_DATABASE_URL");
+  const relayUrl = env("TEST_RELAY_DATABASE_URL") ?? env("RELAY_DATABASE_URL");
+  if (appUrl === undefined || migratorUrl === undefined || relayUrl === undefined) {
+    throw new Error("No test database is configured: test/global-setup.ts did not run");
   }
 
   const migrator = postgres(migratorUrl, { max: 1, onnotice: () => undefined });
@@ -122,9 +66,6 @@ export async function createTestDatabase(): Promise<TestDatabase> {
       await app.end({ timeout: 5 });
       await relay.end({ timeout: 5 });
       await migrator.end({ timeout: 5 });
-      if (stopContainer !== undefined) {
-        await stopContainer();
-      }
     },
   };
 }
@@ -259,6 +200,58 @@ async function insertOperatingDefaults(migrator: TransactionSql, tenantId: strin
       on conflict (tenant_id, service_level) do nothing
     `;
   }
+}
+
+/** An ACTIVE hub with its address: `hubs.address_id` is NOT NULL. */
+export async function seedHub(
+  migrator: Sql,
+  tenantId: string,
+  code = `H-${Math.random().toString(36).slice(2, 8)}`,
+): Promise<string> {
+  return insertedId(
+    await withTenantContext(
+      migrator,
+      tenantId,
+      (tx) => tx<{ id: string }[]>`
+        with a as (
+          insert into addresses (tenant_id, raw_input, country_code, location)
+          values (${tenantId}, 'Zone industrielle, Tunis', 'TN',
+                  ST_SetSRID(ST_MakePoint(10.18, 36.80), 4326)::geography)
+          returning id
+        )
+        insert into hubs (tenant_id, code, name, type, address_id, location, timezone)
+        select ${tenantId}, ${code}, 'Hub Tunis', 'SORTING_CENTER', a.id,
+               ST_SetSRID(ST_MakePoint(10.18, 36.80), 4326)::geography, 'Africa/Tunis'
+          from a
+        returning id`,
+    ),
+  );
+}
+
+/** An ACTIVE merchant, straight into the table: for specs not about merchants. */
+export async function seedMerchantRow(
+  migrator: Sql,
+  tenantId: string,
+  name = "Boutique",
+): Promise<string> {
+  return insertedId(
+    await withTenantContext(
+      migrator,
+      tenantId,
+      (tx) => tx<{ id: string }[]>`
+        insert into merchants (tenant_id, name, status)
+        values (${tenantId}, ${name}, 'ACTIVE')
+        returning id`,
+    ),
+  );
+}
+
+function insertedId(rows: readonly { id: string }[]): string {
+  const row = rows[0];
+  if (row === undefined) {
+    throw new Error("the seed insert returned no row");
+  }
+  return row.id;
 }
 
 /**

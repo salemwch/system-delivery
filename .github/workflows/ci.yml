@@ -106,9 +106,8 @@ jobs:
 
       # Pulled explicitly so a slow pull is attributed to this step rather than
       # counting against the test timeout.
-      - name: Pre-pull database image
-        run: |
-          docker pull timescale/timescaledb-ha:pg18@sha256:9702ce302f55817ee9cff9d5b4f45dfe31415b7e58bdfde6b512e8dd1ee927a0
+      - name: Pre-pull service images
+        run: docker compose -f infra/docker/docker-compose.yml pull --quiet postgres valkey storage
 
       - name: Build
         run: pnpm build

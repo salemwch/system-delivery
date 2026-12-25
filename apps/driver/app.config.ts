@@ -13,12 +13,14 @@ import type { ConfigContext, ExpoConfig } from "expo/config";
  * the two flags below. The permission strings are what Play review and the
  * driver read, so they say exactly when and why.
  */
+/** A build-time variable, or "" when unset. Expo types `process.env` as `any`. */
+function buildEnv(name: string): string {
+  const value: unknown = process.env[name];
+  return typeof value === "string" ? value : "";
+}
+
 /** Set per EAS environment (eas.json); the emulator's host loopback otherwise. */
-const configuredApiUrl: unknown = process.env["EXPO_PUBLIC_API_URL"];
-const apiUrl =
-  typeof configuredApiUrl === "string" && configuredApiUrl !== ""
-    ? configuredApiUrl
-    : "http://10.0.2.2:3000";
+const apiUrl = buildEnv("EXPO_PUBLIC_API_URL") || "http://10.0.2.2:3000";
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
@@ -85,10 +87,7 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
         defaultChannel: "delivery",
       },
     ],
-    [
-      "react-native-maps",
-      { googleMapsApiKey: process.env["EXPO_PUBLIC_GOOGLE_MAPS_API_KEY"] ?? "" },
-    ],
+    ["react-native-maps", { googleMapsApiKey: buildEnv("EXPO_PUBLIC_GOOGLE_MAPS_API_KEY") }],
   ],
   // Over-the-air updates are OFF until EAS Update and its signing are set up:
   // an unsigned update channel would be a way to ship code to every driver.

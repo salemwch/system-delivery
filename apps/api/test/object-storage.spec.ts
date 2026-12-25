@@ -8,7 +8,7 @@ import { createTestStorage } from "./storage.harness.js";
 import type { TestStorage } from "./storage.harness.js";
 
 /**
- * S3ObjectStorage against a real MinIO: what the signature allows, what it
+ * S3ObjectStorage against a real S3 server: what the signature allows, what it
  * refuses, and that reads are capped without buffering an oversize object.
  */
 describe("S3ObjectStorage", () => {

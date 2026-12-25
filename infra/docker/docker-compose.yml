@@ -3,6 +3,12 @@
 #
 # Images are pinned by digest so every developer and CI run gets byte-identical
 # services. Update deliberately, never implicitly (no :latest anywhere).
+#
+# ⚠️ Pin the MULTI-PLATFORM digest (`docker buildx imagetools inspect <image>`,
+# the top `Digest:` line), never the digest of one platform under it. The tests
+# once pinned the arm64 half of the Postgres image: Docker Desktop emulated it
+# and every x86 CI run failed with "container ports" timeouts. The test harness
+# now reads its images from this file, so there is one pin per service.
 
 name: delivery-platform
 
@@ -32,10 +38,11 @@ services:
       retries: 20
       start_period: 30s
 
-  # Valkey — cache, driver presence, rate limiting, BullMQ job queue,
-  # and the MVP event stream (see ADR-004).
+  # Valkey — cache, driver presence, rate limiting, and the MVP event stream
+  # (see ADR-004). Major version 8, the one production runs (managed Valkey 8,
+  # infra/terraform/modules/database).
   valkey:
-    image: valkey/valkey:9.1-alpine@sha256:ee91f7a174ac4d6a6b0685b3a60e321f0a9dbbb691f9b0e285be2ba1d1be8328
+    image: valkey/valkey:8.1-alpine@sha256:082126f460d612af52b7266ca1b20e870a2f03487c680fabd1d6c053f6d2d6b1
     container_name: dp-valkey
     restart: unless-stopped
     command:
@@ -54,43 +61,35 @@ services:
       timeout: 3s
       retries: 20
 
-  # MinIO — S3-compatible object storage for POD photos and signatures.
-  # Stands in for DigitalOcean Spaces / AWS S3. The application only ever
-  # speaks the S3 API, so swapping is a config change.
-  minio:
-    image: minio/minio:RELEASE.2025-09-07T16-13-09Z
-    container_name: dp-minio
+  # S3-compatible object storage for POD photos and signatures (ADR-006).
+  # Stands in for DigitalOcean Spaces. The application only ever speaks the S3
+  # API, so production differs by configuration alone.
+  #
+  # Objects are plain files on the volume, and a bucket is a directory: creating
+  # it here is what makes a second "create the bucket" container unnecessary.
+  # There is no anonymous access unless a bucket policy grants it.
+  storage:
+    image: ghcr.io/versity/versitygw:v1.12.0@sha256:6c597c8e9f7aa4ea25ebc1c414349949d1b385a08eac84705e1ec2a876bb8158
+    container_name: dp-storage
     restart: unless-stopped
-    command: server /data --console-address ":9001"
+    entrypoint: ["/bin/sh", "-c"]
+    command:
+      - mkdir -p "/data/$$BUCKET" && exec versitygw posix /data
     environment:
-      MINIO_ROOT_USER: ${MINIO_ROOT_USER:-minioadmin}
-      MINIO_ROOT_PASSWORD: ${MINIO_ROOT_PASSWORD:-minioadmin}
+      BUCKET: ${S3_BUCKET:-delivery-pod}
+      ROOT_ACCESS_KEY: ${S3_ACCESS_KEY_ID:-delivery-dev}
+      ROOT_SECRET_KEY: ${S3_SECRET_ACCESS_KEY:-delivery-dev-secret}
+      VGW_REGION: ${S3_REGION:-us-east-1}
+      VGW_HEALTH: /health
     ports:
-      - "127.0.0.1:${MINIO_PORT:-9000}:9000"
-      - "127.0.0.1:${MINIO_CONSOLE_PORT:-9001}:9001"
+      - "127.0.0.1:${STORAGE_PORT:-9000}:7070"
     volumes:
-      - minio-data:/data
+      - storage-data:/data
     healthcheck:
-      test: ["CMD", "mc", "ready", "local"]
+      test: ["CMD", "wget", "-qO-", "http://127.0.0.1:7070/health"]
       interval: 5s
       timeout: 5s
       retries: 20
-
-  # Creates the POD bucket on first start so the app never has to.
-  minio-init:
-    image: minio/mc:RELEASE.2025-08-13T08-35-41Z
-    container_name: dp-minio-init
-    depends_on:
-      minio:
-        condition: service_healthy
-    entrypoint: >
-      /bin/sh -c "
-      mc alias set local http://minio:9000 ${MINIO_ROOT_USER:-minioadmin} ${MINIO_ROOT_PASSWORD:-minioadmin} &&
-      mc mb --ignore-existing local/${S3_BUCKET:-delivery-pod} &&
-      mc anonymous set none local/${S3_BUCKET:-delivery-pod} &&
-      echo 'MinIO bucket ready'
-      "
-    restart: "no"
 
   # OSRM — road-network routing and distance matrices.
   # Disabled by default: it needs a preprocessed Maghreb OSM extract, which is
@@ -159,4 +158,4 @@ volumes:
   postgres-data:
   nominatim-data:
   valkey-data:
-  minio-data:
+  storage-data:
