@@ -1,9 +1,6 @@
-import { createHmac } from "node:crypto";
-
 import { Injectable } from "@nestjs/common";
 import { asc, eq } from "drizzle-orm";
 
-import { AppConfigService } from "../../../shared/config/index.js";
 import { DatabaseService, TenantContext } from "../../../shared/database/index.js";
 import type { TenantId } from "../../../shared/database/index.js";
 import { NotFoundError } from "../../../shared/errors/index.js";
@@ -28,8 +25,8 @@ const STATUS_LABELS: Record<string, Record<string, string>> = {
 const VISIBLE_EVENT_TYPES = new Set([
   "created",
   "picked_up",
-  "at_hub",
-  "in_transit",
+  "arrived_at_hub",
+  "departed",
   "out_for_delivery",
   "delivered",
   "delivery_failed",
@@ -62,53 +59,10 @@ export interface PublicTrackingView {
 
 @Injectable()
 export class TrackingService {
-  private readonly secret: string;
-  private readonly ttlDays: number;
-
   constructor(
     private readonly database: DatabaseService,
     private readonly currency: CurrencyService,
-    config: AppConfigService,
-  ) {
-    this.secret = config.get("TRACKING_TOKEN_SECRET");
-    this.ttlDays = config.get("TRACKING_TOKEN_TTL_DAYS");
-  }
-
-  generateToken(tenantId: string, trackingNumber: string): string {
-    const expiresAt = Date.now() + this.ttlDays * 86_400_000;
-    const payload = `${tenantId}:${trackingNumber}:${expiresAt}`;
-    const signature = createHmac("sha256", this.secret).update(payload).digest("base64url");
-    return `${Buffer.from(payload).toString("base64url")}.${signature}`;
-  }
-
-  verifyToken(token: string): { tenantId: string; trackingNumber: string } | null {
-    const dotIndex = token.indexOf(".");
-    if (dotIndex === -1) return null;
-
-    const payloadB64 = token.slice(0, dotIndex);
-    const signature = token.slice(dotIndex + 1);
-
-    let payload: string;
-    try {
-      payload = Buffer.from(payloadB64, "base64url").toString("utf8");
-    } catch {
-      return null;
-    }
-
-    const expected = createHmac("sha256", this.secret).update(payload).digest("base64url");
-    if (signature !== expected) return null;
-
-    const parts = payload.split(":");
-    if (parts.length !== 3) return null;
-    const tenantId = parts[0];
-    const trackingNumber = parts[1];
-    const expiresAt = Number(parts[2]);
-    if (tenantId === undefined || trackingNumber === undefined || Number.isNaN(expiresAt))
-      return null;
-    if (Date.now() > expiresAt) return null;
-
-    return { tenantId, trackingNumber };
-  }
+  ) {}
 
   async getPublicTracking(tenantId: TenantId, trackingNumber: string): Promise<PublicTrackingView> {
     return TenantContext.run({ tenantId, actorType: "system" }, () =>

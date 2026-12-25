@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
@@ -16,12 +17,6 @@ import { toLocale } from "./i18n";
  * unmistakable rather than burying it in a checkbox label, because a note the
  * author believes is private and is not is the worst possible outcome here.
  */
-
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
-}
 
 const CATEGORIES = ["BILLING", "PICKUP", "DELIVERY", "ACCOUNT", "TECHNICAL", "OTHER"] as const;
 const STATUSES = ["OPEN", "PENDING_MERCHANT", "RESOLVED", "CLOSED"] as const;

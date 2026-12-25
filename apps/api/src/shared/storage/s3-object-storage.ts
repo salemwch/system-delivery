@@ -23,7 +23,7 @@ const BREAKER_THRESHOLD = 3;
 const BREAKER_COOLDOWN_MS = 30_000;
 
 /**
- * S3-compatible object storage over native `fetch` (MinIO, DigitalOcean
+ * S3-compatible object storage over native `fetch` (VersityGW, DigitalOcean
  * Spaces, AWS S3). Server-side reads are presigned too, so there is exactly one
  * signing path to get right (sigv4.ts) and no credential in any header.
  *

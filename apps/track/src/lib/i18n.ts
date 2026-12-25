@@ -30,6 +30,8 @@ interface Messages {
   readonly title: string;
   readonly trackingNumber: string;
   readonly estimatedArrival: string;
+  /** Stands in front of a date: the parcel is promised by then. */
+  readonly before: string;
   readonly recipient: string;
   readonly toPay: string;
   readonly cash: string;
@@ -48,6 +50,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     title: "Suivi de colis",
     trackingNumber: "N° de suivi",
     estimatedArrival: "Arrivée estimée",
+    before: "Avant le",
     recipient: "Destinataire",
     toPay: "À payer",
     cash: "Espèces",
@@ -66,6 +69,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     title: "تتبع الطرد",
     trackingNumber: "رقم التتبع",
     estimatedArrival: "الوصول المتوقع",
+    before: "قبل",
     recipient: "المرسل إليه",
     toPay: "المبلغ المطلوب",
     cash: "نقدا",
@@ -82,6 +86,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     title: "Parcel tracking",
     trackingNumber: "Tracking no.",
     estimatedArrival: "Estimated arrival",
+    before: "Before",
     recipient: "Recipient",
     toPay: "To pay",
     cash: "Cash",
@@ -101,8 +106,8 @@ export const TIMELINE_LABELS: Readonly<Record<Locale, Readonly<Record<string, st
   fr: {
     CREATED: "Commande créée",
     PICKED_UP: "Colis collecté",
-    AT_HUB: "Au centre de tri",
-    IN_TRANSIT: "En transit",
+    ARRIVED_AT_HUB: "Au centre de tri",
+    DEPARTED: "En transit",
     OUT_FOR_DELIVERY: "En cours de livraison",
     DELIVERED: "Livré",
     DELIVERY_FAILED: "Tentative échouée",
@@ -113,8 +118,8 @@ export const TIMELINE_LABELS: Readonly<Record<Locale, Readonly<Record<string, st
   ar: {
     CREATED: "تم إنشاء الطلب",
     PICKED_UP: "تم استلام الطرد",
-    AT_HUB: "في مركز الفرز",
-    IN_TRANSIT: "في الطريق",
+    ARRIVED_AT_HUB: "في مركز الفرز",
+    DEPARTED: "في الطريق",
     OUT_FOR_DELIVERY: "قيد التوصيل",
     DELIVERED: "تم التسليم",
     DELIVERY_FAILED: "محاولة فاشلة",
@@ -125,8 +130,8 @@ export const TIMELINE_LABELS: Readonly<Record<Locale, Readonly<Record<string, st
   en: {
     CREATED: "Order created",
     PICKED_UP: "Parcel collected",
-    AT_HUB: "At sorting hub",
-    IN_TRANSIT: "In transit",
+    ARRIVED_AT_HUB: "At sorting hub",
+    DEPARTED: "In transit",
     OUT_FOR_DELIVERY: "Out for delivery",
     DELIVERED: "Delivered",
     DELIVERY_FAILED: "Attempt failed",

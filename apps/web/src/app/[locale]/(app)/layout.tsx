@@ -6,8 +6,8 @@ import { signOut } from "@/lib/actions";
 import { courierName } from "@/lib/api";
 import { fetchWorkload } from "@/lib/queries";
 import { MESSAGES, toLocale } from "@/lib/i18n";
-import { NAV_GATES } from "@/lib/permissions";
-import { hasPermission, readSession } from "@/lib/session";
+import { NAV_GATES, mayOpen } from "@/lib/permissions";
+import { readSession } from "@/lib/session";
 
 export default async function AppLayout({
   children,
@@ -41,6 +41,7 @@ export default async function AppLayout({
           corrections: workload.addressCorrections,
           support: workload.support,
           inventory: workload.lowStock,
+          finance: workload.remittances,
         };
   const base = `/${locale}`;
 
@@ -55,6 +56,7 @@ export default async function AppLayout({
     fleet: "⊟",
     network: "◉",
     merchants: "◧",
+    recipients: "◍",
     applications: "✚",
     pickups: "◨",
     custody: "⊡",
@@ -71,8 +73,8 @@ export default async function AppLayout({
 
   const items: NavItem[] = [];
 
-  for (const [key, permission] of Object.entries(NAV_GATES)) {
-    if (permission !== null && !hasPermission(session, permission)) {
+  for (const [key, gate] of Object.entries(NAV_GATES)) {
+    if (!mayOpen(session.permissions, gate)) {
       continue;
     }
     const label = messages[key as keyof typeof messages];

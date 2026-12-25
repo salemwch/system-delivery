@@ -1,4 +1,4 @@
-import { randomBytes } from "node:crypto";
+import { randomBytes, randomUUID } from "node:crypto";
 
 import { Injectable } from "@nestjs/common";
 import { and, desc, eq, inArray, isNull, lt, sql } from "drizzle-orm";
@@ -17,13 +17,14 @@ import { parseWithZod } from "../../../shared/http/index.js";
 import { MFA_REQUIRED_ROLES, isRole } from "../domain/permissions.js";
 import type { Role } from "../domain/permissions.js";
 import {
+  changeRolesSchema,
   createMerchantLoginSchema,
   createUserSchema,
   listUsersQuerySchema,
   resetPasswordSchema,
   updateUserSchema,
 } from "../domain/dtos.js";
-import type { ListUsersQuery } from "../domain/dtos.js";
+import type { ListUsersQuery, UpdateUserInput } from "../domain/dtos.js";
 import { refreshTokens, userRoles, users } from "../domain/schema.js";
 import { PasswordService } from "./password.service.js";
 
@@ -156,83 +157,162 @@ export class UserService {
     }
     const passwordHash = await this.passwords.hash(plaintext);
 
-    // MFA-required roles must carry the flag or they can never authenticate
-    // (the check is fail-closed). No TOTP enrolment flow exists yet, so this
-    // mirrors ProvisioningService; when enrolment ships, both become a real
-    // enrolment challenge instead.
-    const mfaEnabled = dto.roles.some((role) => MFA_REQUIRED_ROLES.has(role));
-
     try {
-      const user = await this.database.withTenant(async (tx) => {
-        const tenantId = TenantContext.requireTenantId();
-
-        const inserted = await tx
-          .insert(users)
-          .values({
-            tenantId,
-            email: dto.email,
-            passwordHash,
-            fullName: dto.fullName,
-            ...(dto.phone === undefined ? {} : { phone: dto.phone }),
-            locale: dto.locale ?? "fr",
-            // Created with a usable password in hand, so ACTIVE rather than the
-            // INVITED default, which belongs to an invite flow that does not
-            // exist. An INVITED user cannot log in.
-            status: "ACTIVE",
-            mfaEnabled,
-            ...(dto.hubScope === undefined ? {} : { hubScope: [...dto.hubScope] }),
-            ...(dto.merchantId === undefined ? {} : { merchantId: dto.merchantId }),
-          })
-          .returning({ id: users.id });
-
-        const row = inserted[0];
-        if (row === undefined) {
-          throw new Error("User insert returned no row");
-        }
-
-        await tx
-          .insert(userRoles)
-          .values(dto.roles.map((role) => ({ tenantId, userId: row.id, role })));
-
-        await this.outbox.publish(tx, {
-          eventType: "user.created",
-          aggregateType: "user",
-          aggregateId: row.id,
-          // No email, no name: the outbox is durable storage that fans out to
-          // consumers with no need for PII to react to this fact.
-          payload: {
-            roles: dto.roles,
-            merchantId: dto.merchantId ?? null,
-            mfaEnabled,
-          },
-        });
-
-        // §10 makes role grants mandatory to audit. Minting a login is the
-        // strongest one there is — it creates access that did not exist.
-        await this.audit.record(tx, {
-          action: "user.created",
-          resourceType: "user",
-          resourceId: row.id,
-          actorLabel: dto.email,
-          changes: {
-            roles: { from: null, to: dto.roles },
-            merchantId: { from: null, to: dto.merchantId ?? null },
-            status: { from: null, to: "ACTIVE" },
-          },
-          context: {
-            mfaEnabled,
-            // WHETHER the password was chosen or generated is meaningful; the
-            // password itself never reaches this table.
-            passwordSource: dto.password === undefined ? "generated" : "supplied",
-          },
-        });
-
-        return this.loadOne(tx, row.id);
-      });
-
+      const user = await this.database.withTenant(async (tx) =>
+        this.loadOne(tx, await this.writeUser(tx, dto, passwordHash)),
+      );
       return { user, temporaryPassword: generated };
     } catch (error) {
       throw translateUserWriteError(error, dto.email);
+    }
+  }
+
+  private async writeUser(
+    tx: TenantTransaction,
+    dto: NewUserInput,
+    passwordHash: string,
+  ): Promise<string> {
+    const tenantId = TenantContext.requireTenantId();
+    // These roles cannot sign in without a second factor (fail-closed), so
+    // the first login asks them to enrol one.
+    const mfaEnabled = needsMfa(dto.roles);
+
+    const inserted = await tx
+      .insert(users)
+      .values({
+        tenantId,
+        email: dto.email,
+        passwordHash,
+        fullName: dto.fullName,
+        ...(dto.phone === undefined ? {} : { phone: dto.phone }),
+        locale: dto.locale ?? "fr",
+        // Created with a usable password in hand, so ACTIVE rather than the
+        // INVITED default, which belongs to an invite flow that does not
+        // exist. An INVITED user cannot log in.
+        status: "ACTIVE",
+        mfaEnabled,
+        ...(dto.hubScope === undefined ? {} : { hubScope: [...dto.hubScope] }),
+        ...(dto.merchantId === undefined ? {} : { merchantId: dto.merchantId }),
+      })
+      .returning({ id: users.id });
+
+    const row = inserted[0];
+    if (row === undefined) {
+      throw new Error("User insert returned no row");
+    }
+
+    await tx
+      .insert(userRoles)
+      .values(dto.roles.map((role) => ({ tenantId, userId: row.id, role })));
+
+    await this.outbox.publish(tx, {
+      eventType: "user.created",
+      aggregateType: "user",
+      aggregateId: row.id,
+      // No email, no name: the outbox is durable storage that fans out to
+      // consumers with no need for PII to react to this fact.
+      payload: {
+        roles: dto.roles,
+        merchantId: dto.merchantId ?? null,
+        mfaEnabled,
+      },
+    });
+
+    // §10 makes role grants mandatory to audit. Minting a login is the
+    // strongest one there is — it creates access that did not exist.
+    await this.audit.record(tx, {
+      action: "user.created",
+      resourceType: "user",
+      resourceId: row.id,
+      actorLabel: dto.email,
+      changes: {
+        roles: { from: null, to: dto.roles },
+        merchantId: { from: null, to: dto.merchantId ?? null },
+        status: { from: null, to: "ACTIVE" },
+      },
+      context: {
+        mfaEnabled,
+        // WHETHER the password was chosen or generated is meaningful; the
+        // password itself never reaches this table.
+        passwordSource: dto.password === undefined ? "generated" : "supplied",
+      },
+    });
+
+    return row.id;
+  }
+
+  /**
+   * Lets a driver into the app, with the phone they were registered with.
+   *
+   * Written in the caller's transaction, so an ACTIVE driver without a way in
+   * cannot exist. They sign in with a code sent to that phone: the password is
+   * random and shown to nobody, and the address is one nobody can own (RFC 6761).
+   */
+  async grantDriverAccess(
+    tx: TenantTransaction,
+    driver: {
+      readonly fullName: string;
+      readonly phone: string;
+      readonly locale: "ar" | "fr" | "en";
+    },
+  ): Promise<string> {
+    const email = `${randomUUID()}@drivers.invalid`;
+    try {
+      return await this.writeUser(
+        tx,
+        { ...driver, email, roles: ["DRIVER"] },
+        await this.passwords.hash(generatePassword()),
+      );
+    } catch (error) {
+      throw translateUserWriteError(error, email);
+    }
+  }
+
+  /**
+   * Opens or closes the app for a driver whose status changed.
+   *
+   * Someone who also works in the office keeps that login: the phone channel
+   * checks the driver record itself. Either way the sessions already open end.
+   */
+  async setDriverAccess(tx: TenantTransaction, userId: string, open: boolean): Promise<void> {
+    const { roles, status } = await this.loadOne(tx, userId);
+    if (!open) {
+      await revokeSessions(tx, userId, "DRIVER_INACTIVE");
+    }
+    const next = open ? "ACTIVE" : "DISABLED";
+    if (status === next || roles.some((role) => role !== "DRIVER")) {
+      return;
+    }
+    await tx
+      .update(users)
+      .set({ status: next, updatedAt: sql`now()` })
+      .where(eq(users.id, userId));
+    await this.audit.record(tx, {
+      action: open ? "user.enabled" : "user.disabled",
+      resourceType: "user",
+      resourceId: userId,
+      changes: { status: { from: status, to: next } },
+      context: { reason: "DRIVER_STATUS_CHANGED" },
+    });
+  }
+
+  /**
+   * Keeps the login on the driver's current number. A new number has to prove
+   * itself (docs/02 §3.3 rule 6), so every session opened with the old one ends.
+   */
+  async moveDriverPhone(tx: TenantTransaction, userId: string, phone: string): Promise<void> {
+    let moved: readonly { id: string }[];
+    try {
+      moved = await tx
+        .update(users)
+        .set({ phone, updatedAt: sql`now()` })
+        .where(and(eq(users.id, userId), sql`${users.phone} is distinct from ${phone}`))
+        .returning({ id: users.id });
+    } catch (error) {
+      throw translateUserWriteError(error, "");
+    }
+    if (moved.length > 0) {
+      await revokeSessions(tx, userId, "PHONE_CHANGED");
     }
   }
 
@@ -256,21 +336,95 @@ export class UserService {
 
   async update(id: string, input: unknown): Promise<AdminUser> {
     const dto = parseWithZod(updateUserSchema, input);
-    return this.database.withTenant(async (tx) => {
-      const updated = await tx
-        .update(users)
-        .set({
-          ...(dto.fullName === undefined ? {} : { fullName: dto.fullName }),
-          ...(dto.phone === undefined ? {} : { phone: dto.phone }),
-          ...(dto.locale === undefined ? {} : { locale: dto.locale }),
-          ...(dto.hubScope === undefined ? {} : { hubScope: [...dto.hubScope] }),
-          updatedAt: sql`now()`,
-        })
-        .where(eq(users.id, id))
-        .returning({ id: users.id });
+    try {
+      return await this.database.withTenant((tx) => this.writeProfile(tx, id, dto));
+    } catch (error) {
+      throw translateUserWriteError(error, "");
+    }
+  }
 
-      if (updated[0] === undefined) {
-        throw new NotFoundError("User");
+  private async writeProfile(
+    tx: TenantTransaction,
+    id: string,
+    dto: UpdateUserInput,
+  ): Promise<AdminUser> {
+    const updated = await tx
+      .update(users)
+      .set({
+        ...(dto.fullName === undefined ? {} : { fullName: dto.fullName }),
+        ...(dto.phone === undefined ? {} : { phone: dto.phone }),
+        ...(dto.locale === undefined ? {} : { locale: dto.locale }),
+        ...(dto.hubScope === undefined ? {} : { hubScope: [...dto.hubScope] }),
+        updatedAt: sql`now()`,
+      })
+      .where(eq(users.id, id))
+      .returning({ id: users.id });
+
+    if (updated[0] === undefined) {
+      throw new NotFoundError("User");
+    }
+    return this.loadOne(tx, id);
+  }
+
+  /**
+   * Replaces what a person may do (docs/02 §3.2 rule 5).
+   *
+   * Their open sessions end: a token carries the roles it was issued with, so
+   * without that a demoted user keeps the old ones until it expires.
+   */
+  async changeRoles(id: string, input: unknown, actingUserId: string): Promise<AdminUser> {
+    const { roles } = parseWithZod(changeRolesSchema, input);
+    return this.database.withTenant(async (tx) => {
+      const current = await this.loadOne(tx, id);
+      if (current.merchantId !== null) {
+        throw new BusinessRuleError(
+          "USER_IS_MERCHANT_LOGIN",
+          "A merchant's portal login cannot be given a staff role.",
+        );
+      }
+      const granted = roles.filter((role) => !current.roles.includes(role));
+      const revoked = current.roles.filter((role) => !roles.some((kept) => kept === role));
+      if (granted.length === 0 && revoked.length === 0) {
+        return current;
+      }
+      if (revoked.includes("OWNER")) {
+        if (id === actingUserId) {
+          throw new BusinessRuleError(
+            "USER_CANNOT_DEMOTE_SELF",
+            "You cannot take the OWNER role away from yourself.",
+          );
+        }
+        await assertNotLastActiveOwner(tx, id);
+      }
+
+      if (revoked.length > 0) {
+        await tx
+          .delete(userRoles)
+          .where(and(eq(userRoles.userId, id), inArray(userRoles.role, revoked)));
+      }
+      if (granted.length > 0) {
+        const tenantId = TenantContext.requireTenantId();
+        await tx.insert(userRoles).values(granted.map((role) => ({ tenantId, userId: id, role })));
+      }
+      await tx
+        .update(users)
+        .set({ mfaEnabled: current.mfaEnabled || needsMfa(roles), updatedAt: sql`now()` })
+        .where(eq(users.id, id));
+      await revokeSessions(tx, id, "ROLES_CHANGED");
+
+      for (const [action, changed] of [
+        ["user.role_granted", granted],
+        ["user.role_revoked", revoked],
+      ] as const) {
+        if (changed.length > 0) {
+          await this.audit.record(tx, {
+            action,
+            resourceType: "user",
+            resourceId: id,
+            changes: { roles: { from: current.roles, to: roles } },
+            context: { sessionsRevoked: true },
+          });
+        }
       }
       return this.loadOne(tx, id);
     });
@@ -503,6 +657,10 @@ export class UserService {
   }
 }
 
+function needsMfa(roles: readonly Role[]): boolean {
+  return roles.some((role) => MFA_REQUIRED_ROLES.has(role));
+}
+
 /** 24 URL-safe characters, unambiguous to read aloud over the phone. */
 function generatePassword(): string {
   return randomBytes(GENERATED_PASSWORD_BYTES).toString("base64url");
@@ -578,6 +736,9 @@ function translateUserWriteError(error: unknown, email: string): unknown {
       "USER_EMAIL_TAKEN",
       `A user with the email "${email}" already exists.`,
     );
+  }
+  if (isUniqueViolation(error, "users_tenant_phone_uq")) {
+    return new ConflictError("USER_PHONE_TAKEN", "Another account already uses this phone number.");
   }
   if (isForeignKeyViolation(error, "users_merchant_id_fkey") || isCheckViolation(error)) {
     return new NotFoundError("Merchant");

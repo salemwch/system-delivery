@@ -4,7 +4,7 @@ import { z } from "zod";
 
 import { UnauthenticatedError } from "../../../shared/errors/domain-error.js";
 import { zodBody } from "../../../shared/http/index.js";
-import { toSessionResponse } from "./session-response.js";
+import { toSessionResponse, toSessionUser } from "./session-response.js";
 import type { SessionResponse } from "./session-response.js";
 import { AuthService } from "../application/auth.service.js";
 import type { AuthResult } from "../application/auth.service.js";
@@ -188,12 +188,7 @@ export class AuthController {
   @HttpCode(HttpStatus.OK)
   @RequirePermissions("user:read")
   me(@CurrentPrincipal() principal: Principal): SessionResponse["user"] {
-    return {
-      id: principal.userId,
-      tenantId: principal.tenantId,
-      roles: principal.roles,
-      permissions: [...principal.permissions],
-    };
+    return toSessionUser(principal);
   }
 
   /**

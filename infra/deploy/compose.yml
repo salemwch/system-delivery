@@ -1,0 +1,82 @@
+# What one application droplet runs (docs/09 §4.1). `release.sh` drives it.
+#
+#   api-1, api-2   two copies, so a release restarts one while the other answers
+#   worker         outbox relay and event consumers
+#   web, merchant, track   the three sites
+#   proxy          Traefik: sends each hostname to its app
+#
+# Settings come from /etc/delivery/<name>.env (0600), written by the deploy
+# workflow. Nothing here is secret. `raw` keeps a `$` in a password a `$`.
+
+name: delivery
+
+x-service: &service
+  restart: unless-stopped
+  init: true
+  read_only: true
+  tmpfs: [/tmp]
+  cap_drop: [ALL]
+  security_opt: ["no-new-privileges:true"]
+  stop_grace_period: 30s
+  networks: [internal]
+
+x-api: &api
+  <<: *service
+  image: ${IMAGE_PREFIX}-api:${RELEASE}
+  env_file: [{ path: "${CONFIG_DIR:-/etc/delivery}/api.env", format: raw }]
+  mem_limit: 768m
+
+x-site: &site
+  <<: *service
+  mem_limit: 512m
+
+services:
+  api-1: *api
+  api-2: *api
+
+  worker:
+    <<: *api
+    command: ["node", "dist/worker.js"]
+    # No HTTP server to ask. It exits when it cannot work, and is restarted.
+    healthcheck: { disable: true }
+
+  # Run once per release, before anything new starts. It alone holds the schema
+  # owner's password.
+  migrate:
+    <<: *api
+    profiles: [release]
+    command: ["node", "dist/scripts/migrate.js"]
+    env_file: [{ path: "${CONFIG_DIR:-/etc/delivery}/migrate.env", format: raw }]
+    restart: "no"
+    healthcheck: { disable: true }
+
+  web:
+    <<: *site
+    image: ${IMAGE_PREFIX}-web:${RELEASE}
+    # Next writes its render cache here; everything else stays read-only.
+    tmpfs: [/tmp, "/app/apps/web/.next/cache:uid=1000,gid=1000"]
+    env_file: [{ path: "${CONFIG_DIR:-/etc/delivery}/web.env", format: raw }]
+
+  merchant:
+    <<: *site
+    image: ${IMAGE_PREFIX}-merchant:${RELEASE}
+    tmpfs: [/tmp, "/app/apps/merchant/.next/cache:uid=1000,gid=1000"]
+    env_file: [{ path: "${CONFIG_DIR:-/etc/delivery}/merchant.env", format: raw }]
+
+  track:
+    <<: *site
+    image: ${IMAGE_PREFIX}-track:${RELEASE}
+    tmpfs: [/tmp, "/app/apps/track/.next/cache:uid=1000,gid=1000"]
+    env_file: [{ path: "${CONFIG_DIR:-/etc/delivery}/track.env", format: raw }]
+
+  proxy:
+    <<: *service
+    image: traefik:v3.8.3@sha256:1b619d8d1a5b81c0669c88bb131d09e8fbf578f5105e6d4bc516121ef7db0a09
+    env_file: [{ path: "${CONFIG_DIR:-/etc/delivery}/proxy.env", format: raw }]
+    ports: ["${HTTP_PORT:-80}:8080"]
+    volumes: ["./traefik:/etc/traefik:ro"]
+    user: "65532:65532"
+    mem_limit: 256m
+
+networks:
+  internal:

@@ -3,26 +3,16 @@ import type { ZodError } from "zod";
 export interface FormState {
   readonly error: string | null;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  /** What happened, when it worked but not in the usual way. */
+  readonly notice?: string;
+  /**
+   * A login the server just made. It is shown once, from this answer: it is
+   * stored nowhere it could be read again, so a reload loses it for good.
+   */
+  readonly credential?: { readonly email: string; readonly password: string };
 }
 
 export const INITIAL_STATE: FormState = { error: null, fieldErrors: {} };
-
-/**
- * A form result that also carries a credential the server generated.
- *
- * Modelled separately from {@link FormState} because a credential is shown
- * EXACTLY ONCE — it lives in the action's return value and is never fetched
- * again, so it cannot be re-read by reloading the page.
- */
-export interface CredentialState extends FormState {
-  readonly credential: { readonly email: string; readonly password: string } | null;
-}
-
-export const INITIAL_CREDENTIAL_STATE: CredentialState = {
-  error: null,
-  fieldErrors: {},
-  credential: null,
-};
 
 /**
  * Flattens Zod issues to one message per field.

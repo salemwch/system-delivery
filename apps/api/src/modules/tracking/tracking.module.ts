@@ -6,13 +6,15 @@ import postgres from "postgres";
 import type { Sql } from "postgres";
 
 import { AppConfigService } from "../../shared/config/index.js";
+import { NO_TENANT_YET } from "../../shared/database/index.js";
 import { ConnectionErrorLog } from "../../shared/valkey/index.js";
 import { FleetModule } from "../fleet/index.js";
 import { IdentityModule } from "../identity/index.js";
 import { NetworkModule } from "../network/index.js";
 import { PlatformModule } from "../platform/index.js";
 import { DriverPositionController, TelemetryController } from "./api/telemetry.controller.js";
-import { RealtimeGateway } from "./realtime/realtime.gateway.js";
+import { RealtimePublishingModule } from "./realtime/realtime-publishing.module.js";
+import { RealtimeGateway, SUBSCRIBER_OPTIONS } from "./realtime/realtime.gateway.js";
 import { GeofenceMonitor } from "./telemetry/geofence-monitor.js";
 import { PresenceService } from "./telemetry/presence.service.js";
 import { TelemetryService } from "./telemetry/telemetry.service.js";
@@ -36,7 +38,7 @@ import { REALTIME_SUBSCRIBER, TELEMETRY_POSTGRES_CLIENT } from "./tracking.token
  * business logic — which is why it depends only on platform, fleet, and network.
  */
 @Module({
-  imports: [PlatformModule, IdentityModule, FleetModule, NetworkModule],
+  imports: [PlatformModule, IdentityModule, FleetModule, NetworkModule, RealtimePublishingModule],
   controllers: [TelemetryController, DriverPositionController],
   providers: [
     {
@@ -53,6 +55,7 @@ import { REALTIME_SUBSCRIBER, TELEMETRY_POSTGRES_CLIENT } from "./tracking.token
           connection: {
             application_name: `${config.get("OTEL_SERVICE_NAME")}-telemetry`,
             statement_timeout: config.get("DATABASE_STATEMENT_TIMEOUT_MS"),
+            ...NO_TENANT_YET,
           },
         }),
     },
@@ -63,7 +66,7 @@ import { REALTIME_SUBSCRIBER, TELEMETRY_POSTGRES_CLIENT } from "./tracking.token
       provide: REALTIME_SUBSCRIBER,
       inject: [AppConfigService, PinoLogger],
       useFactory: (config: AppConfigService, logger: PinoLogger): Redis => {
-        const client = new Redis(config.get("VALKEY_URL"), { maxRetriesPerRequest: null });
+        const client = new Redis(config.get("VALKEY_URL"), SUBSCRIBER_OPTIONS);
         // ⚠️ Throttled like the shared client, and named DIFFERENTLY on purpose.
         // Both connect to the same Valkey, so an outage fires both handlers at
         // once; identical `component` values would make one outage read as two.
@@ -83,7 +86,7 @@ import { REALTIME_SUBSCRIBER, TELEMETRY_POSTGRES_CLIENT } from "./tracking.token
     RealtimeGateway,
     TelemetryService,
   ],
-  exports: [TelemetryService, PresenceService, RealtimeGateway],
+  exports: [TelemetryService, PresenceService, RealtimeGateway, RealtimePublishingModule],
 })
 export class TrackingModule implements OnApplicationShutdown {
   constructor(

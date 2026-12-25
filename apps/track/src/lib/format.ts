@@ -1,4 +1,5 @@
-import type { Locale } from "./i18n.js";
+import { MESSAGES } from "./i18n";
+import type { Locale } from "./i18n";
 
 /**
  * Display formatting. Pure, so it is testable without a browser or a server.
@@ -47,14 +48,14 @@ const LOCALE_TAGS: Readonly<Record<Locale, string>> = {
 };
 
 /**
- * A date and time in the courier's own zone.
+ * Dates and times in the courier's own zone, on a 24-hour clock.
  *
  * ⚠️ `timeZone` is explicit and always passed. Rendered on the server, the
  * default would be the SERVER's zone — so a UTC container would show a Tunisian
  * recipient times an hour out, which reads as the parcel arriving before it was
  * collected.
  */
-export function formatDateTime(iso: string, locale: Locale, timeZone: string): string {
+function dateTimeFormat(locale: Locale, timeZone: string): Intl.DateTimeFormat {
   return new Intl.DateTimeFormat(LOCALE_TAGS[locale], {
     timeZone,
     hourCycle: "h23",
@@ -62,27 +63,19 @@ export function formatDateTime(iso: string, locale: Locale, timeZone: string): s
     month: "short",
     hour: "2-digit",
     minute: "2-digit",
-  }).format(new Date(iso));
+  });
 }
 
-/** Just the clock time — for the estimated-arrival window. */
-function formatTime(iso: string, locale: Locale, timeZone: string): string {
-  return new Intl.DateTimeFormat(LOCALE_TAGS[locale], {
-    timeZone,
-    // 24-hour, always. ICU gives en-GB a 12-hour clock here otherwise, so an
-    // arrival window would read "02:10 PM" in English and "14:10" in French.
-    hourCycle: "h23",
-    hour: "2-digit",
-    minute: "2-digit",
-  }).format(new Date(iso));
+export function formatDateTime(iso: string, locale: Locale, timeZone: string): string {
+  return dateTimeFormat(locale, timeZone).format(new Date(iso));
 }
 
 /**
- * The promised window as a single range, or null when there is no promise.
+ * When the parcel is promised, or null when it is not.
  *
- * Null rather than an empty range: a shipment with no SLA template has no
- * promised date (that is a real state), and printing "—" invites a recipient to
- * call and ask what it means.
+ * ⚠️ Always with its DAY. The promise is usually days away, and a bare "17:25"
+ * keeps somebody at home this afternoon for a parcel that is not collected yet.
+ * With only an end it is a deadline, and says so.
  */
 export function formatWindow(
   from: string | null,
@@ -93,8 +86,8 @@ export function formatWindow(
   if (to === null) {
     return null;
   }
-  if (from === null) {
-    return formatTime(to, locale, timeZone);
-  }
-  return `${formatTime(from, locale, timeZone)} – ${formatTime(to, locale, timeZone)}`;
+  const format = dateTimeFormat(locale, timeZone);
+  return from === null
+    ? `${MESSAGES[locale].before} ${format.format(new Date(to))}`
+    : format.formatRange(new Date(from), new Date(to));
 }

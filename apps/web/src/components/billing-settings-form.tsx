@@ -4,6 +4,10 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
+import { translate } from "@/lib/copy";
+import { FINANCE } from "@/lib/finance-copy";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { updateBillingSettings } from "@/lib/invoice-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -26,6 +30,7 @@ export function BillingSettingsForm({
   vatRateBp,
   stampDuty,
   paymentTermsDays,
+  remittanceSlaHours,
   legalName,
   taxIdentifier,
   legalAddress,
@@ -37,6 +42,7 @@ export function BillingSettingsForm({
   /** Already formatted as a decimal string by the page. */
   stampDuty: string;
   paymentTermsDays: number;
+  remittanceSlaHours: number;
   legalName: string | null;
   taxIdentifier: string | null;
   legalAddress: string | null;
@@ -44,6 +50,7 @@ export function BillingSettingsForm({
   exponent: number;
 }) {
   const messages = MESSAGES[locale];
+  const t = translate(FINANCE, locale);
   const [state, action] = useActionState(updateBillingSettings.bind(null, locale), INITIAL_STATE);
 
   return (
@@ -53,7 +60,11 @@ export function BillingSettingsForm({
     >
       <input type="hidden" name="exponent" value={exponent} />
 
-      <Field label={messages.vatRate} name="vatRate" error={state.fieldErrors["vatRate"]}>
+      <Field
+        label={messages.vatRate}
+        name="vatRate"
+        error={fieldErrorMessage(state.fieldErrors["vatRate"], locale)}
+      >
         <input
           id="vatRate"
           type="text"
@@ -70,7 +81,7 @@ export function BillingSettingsForm({
       <Field
         label={`${messages.stampDuty} (${currency})`}
         name="stampDuty"
-        error={state.fieldErrors["stampDuty"]}
+        error={fieldErrorMessage(state.fieldErrors["stampDuty"], locale)}
       >
         <input
           id="stampDuty"
@@ -86,7 +97,7 @@ export function BillingSettingsForm({
       <Field
         label={messages.paymentTerms}
         name="paymentTermsDays"
-        error={state.fieldErrors["paymentTermsDays"]}
+        error={fieldErrorMessage(state.fieldErrors["paymentTermsDays"], locale)}
       >
         <input
           id="paymentTermsDays"
@@ -100,7 +111,29 @@ export function BillingSettingsForm({
         />
       </Field>
 
-      <Field label={messages.legalName} name="legalName" error={state.fieldErrors["legalName"]}>
+      <Field
+        label={t.remittanceSla}
+        name="remittanceSlaHours"
+        hint={t.remittanceSlaHint}
+        error={fieldErrorMessage(state.fieldErrors["remittanceSlaHours"], locale)}
+      >
+        <input
+          id="remittanceSlaHours"
+          type="number"
+          name="remittanceSlaHours"
+          min={1}
+          max={720}
+          required
+          defaultValue={remittanceSlaHours}
+          className={`${INPUT_CLASS} text-end tabular-nums`}
+        />
+      </Field>
+
+      <Field
+        label={messages.legalName}
+        name="legalName"
+        error={fieldErrorMessage(state.fieldErrors["legalName"], locale)}
+      >
         <input
           id="legalName"
           name="legalName"
@@ -113,7 +146,7 @@ export function BillingSettingsForm({
       <Field
         label={messages.taxIdentifier}
         name="taxIdentifier"
-        error={state.fieldErrors["taxIdentifier"]}
+        error={fieldErrorMessage(state.fieldErrors["taxIdentifier"], locale)}
       >
         <input
           id="taxIdentifier"
@@ -127,7 +160,7 @@ export function BillingSettingsForm({
       <Field
         label={messages.legalAddress}
         name="legalAddress"
-        error={state.fieldErrors["legalAddress"]}
+        error={fieldErrorMessage(state.fieldErrors["legalAddress"], locale)}
       >
         <textarea
           id="legalAddress"
@@ -141,7 +174,7 @@ export function BillingSettingsForm({
 
       <div className="flex items-center gap-3">
         <SubmitButton label={messages.save} pendingLabel={messages.loading} />
-        <Result state={state} savedLabel={messages.save} />
+        <Refusal state={state} locale={locale} inputsExplain />
       </div>
     </form>
   );
@@ -153,30 +186,5 @@ function SubmitButton({ label, pendingLabel }: { label: string; pendingLabel: st
     <button type="submit" disabled={pending} className={BUTTON_CLASS}>
       {pending ? pendingLabel : label}
     </button>
-  );
-}
-
-/**
- * Success or failure, in place.
- *
- * The action refreshes the page rather than redirecting, so `error === null`
- * after a submit means it landed. Distinguishing "not yet submitted" from
- * "submitted successfully" would need a third state the form does not have and
- * the operator does not need: the fields already show what was saved.
- */
-function Result({
-  state,
-  savedLabel,
-}: {
-  state: { readonly error: string | null };
-  savedLabel: string;
-}) {
-  if (state.error === null) {
-    return null;
-  }
-  return (
-    <p role="alert" className="text-sm font-medium text-red-700">
-      {savedLabel} <span className="ltr-isolate font-mono">({state.error})</span>
-    </p>
   );
 }

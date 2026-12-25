@@ -236,7 +236,7 @@ export interface NewMedia {
   readonly shipmentId: string;
   readonly purpose: MediaPurpose;
   readonly uri: string;
-  readonly contentType: "image/jpeg" | "image/png";
+  readonly contentType: "image/jpeg" | "image/png" | "audio/mp4";
   readonly sizeBytes: number;
 }
 
@@ -366,6 +366,8 @@ export async function wipeFieldData(): Promise<void> {
     await tx.execute("DELETE FROM actions");
     await tx.execute("DELETE FROM media");
     await tx.execute("DELETE FROM routes");
+    // The cash is this driver's; the courier's configuration may stay.
+    await tx.execute("DELETE FROM meta WHERE key = 'field.cash'");
   });
 }
 

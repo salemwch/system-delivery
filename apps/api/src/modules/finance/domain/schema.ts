@@ -119,19 +119,68 @@ export const codRemittances = pgTable(
       .array()
       .notNull()
       .default(sql`ARRAY[]::uuid[]`),
+    idempotencyKey: text("idempotency_key"),
     varianceReason: text("variance_reason"),
     notes: text("notes"),
     submittedAt: timestamp("submitted_at", { withTimezone: true }),
     confirmedAt: timestamp("confirmed_at", { withTimezone: true }),
+    /** How a DISPUTED handover ended, and who decided it (migration 0054). */
+    resolution: text("resolution"),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedByUserId: uuid("resolved_by_user_id"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
   (table) => [
     uniqueIndex("cod_remittances_code_uq").on(table.tenantId, table.code),
+    uniqueIndex("cod_remittances_idempotency_uq")
+      .on(table.tenantId, table.idempotencyKey)
+      .where(sql`idempotency_key IS NOT NULL`),
     index("cod_remittances_driver_idx").on(table.tenantId, table.driverId, table.status),
     index("cod_remittances_hub_idx").on(table.tenantId, table.hubId, table.status),
+    index("cod_remittances_open_idx")
+      .on(table.tenantId, table.driverId)
+      .where(sql`status IN ('SUBMITTED', 'DISPUTED')`),
   ],
 );
+
+/**
+ * One COD collection and what has happened to that cash since (migration 0054).
+ *
+ * The open-item list beside the ledger: the ledger says how much is where, this
+ * says which parcels that money is. A row only ever moves forward: with the
+ * driver → handed over (`remittanceId`) → at the hub (`remittedAt`) → being paid
+ * (`settlementId`), or handed back (`reversedAt`).
+ */
+export const codCollections = pgTable(
+  "cod_collections",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`uuidv7()`),
+    tenantId: uuid("tenant_id").notNull(),
+    shipmentId: uuid("shipment_id").notNull(),
+    driverId: uuid("driver_id").notNull(),
+    merchantId: uuid("merchant_id"),
+    amountMinor: bigint("amount_minor", { mode: "bigint" }).notNull(),
+    currency: text("currency").notNull(),
+    collectedAt: timestamp("collected_at", { withTimezone: true }).notNull(),
+    ledgerTransactionId: uuid("ledger_transaction_id").notNull(),
+    remittanceId: uuid("remittance_id"),
+    remittedAt: timestamp("remitted_at", { withTimezone: true }),
+    settlementId: uuid("settlement_id"),
+    reversedAt: timestamp("reversed_at", { withTimezone: true }),
+    reversalTransactionId: uuid("reversal_transaction_id"),
+    recoverySettlementId: uuid("recovery_settlement_id"),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
+  },
+  (table) => [
+    uniqueIndex("cod_collections_shipment_uq").on(table.tenantId, table.shipmentId),
+    index("cod_collections_day_idx").on(table.tenantId, table.collectedAt),
+  ],
+);
+export type CodCollection = typeof codCollections.$inferSelect;
 
 export type LedgerAccount = typeof ledgerAccounts.$inferSelect;
 export type NewLedgerAccount = typeof ledgerAccounts.$inferInsert;
@@ -220,6 +269,8 @@ export const billingSettings = pgTable("billing_settings", {
   taxIdentifier: text("tax_identifier"),
   legalAddress: text("legal_address"),
   paymentTermsDays: integer("payment_terms_days").notNull().default(30),
+  /** How long a driver may hold collected cash before it is overdue. */
+  remittanceSlaHours: integer("remittance_sla_hours").notNull().default(24),
   createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
   updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
 });

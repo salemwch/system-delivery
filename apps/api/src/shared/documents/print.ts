@@ -16,6 +16,8 @@
  * Pure — no I/O, no framework.
  */
 
+import { formatMinorUnits } from "../money/index.js";
+
 const DOCUMENT_LOCALES = ["ar", "fr", "en"] as const;
 export type DocumentLocale = (typeof DOCUMENT_LOCALES)[number];
 
@@ -55,6 +57,24 @@ export function formatDocumentDate(
     dateStyle: "short",
     ...(withTime ? { timeStyle: "short" as const } : {}),
   }).format(at);
+}
+
+/**
+ * An amount as this document's reader writes it: "1 250,500", or "1,250.500" in English.
+ *
+ * ⚠️ The decimal mark matters more here than anywhere. TND has three decimals, so
+ * "12.500" on a French page reads as twelve thousand five hundred, and these are
+ * the pages a driver collects cash against.
+ */
+export function formatDocumentAmount(
+  amountMinor: bigint,
+  exponent: number,
+  locale: DocumentLocale,
+): string {
+  const [whole = "0", fraction] = formatMinorUnits(amountMinor, exponent).split(".");
+  const [group, mark] = locale === "en" ? [",", "."] : ["\u00a0", ","];
+  const grouped = whole.replace(/\B(?=(\d{3})+$)/gu, group);
+  return fraction === undefined ? grouped : `${grouped}${mark}${fraction}`;
 }
 
 /**

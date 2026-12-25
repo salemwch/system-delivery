@@ -219,6 +219,10 @@ Modelled from MVP even though MVP uses a single leg, because retrofitting is a s
 | `service_duration_s` | `INTEGER` | Learned per location type — a major ETA accuracy factor |
 | `locked` | `BOOLEAN` | Prevents re-optimization from reshuffling communicated stops |
 
+`routes.cancel_reason` (0055) keeps why a route was cancelled. A GIN index on `route_stops.leg_ids` finds the stop serving a leg.
+
+**`dispatch_exceptions` (0055)** holds what a dispatcher must decide. `kind` is `OFFLINE_ITEM_REFUSED` · `STOP_SKIPPED` · `PARCEL_LEFT_BEHIND` · `MANIFEST_DISCREPANCY` · `POD_FAR_FROM_ADDRESS`, with composite foreign keys to the shipment, route, manifest and driver it concerns. `UNIQUE (tenant_id, dedupe_key)` makes a redelivered event raise it once. `detail` carries codes and numbers, never a name or a phone. A driver session reaches only its own rows (an offline action refused during sync is written by it), a merchant none, and nobody may delete one.
+
 ### 4.6 `pod` — proof of delivery
 
 | Column | Type | Notes |
@@ -263,7 +267,7 @@ The design that separates a real logistics platform from a prototype.
 **Invariants enforced in-database:**
 - Every `transaction_id` group sums to zero per currency (deferred constraint or trigger).
 - `ledger_entries` is append-only — corrections are new reversing entries, never updates. Financial records that can be edited are not records.
-- `balance_minor` is reconciled by a scheduled job against the sum of entries; drift raises a P1 alert.
+- `balance_minor` is reconciled by a scheduled job against the sum of entries; drift raises a P1 alert (`BooksCheckService`, every night: `nightly.alert` with rule `ledger.balance_drift`).
 
 Example — driver collects 500.00 MAD COD:
 `DEBIT driver_cash 50000` / `CREDIT merchant_payable 50000`.
@@ -421,6 +425,18 @@ Retention is a **legal, privacy, and cost** decision simultaneously. Driver loca
 **GDPR erasure mechanics.** A deletion request cannot simply `DELETE` — financial and custody records carry legal retention obligations. Approach: PII fields are encrypted with a per-data-subject key; erasure destroys the key, rendering PII unrecoverable while leaving the transactional skeleton (amounts, timestamps, status history) intact and auditable. This satisfies both obligations simultaneously and is why envelope encryption appears in the security design.
 
 **Automation:** every policy above is an executed, monitored job — not a documented intention. A retention policy that is never run is a liability that grows daily. Each job reports rows affected to metrics, and a *failure to run* alerts.
+
+**As built.** TimescaleDB drops raw positions itself (migration 0018). Everything else short-lived goes in the nightly job of `core-worker` (migration 0057, `RetentionService`):
+
+| Rows | Deleted after |
+|---|---|
+| `outbox`, published | 7 days |
+| `processed_events` | 30 days: longer than an event can come back |
+| `notification_log` | 90 days |
+| `refresh_tokens` | 30 days past expiry |
+| `otp_codes` | 7 days past expiry |
+
+The periods are in the database function, not in a parameter, and `dp_app` still has no `DELETE` on these tables. The classes kept for two years or more (recipient PII, POD media, custody events, audit) have **no job yet**: nothing can be that old before 2028, and deleting PII needs the answer to MVP-O3 first.
 
 ---
 

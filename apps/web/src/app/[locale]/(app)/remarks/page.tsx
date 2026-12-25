@@ -1,8 +1,7 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { NoteQueueRow } from "@/components/note-queue-row";
-import { DataTable, PageHeader } from "@/components/ui";
+import { DataTable, NextPage, PageHeader, Tabs } from "@/components/ui";
 import { timezone } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
@@ -50,22 +49,7 @@ export default async function NotesPage({
     <div className="space-y-4">
       <PageHeader title={messages.remarks} />
 
-      <div className="flex gap-2">
-        {tabs.map((tab) => (
-          <Link
-            key={tab.href}
-            href={tab.href}
-            aria-current={tab.active ? "page" : undefined}
-            className={
-              tab.active
-                ? "rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white"
-                : "rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-            }
-          >
-            {tab.label}
-          </Link>
-        ))}
-      </div>
+      <Tabs tabs={tabs} />
 
       <DataTable
         headers={[
@@ -88,16 +72,12 @@ export default async function NotesPage({
         ))}
       </DataTable>
 
-      {result.cursor === null ? null : (
-        <div className="flex justify-center">
-          <Link
-            href={`${base}?cursor=${encodeURIComponent(result.cursor)}${resolved ? "&resolved=true" : ""}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {messages.loadMore}
-          </Link>
-        </div>
-      )}
+      <NextPage
+        cursor={result.cursor}
+        base={base}
+        query={{ resolved: resolved ? "true" : undefined }}
+        locale={locale}
+      />
     </div>
   );
 }

@@ -218,6 +218,23 @@ This is worth stating directly, since a MongoDB toolchain is present in the envi
 
 *Where a document store would be legitimate:* a high-volume, schema-varying integration payload archive (raw inbound orders from dozens of marketplaces before normalisation). Even there, `JSONB` in a partitioned table is sufficient at our scale, and adding a database technology for one use case is a poor trade.
 
+### 6.2 ADR-006 — VersityGW for local and test object storage
+
+**Status:** Accepted · **Date:** 2026-12-25 · **Production is unchanged:** DigitalOcean Spaces.
+
+**Context.** Development and tests ran MinIO's community image. MinIO stopped publishing it and withdrew the images from Docker Hub and Quay ([Minimus](https://www.minimus.io/post/minio-docker-image-changes-how-to-find-a-secure-minio-alternative), [Docker](https://www.docker.com/blog/minio-end-of-life-how-to-stay-patched-and-audit-ready-with-docker-els/)), so a new machine and CI could no longer start the stack at all.
+
+**Decision.** Run [VersityGW](https://github.com/versity/versitygw) (Apache-2.0), pinned by digest in `infra/docker/docker-compose.yml`. It serves the S3 API over a plain directory. The application is untouched: it speaks the S3 protocol through `S3ObjectStorage` and never knew which server answered.
+
+| Option | Why not |
+|---|---|
+| Pay for a maintained MinIO image | A subscription for a store that only holds test files |
+| Build MinIO from source | We would own patching an unmaintained AGPL server |
+| SeaweedFS, Garage | Good stores, but clusters with their own metadata to configure; more than one directory needs |
+| Fake the store in tests | The signature, the size limit and the expiry are what the tests exist to check |
+
+**Consequences.** No web console: list the directory, or use any S3 client. Uploaded files from an old MinIO volume are not carried over; they are development data. If VersityGW is ever withdrawn too, only the compose service changes.
+
 ---
 
 ## 7. Authoritative Version Pinning
@@ -235,6 +252,7 @@ Versions verified against official sources on **2026-07-22**. Anything marked *"
 | PostGIS | 3.x compatible with PG 18 — pin at kickoff | — |
 | TimescaleDB | **2.28.x** | Requires PG 16+; we are on 18 ✅ |
 | Valkey | 8.1+ | BSD-3-Clause, Linux Foundation |
+| VersityGW (development and tests only) | **1.12.0** by digest | Apache-2.0. See §6.2 |
 | Redpanda (V2) | pin at V2 kickoff | Kafka API compatible |
 | OpenSearch (V2) | 3.x | Apache-2.0 |
 | Next.js | **16.3.8** | Raised from 16.2.12 on 2026-10-10: 16.2.x has unauthenticated RCE advisories (Image Optimizer, `next/og`). 16.3.8 is the lowest release clearing all of them |

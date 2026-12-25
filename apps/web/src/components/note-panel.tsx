@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { createNote, updateNote } from "@/lib/note-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -113,11 +114,7 @@ export function NotePanel({
               {messages.pin}
             </label>
             <AddButton label={messages.addRemark} pendingLabel={messages.loading} />
-            {state.error === null ? null : (
-              <p role="alert" className="text-xs font-medium text-red-700">
-                <span className="ltr-isolate font-mono">{state.error}</span>
-              </p>
-            )}
+            <Refusal state={state} locale={locale} />
           </div>
         </form>
       ) : null}

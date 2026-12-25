@@ -20,9 +20,9 @@ import { RouteController } from "../src/modules/dispatch/api/route.controller.js
 import { AssignmentService } from "../src/modules/dispatch/application/assignment.service.js";
 import { DistributionNoteService } from "../src/modules/dispatch/application/distribution-note.service.js";
 import { DriverSyncService } from "../src/modules/dispatch/application/driver-sync.service.js";
-import { HeuristicOptimizationProvider } from "../src/modules/dispatch/application/optimization.provider.js";
+import { DispatchExceptionService } from "../src/modules/dispatch/application/exception.service.js";
+import { RouteStopService } from "../src/modules/dispatch/application/route-stop.service.js";
 import { RouteService } from "../src/modules/dispatch/application/route.service.js";
-import { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import { VehicleService } from "../src/modules/fleet/application/vehicle.service.js";
 import { AuthController } from "../src/modules/identity/api/auth.controller.js";
 import { AuthGuard } from "../src/modules/identity/api/auth.guard.js";
@@ -66,6 +66,9 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { dispatchServices } from "./dispatch.harness.js";
+import { driverService } from "./fleet.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * The driver app's offline sync over HTTP (docs/05 §5, docs/08 §8.1): real
@@ -108,7 +111,7 @@ describe("driver sync over HTTP", () => {
         const drivers = await tx<{ id: string }[]>`
           insert into drivers (tenant_id, user_id, employee_code, full_name, phone, status, employment_type)
           values (${tenant}, ${user.id}, ${`D-${randomUUID().slice(0, 6)}`}, 'Driver',
-                  ${`+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`},
+                  ${nextPhone()},
                   'ACTIVE', 'EMPLOYEE')
           returning id`;
         driverId = drivers[0]?.id ?? null;
@@ -150,7 +153,7 @@ describe("driver sync over HTTP", () => {
           senderPhone: "+21620000001",
           origin: { rawInput: "Tunis", countryCode: "TN", coordinates: { lat: 36.8, lng: 10.18 } },
           recipientName: "Recipient",
-          recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+          recipientPhone: nextPhone(),
           destination: {
             rawInput: "Sfax",
             countryCode: "TN",
@@ -193,7 +196,7 @@ describe("driver sync over HTTP", () => {
           senderPhone: "+21620000001",
           origin: { rawInput: "Tunis", countryCode: "TN", coordinates: { lat: 36.8, lng: 10.18 } },
           recipientName: "Route recipient",
-          recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+          recipientPhone: nextPhone(),
           destination: {
             rawInput: "Ariana",
             city: "Ariana",
@@ -269,25 +272,16 @@ describe("driver sync over HTTP", () => {
       new ShipmentEventService(outbox),
       outbox,
       new MerchantService(db, outbox, audit, addresses),
-      new RecipientService(db),
+      new RecipientService(db, new AuditService(db)),
       addresses,
       new OperatingConfigService(db),
       audit,
     );
     const hubs = new HubService(db, outbox, addresses);
     vehicles = new VehicleService(db, outbox, hubs);
-    const drivers = new DriverService(db, outbox, hubs, new FieldCipher(randomBytes(32)));
-    routes = new RouteService(
-      db,
-      outbox,
-      features,
-      new HeuristicOptimizationProvider(),
-      shipments,
-      vehicles,
-      drivers,
-      hubs,
-      addresses,
-    );
+    const drivers = driverService(db, hubs);
+    const dispatch = dispatchServices(db, { shipments, vehicles, drivers, hubs, addresses });
+    routes = dispatch.routes;
     const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
     const unused = (token: InjectionToken): Provider => ({ provide: token, useValue: {} });
 
@@ -309,6 +303,8 @@ describe("driver sync over HTTP", () => {
         CurrencyService,
         { provide: ShipmentService, useValue: shipments },
         { provide: RouteService, useValue: routes },
+        { provide: RouteStopService, useValue: dispatch.stops },
+        { provide: DispatchExceptionService, useValue: dispatch.exceptions },
         { provide: FeatureService, useValue: features },
         {
           provide: AddressCorrectionService,

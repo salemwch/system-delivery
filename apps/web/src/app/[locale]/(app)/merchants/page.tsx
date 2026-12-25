@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { DataTable, PageHeader, StatusBadge } from "@/components/ui";
+import { DataTable, NextPage, PageHeader, StatusBadge } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { timezone } from "@/lib/config";
@@ -65,7 +65,7 @@ export default async function MerchantsPage({
             <td className="px-4 py-3 text-sm">{m.contactName ?? "—"}</td>
             <td className="px-4 py-3 text-sm ltr-isolate">{m.contactPhone ?? "—"}</td>
             <td className="px-4 py-3">
-              <StatusBadge status={m.status} locale={locale} />
+              <StatusBadge kind="account" status={m.status} locale={locale} />
             </td>
             <td className="px-4 py-3 text-sm text-slate-500">
               {formatDateTime(m.createdAt, locale, tz)}
@@ -74,16 +74,7 @@ export default async function MerchantsPage({
         ))}
       </DataTable>
 
-      {result.cursor !== null ? (
-        <div className="flex justify-center">
-          <Link
-            href={`/${locale}/merchants?cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {locale === "ar" ? "المزيد" : locale === "fr" ? "Voir plus" : "Load more"}
-          </Link>
-        </div>
-      ) : null}
+      <NextPage cursor={result.cursor} base={`/${locale}/merchants`} locale={locale} />
     </div>
   );
 }

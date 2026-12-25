@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { approveAmendment, rejectAmendment } from "@/lib/amendment-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -71,11 +72,7 @@ function ApproveForm({ amendmentId, locale }: { amendmentId: string; locale: Loc
         pendingLabel={messages.loading}
         className="inline-flex min-h-9 items-center rounded-lg bg-brand px-3 py-1.5 text-xs font-semibold text-white transition hover:opacity-90 disabled:opacity-60"
       />
-      {state.error === null ? null : (
-        <p role="alert" className="mt-1 text-xs font-medium text-red-700">
-          <span className="ltr-isolate font-mono">{state.error}</span>
-        </p>
-      )}
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }
@@ -121,11 +118,7 @@ function RejectForm({
           {messages.cancel}
         </button>
       </div>
-      {state.error === null || state.error === "validation" ? null : (
-        <p role="alert" className="text-xs font-medium text-red-700">
-          <span className="ltr-isolate font-mono">{state.error}</span>
-        </p>
-      )}
+      <Refusal state={state} locale={locale} inputsExplain />
     </form>
   );
 }

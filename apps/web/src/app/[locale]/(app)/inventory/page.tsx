@@ -1,8 +1,7 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { StockForms } from "@/components/stock-forms";
-import { DataTable, PageHeader } from "@/components/ui";
+import { DataTable, NextPage, PageHeader } from "@/components/ui";
 import { timezone } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
@@ -191,18 +190,12 @@ export default async function InventoryPage({
           ))}
         </DataTable>
 
-        {movements.cursor === null ? null : (
-          <div className="flex justify-center">
-            <Link
-              href={`${base}?cursor=${encodeURIComponent(movements.cursor)}${
-                query.hubId === undefined ? "" : `&hubId=${encodeURIComponent(query.hubId)}`
-              }`}
-              className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-            >
-              {messages.loadMore}
-            </Link>
-          </div>
-        )}
+        <NextPage
+          cursor={movements.cursor}
+          base={base}
+          query={{ hubId: query.hubId }}
+          locale={locale}
+        />
       </section>
     </div>
   );

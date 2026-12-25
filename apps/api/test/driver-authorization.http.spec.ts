@@ -16,15 +16,15 @@ import { MerchantService } from "../src/modules/directory/application/merchant.s
 import { RecipientService } from "../src/modules/directory/application/recipient.service.js";
 import { RecipientController } from "../src/modules/directory/api/recipient.controller.js";
 import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
-import { FinanceController } from "../src/modules/finance/api/finance.controller.js";
+import { RemittanceController } from "../src/modules/finance/api/remittance.controller.js";
+import { CodCollectionService } from "../src/modules/finance/application/cod-collection.service.js";
+import { DriverController } from "../src/modules/fleet/api/driver.controller.js";
+import { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import { ShiftController } from "../src/modules/fleet/api/shift.controller.js";
 import { ShiftService } from "../src/modules/fleet/application/shift.service.js";
 import type { ShiftContext } from "../src/modules/fleet/application/shift.service.js";
 import { LedgerService } from "../src/modules/finance/application/ledger.service.js";
-import { PaymentNoteService } from "../src/modules/finance/application/payment-note.service.js";
-import { ReconciliationService } from "../src/modules/finance/application/reconciliation.service.js";
 import { RemittanceService } from "../src/modules/finance/application/remittance.service.js";
-import { SettlementService } from "../src/modules/finance/application/settlement.service.js";
 import { AuthController } from "../src/modules/identity/api/auth.controller.js";
 import { WorkloadController } from "../src/modules/identity/api/workload.controller.js";
 import { AuthGuard } from "../src/modules/identity/api/auth.guard.js";
@@ -36,11 +36,15 @@ import { MfaService } from "../src/modules/identity/application/mfa.service.js";
 import { OtpService } from "../src/modules/identity/application/otp.service.js";
 import { PasswordService } from "../src/modules/identity/application/password.service.js";
 import { TokenService } from "../src/modules/identity/application/token.service.js";
+import { UserService } from "../src/modules/identity/application/user.service.js";
 import { permissionsForRoles } from "../src/modules/identity/domain/permissions.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { FeatureService } from "../src/modules/platform/application/feature.service.js";
+import { TrackingLinkService } from "../src/modules/platform/application/tracking-link.service.js";
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
+import { TenantService } from "../src/modules/platform/application/tenant.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
+import { HubService } from "../src/modules/network/application/hub.service.js";
 import { WorkloadService } from "../src/modules/platform/application/workload.service.js";
 import { NOTIFICATION_PROVIDER } from "../src/modules/platform/domain/notification-provider.js";
 import { commandContextOf } from "../src/modules/shipment/api/command-context.js";
@@ -58,7 +62,6 @@ import { ShipmentService } from "../src/modules/shipment/application/shipment.se
 import type { CommandContext } from "../src/modules/shipment/application/shipment.service.js";
 import { ShipmentTraceabilityService } from "../src/modules/shipment/application/traceability.service.js";
 import { PodMediaService } from "../src/modules/shipment/application/pod-media.service.js";
-import { TrackingService } from "../src/modules/shipment/application/tracking.service.js";
 import { AppConfigService } from "../src/shared/config/index.js";
 import { FieldCipher } from "../src/shared/crypto/field-cipher.js";
 import { FIELD_CIPHER } from "../src/shared/crypto/crypto.tokens.js";
@@ -76,11 +79,18 @@ import { CurrencyService } from "../src/shared/money/index.js";
 import { PassThroughMalwareScanner, S3ObjectStorage } from "../src/shared/storage/index.js";
 import { CapturingNotificationProvider } from "./auth.factory.js";
 import { stubConfig } from "./config.stub.js";
-import { createTenant, createTestDatabase, deleteTenants } from "./database.harness.js";
+import {
+  createTenant,
+  createTestDatabase,
+  deleteTenants,
+  seedHub,
+  withTenantContext,
+} from "./database.harness.js";
 import { jpegFixture } from "./media.fixtures.js";
 import { createTestStorage } from "./storage.harness.js";
 import type { TestStorage } from "./storage.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * Driver authorization end to end over HTTP (invariants I26, I28, I29).
@@ -152,7 +162,7 @@ describe("driver authorization over HTTP", () => {
         const drivers = await tx<{ id: string }[]>`
           insert into drivers (tenant_id, user_id, employee_code, full_name, phone, status, employment_type)
           values (${tenantId}, ${user.id}, ${`D-${randomUUID().slice(0, 6)}`}, 'Driver',
-                  ${`+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`},
+                  ${nextPhone()},
                   'ACTIVE', 'EMPLOYEE')
           returning id`;
         driverId = drivers[0]?.id ?? null;
@@ -249,12 +259,13 @@ describe("driver authorization over HTTP", () => {
     const db = new DatabaseService(database.app);
     const outbox = new OutboxService();
     addresses = new AddressService(db, new ManualGeocodingProvider());
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
+    const merchants = new MerchantService(db, outbox, new AuditService(db), addresses);
     shipments = new ShipmentService(
       db,
       new ShipmentEventService(outbox),
       outbox,
-      new MerchantService(db, outbox, new AuditService(db), addresses),
+      merchants,
       recipients,
       addresses,
       new OperatingConfigService(db),
@@ -269,7 +280,7 @@ describe("driver authorization over HTTP", () => {
       new PassThroughMalwareScanner(),
     );
 
-    // Routes under test use only ShipmentService, ShipmentStatsService,
+    // Routes under test use only ShipmentService, ShipmentStatsService, DriverService,
     // AddressBookService, RecipientService, RemittanceService, ShiftService and
     // CurrencyService. The controllers' other
     // collaborators back routes this spec never calls, so they are inert
@@ -281,7 +292,8 @@ describe("driver authorization over HTTP", () => {
         AuthController,
         ShipmentController,
         RecipientController,
-        FinanceController,
+        RemittanceController,
+        DriverController,
         ShiftController,
         AddressBookController,
         AddressCorrectionController,
@@ -304,6 +316,7 @@ describe("driver authorization over HTTP", () => {
         CurrencyService,
         { provide: ShipmentService, useValue: shipments },
         { provide: RecipientService, useValue: recipients },
+        { provide: MerchantService, useValue: merchants },
         { provide: AddressService, useValue: addresses },
         AddressCorrectionService,
         { provide: ShiftService, useValue: shiftsSvc },
@@ -311,17 +324,20 @@ describe("driver authorization over HTTP", () => {
         OutboxService,
         WorkloadService,
         LedgerService,
+        CodCollectionService,
         RemittanceService,
-        unused(SettlementService),
-        unused(ReconciliationService),
-        unused(PaymentNoteService),
+        TenantService,
+        OperatingConfigService,
+        DriverService,
+        unused(HubService),
+        unused(UserService),
         ShipmentStatsService,
         AddressBookService,
         unused(ParcelStateService),
         unused(BulkShipmentService),
-        unused(TrackingService),
+        TrackingLinkService,
         unused(ShipmentTraceabilityService),
-        unused(FeatureService),
+        FeatureService,
         unused(LabelService),
         unused(DocumentService),
         { provide: APP_GUARD, useClass: AuthGuard },
@@ -471,8 +487,20 @@ describe("driver authorization over HTTP", () => {
   });
 
   describe("a DRIVER remitting COD cash (driver identity, 9318622 release review)", () => {
+    let hubId: string;
+    beforeAll(async () => {
+      hubId = await seedHub(database.migrator, tenant);
+    });
+
+    /** More than the driver holds, so it says why (domain §3.13 rule 5). */
     function remittance(driverId: string): object {
-      return { driverId, hubId: randomUUID(), declaredAmountMinor: "1000", currency: "TND" };
+      return {
+        driverId,
+        hubId,
+        declaredAmountMinor: "1000",
+        currency: "TND",
+        notes: "Repaying an earlier shortfall",
+      };
     }
 
     it("is refused a colleague's driverId with 403 that names nothing about them", async () => {
@@ -506,13 +534,92 @@ describe("driver authorization over HTTP", () => {
       // Reading, confirming or disputing a remittance is staff work.
       expect((await call("GET", `/v1/finance/remittances/${id}`, token)).statusCode).toBe(403);
     });
+
+    it("retries a lost handover safely: same key replays, a reused key is a 422", async () => {
+      const a = await seedAccount(["DRIVER"], true);
+      const token = await login(a);
+      const request = { ...remittance(a.driverId ?? ""), idempotencyKey: randomUUID() };
+
+      const first = await call("POST", "/v1/finance/remittances", token, request);
+      const retry = await call("POST", "/v1/finance/remittances", token, request);
+      expect(first.statusCode, first.body).toBe(201);
+      expect(retry.statusCode, retry.body).toBe(201);
+      expect(first.headers["idempotency-replayed"]).toBeUndefined();
+      expect(retry.headers["idempotency-replayed"]).toBe("true");
+      expect((JSON.parse(retry.body) as { id: string }).id).toBe(
+        (JSON.parse(first.body) as { id: string }).id,
+      );
+
+      const reused = await call("POST", "/v1/finance/remittances", token, {
+        ...request,
+        declaredAmountMinor: "999",
+      });
+      expect(reused.statusCode).toBe(422);
+      expect(JSON.parse(reused.body)).toMatchObject({ code: "IDEMPOTENCY_KEY_REUSED" });
+    });
+  });
+
+  describe("a DRIVER registering a push device token (FCM, migration 0053)", () => {
+    async function storedToken(driverId: string): Promise<string | null | undefined> {
+      const rows = await withTenantContext(
+        database.migrator,
+        tenant,
+        (tx) =>
+          tx<{ device_token: string | null }[]>`
+            select device_token from drivers where id = ${driverId}`,
+      );
+      return rows[0]?.device_token;
+    }
+
+    it("stores their own token, clears it with null, and never touches a colleague's", async () => {
+      const a = await seedAccount(["DRIVER"], true);
+      const b = await seedAccount(["DRIVER"], true);
+      const token = await login(a);
+      const aDriverId = a.driverId ?? "";
+      const bDriverId = b.driverId ?? "";
+
+      const set = await call("POST", "/v1/drivers/me/device-token", token, { token: "fcm-a" });
+      expect(set.statusCode, set.body).toBe(200);
+      expect(await storedToken(aDriverId)).toBe("fcm-a");
+      expect(await storedToken(bDriverId)).toBeNull();
+
+      const cleared = await call("POST", "/v1/drivers/me/device-token", token, { token: null });
+      expect(cleared.statusCode, cleared.body).toBe(200);
+      expect(await storedToken(aDriverId)).toBeNull();
+    });
+
+    it("answers a DRIVER login with no driver record with 404", async () => {
+      const orphan = await seedAccount(["DRIVER"], false);
+      const token = await login(orphan);
+
+      const response = await call("POST", "/v1/drivers/me/device-token", token, { token: "x" });
+      expect(response.statusCode).toBe(404);
+    });
+
+    it("refuses a role that reports no position (a DISPATCHER) with 403", async () => {
+      const dispatcher = await seedAccount(["DISPATCHER"], false);
+      const token = await login(dispatcher);
+
+      const response = await call("POST", "/v1/drivers/me/device-token", token, { token: "x" });
+      expect(response.statusCode).toBe(403);
+    });
+
+    it("refuses an empty or unknown body at the boundary", async () => {
+      const a = await seedAccount(["DRIVER"], true);
+      const token = await login(a);
+
+      for (const body of [{ token: "" }, { token: "x", driverId: randomUUID() }, {}]) {
+        const response = await call("POST", "/v1/drivers/me/device-token", token, body);
+        expect(response.statusCode, JSON.stringify(body)).toBe(400);
+      }
+    });
   });
 
   describe("a DRIVER and customer addresses (address authorization, migration 0050)", () => {
     it("finds only their own shipments' recipients in the address book", async () => {
       const a = await seedAccount(["DRIVER"], true);
       const b = await seedAccount(["DRIVER"], true);
-      const mine = await outForDelivery(a.driverId ?? "", "+21620000601");
+      await outForDelivery(a.driverId ?? "", "+21620000601");
       await outForDelivery(b.driverId ?? "", "+21620000602");
       const token = await login(a);
 
@@ -520,13 +627,11 @@ describe("driver authorization over HTTP", () => {
       expect(book.statusCode).toBe(200);
       const entries = (
         JSON.parse(book.body) as {
-          data: { phone: string; lastDestinationAddressId: string | null }[];
+          data: { phone: string; lastDestination: { street: string | null } | null }[];
         }
       ).data;
       expect(entries.map((e) => e.phone)).toEqual(["+21620000601"]);
-      expect(entries[0]?.lastDestinationAddressId).toBe(
-        (await inTenant(() => shipments.getById(mine))).destinationAddressId,
-      );
+      expect(entries[0]?.lastDestination?.street).toEqual(expect.any(String));
 
       // Searching for the colleague's recipient by phone finds nothing.
       const search = await call("GET", "/v1/address-book?q=%2B21620000602", token);
@@ -812,7 +917,7 @@ describe("driver authorization over HTTP", () => {
       for (const token of [driver, owner]) {
         const read = await call("GET", `/v1/shifts/${theirs}`, token);
         expect(read.statusCode).toBe(404);
-        expect(read.body).not.toContain("8888");
+        expect(read.body).not.toContain("openingCashMinor");
         expect((await call("POST", `/v1/shifts/${theirs}/end`, token, {})).statusCode).toBe(404);
       }
       // Naming the other tenant's driver: not in this tenant for the owner
@@ -1060,9 +1165,9 @@ describe("driver authorization over HTTP", () => {
       expect(after.geocodeSource).toBe("manual");
     });
 
-    it("keeps the review queue from drivers, and correcting from dispatchers", async () => {
+    it("keeps the review queue from drivers, and correcting from the depot", async () => {
       const driverToken = await login(await seedAccount(["DRIVER"], true));
-      const dispatcherToken = await login(await seedAccount(["DISPATCHER"], false));
+      const depotToken = await login(await seedAccount(["HUB_OPERATOR"], false));
 
       expect((await call("GET", "/v1/address-corrections", driverToken)).statusCode).toBe(403);
       expect(
@@ -1070,7 +1175,7 @@ describe("driver authorization over HTTP", () => {
           await call(
             "POST",
             `/v1/addresses/${randomUUID()}/corrections`,
-            dispatcherToken,
+            depotToken,
             correction(36.8, 10.18),
           )
         ).statusCode,

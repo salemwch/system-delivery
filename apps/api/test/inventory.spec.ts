@@ -11,6 +11,7 @@ import {
   createTestDatabase,
   deleteTenants,
   withTenantContext,
+  seedHub as seedHubRow,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
 
@@ -55,27 +56,8 @@ describe("inventory", () => {
     return row.id;
   }
 
-  async function seedHub(tenantId: string, code = `H-${Math.random().toString(36).slice(2, 8)}`) {
-    const rows = await withTenantContext(
-      database.migrator,
-      tenantId,
-      (tx) => tx<{ id: string }[]>`
-        with a as (
-          insert into addresses (tenant_id, raw_input, country_code, location)
-          values (${tenantId}, 'Zone industrielle', 'TN',
-                  ST_SetSRID(ST_MakePoint(10.18, 36.80), 4326)::geography)
-          returning id
-        )
-        insert into hubs (tenant_id, code, name, type, address_id, location, timezone)
-        select ${tenantId}, ${code}, 'Hub', 'SORTING_CENTER', a.id,
-               ST_SetSRID(ST_MakePoint(10.18, 36.80), 4326)::geography, 'Africa/Tunis'
-          from a
-        returning id`,
-    );
-    const row = rows[0];
-    if (row === undefined) throw new Error("failed to seed hub");
-    return row.id;
-  }
+  const seedHub = (tenantId: string, code?: string): Promise<string> =>
+    seedHubRow(database.migrator, tenantId, code);
 
   /** The level of one item at one hub, or 0 when it has never moved there. */
   async function levelOf(tenantId: string, hubId: string, itemId: string): Promise<number> {

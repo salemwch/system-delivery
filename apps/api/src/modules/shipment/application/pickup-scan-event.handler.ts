@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 
 import { TenantContext, asTenantId } from "../../../shared/database/index.js";
 import { BusinessRuleError } from "../../../shared/errors/index.js";
+import { payloadDate, payloadString, payloadUuid } from "../../platform/index.js";
 import type { ConsumedEvent, EventHandler } from "../../platform/index.js";
 import { toShipmentStatus } from "../domain/shipment-status.js";
 import type { EventActor } from "../domain/shipment-status.js";
@@ -49,8 +50,8 @@ export class PickupScanEventHandler implements EventHandler {
       return;
     }
 
-    const shipmentId = uuidOf(event.payload["shipmentId"]);
-    const pickupRequestId = uuidOf(event.payload["pickupRequestId"]);
+    const shipmentId = payloadUuid(event.payload["shipmentId"]);
+    const pickupRequestId = payloadUuid(event.payload["pickupRequestId"]);
     const { collectorUserId, driverId } = collectorOf(event.payload);
     if (shipmentId === null || collectorUserId === null || pickupRequestId === null) {
       throw new BusinessRuleError(
@@ -59,11 +60,11 @@ export class PickupScanEventHandler implements EventHandler {
       );
     }
 
-    const trackingNumber = strOf(event.payload["trackingNumber"]);
+    const trackingNumber = payloadString(event.payload["trackingNumber"]);
     // Device clock — hours old when the scan was queued offline. That is normal
     // and is what the custody ledger must record (domain §3.4 rule 5), not the
     // moment the sync happened to reach us.
-    const occurredAt = dateOf(event.payload["scannedAt"]) ?? event.occurredAt;
+    const occurredAt = payloadDate(event.payload["scannedAt"]) ?? event.occurredAt;
     // The event actor is WHO scanned, a user id, as on every other command
     // (`ctxOf` in the controller). A non-driver collector is recorded as staff,
     // the type every non-driver user already maps to.
@@ -137,30 +138,9 @@ function collectorOf(payload: Readonly<Record<string, unknown>>): {
   readonly collectorUserId: string | null;
   readonly driverId: string | null;
 } {
-  const collectorUserId = uuidOf(payload["collectorUserId"]);
+  const collectorUserId = payloadUuid(payload["collectorUserId"]);
   if (collectorUserId === null) {
-    return { collectorUserId: uuidOf(payload["driverId"]), driverId: null };
+    return { collectorUserId: payloadUuid(payload["driverId"]), driverId: null };
   }
-  return { collectorUserId, driverId: uuidOf(payload["driverId"]) };
-}
-
-function strOf(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-/** A UUID-shaped string, or null. Keeps a malformed id from reaching a uuid column. */
-function uuidOf(value: unknown): string | null {
-  return typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/iu.test(value)
-    ? value
-    : null;
-}
-
-/** An ISO-8601 instant from the envelope, or null when absent/unparseable. */
-function dateOf(value: unknown): Date | null {
-  if (typeof value !== "string") {
-    return null;
-  }
-  const parsed = new Date(value);
-  return Number.isNaN(parsed.getTime()) ? null : parsed;
+  return { collectorUserId, driverId: payloadUuid(payload["driverId"]) };
 }

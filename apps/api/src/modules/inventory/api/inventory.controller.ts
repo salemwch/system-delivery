@@ -11,7 +11,7 @@ import {
 } from "@nestjs/common";
 import { z } from "zod";
 
-import { zodBody } from "../../../shared/http/index.js";
+import { zodBody, queryFlag } from "../../../shared/http/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { InventoryService } from "../application/inventory.service.js";
@@ -35,10 +35,7 @@ const listQuerySchema = z.object({
 
 const stockQuerySchema = z.object({
   hubId: z.string().min(1).optional(),
-  lowOnly: z
-    .enum(["true", "false"])
-    .transform((v) => v === "true")
-    .optional(),
+  lowOnly: queryFlag.optional(),
 });
 
 interface ItemResponse {

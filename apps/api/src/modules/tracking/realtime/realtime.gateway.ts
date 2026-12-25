@@ -2,29 +2,34 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { sql } from "drizzle-orm";
 import { Redis } from "ioredis";
+import type { RedisOptions } from "ioredis";
 import { PinoLogger } from "nestjs-pino";
 
 import { DatabaseService, asTenantId } from "../../../shared/database/index.js";
-import { VALKEY_CLIENT } from "../../../shared/valkey/index.js";
 import { TokenService } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { REALTIME_SUBSCRIBER } from "../tracking.tokens.js";
 import { clientMessageSchema, positionUpdateSchema } from "./protocol.js";
 import type { ServerMessage } from "./protocol.js";
-import { RealtimeConnection } from "./realtime-connection.js";
-import type { DriverPositionUpdate, Socket } from "./realtime-connection.js";
+import { CLOSE_UNAUTHORIZED, RealtimeConnection } from "./realtime-connection.js";
+import type { Socket } from "./realtime-connection.js";
+import { eventChannel, positionChannel } from "./realtime.publisher.js";
+
+/**
+ * How the gateway's own Valkey connection is opened.
+ *
+ * ⚠️ No ready check. It is an INFO sent on connecting, and a connection that has
+ * already subscribed refuses it: a dispatcher opening the board in that instant
+ * had the connection dropped under them. It would only tell whether Valkey has
+ * loaded its data, and a subscription reads none.
+ */
+export const SUBSCRIBER_OPTIONS = {
+  maxRetriesPerRequest: null,
+  enableReadyCheck: false,
+} as const satisfies RedisOptions;
 
 /** Emitted once per second per client. Fixed by docs/05 §10, not tunable. */
 const TICK_MS = 1_000;
-
-/** Valkey channel carrying one tenant's live positions across API instances. */
-function positionChannel(tenantId: string): string {
-  return `rt:${tenantId}:positions`;
-}
-
-function eventChannel(tenantId: string): string {
-  return `rt:${tenantId}:events`;
-}
 
 /**
  * The dispatcher realtime gateway (docs/05-api-contracts.md §10).
@@ -53,7 +58,6 @@ export class RealtimeGateway implements OnModuleInit, OnApplicationShutdown {
   constructor(
     private readonly tokens: TokenService,
     private readonly database: DatabaseService,
-    @Inject(VALKEY_CLIENT) private readonly valkey: Redis,
     @Inject(REALTIME_SUBSCRIBER) private readonly subscriber: Redis,
     private readonly logger: PinoLogger,
   ) {}
@@ -100,17 +104,18 @@ export class RealtimeGateway implements OnModuleInit, OnApplicationShutdown {
     if (token === null) {
       return null;
     }
-    const principal = await this.tokens.authenticate(token);
-    if (principal === null) {
+    const session = await this.tokens.authenticateUntil(token);
+    if (session === null) {
       return null;
     }
+    const { principal, expiresAt } = session;
     if (!principal.permissions.has("driver:location:read_live")) {
       // Authenticated but not entitled to watch the fleet. Refused at the
       // handshake rather than accepted and starved, so the client sees why.
       return null;
     }
 
-    const connection = new RealtimeConnection(principal, socket);
+    const connection = new RealtimeConnection(principal, socket, expiresAt);
     this.connections.add(connection);
     await this.ensureTenantSubscribed(principal.tenantId);
     return connection;
@@ -171,38 +176,17 @@ export class RealtimeGateway implements OnModuleInit, OnApplicationShutdown {
     connection.send({ op: "subscribed", channels: allowed });
   }
 
-  /**
-   * Publishes a driver position to every instance holding sockets for the tenant.
-   *
-   * Called by telemetry ingest. Fire-and-forget: the dispatcher map is a
-   * convenience view, and a Valkey hiccup must never fail a driver's upload.
-   */
-  publishPosition(tenantId: string, update: DriverPositionUpdate): void {
-    void this.valkey
-      .publish(positionChannel(tenantId), JSON.stringify(update))
-      .catch((error: unknown) => {
-        this.logger.warn(
-          { err: error instanceof Error ? error : new Error(String(error)), tenantId },
-          "failed to publish realtime position",
-        );
-      });
-  }
-
-  /** Publishes a fact — a status change or an alert — to the tenant's dispatchers. */
-  publishEvent(tenantId: string, message: ServerMessage): void {
-    void this.valkey
-      .publish(eventChannel(tenantId), JSON.stringify(message))
-      .catch((error: unknown) => {
-        this.logger.warn(
-          { err: error instanceof Error ? error : new Error(String(error)), tenantId },
-          "failed to publish realtime event",
-        );
-      });
-  }
-
   /** Ships everything owed on every connection. The 1 Hz tick. */
   flushAll(now: Date): void {
     for (const connection of this.connections) {
+      // A socket ends with the token that opened it. Otherwise somebody whose
+      // access was withdrawn would go on watching the drivers for as long as
+      // they left the page open.
+      if (connection.expiresAt <= now) {
+        connection.close(CLOSE_UNAUTHORIZED, "token expired");
+        this.release(connection);
+        continue;
+      }
       connection.flush(now);
     }
   }

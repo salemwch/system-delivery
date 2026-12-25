@@ -1,6 +1,4 @@
-import Link from "next/link";
-
-import { DataTable, PageHeader } from "@/components/ui";
+import { DataTable, NextPage, PageHeader } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { timezone } from "@/lib/config";
@@ -50,16 +48,7 @@ export default async function AuditPage({
         ))}
       </DataTable>
 
-      {result.cursor !== null ? (
-        <div className="flex justify-center">
-          <Link
-            href={`/${locale}/audit?cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {locale === "ar" ? "المزيد" : locale === "fr" ? "Voir plus" : "Load more"}
-          </Link>
-        </div>
-      ) : null}
+      <NextPage cursor={result.cursor} base={`/${locale}/audit`} locale={locale} />
     </div>
   );
 }

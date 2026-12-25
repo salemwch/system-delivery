@@ -41,6 +41,14 @@ body {
   direction: ltr;
   unicode-bidi: isolate;
 }
+/* Reading order only: on an Arabic page the value still sits where its label and its
+   column are, so both edges swap back. */
+[dir="rtl"] .ltr-isolate:not(.text-center) {
+  text-align: end;
+}
+[dir="rtl"] .ltr-isolate.text-end {
+  text-align: start;
+}
 
 /**
  * Visible focus, always.

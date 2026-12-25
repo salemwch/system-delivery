@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { CityForm } from "@/components/city-form";
 import { CityToggle } from "@/components/city-toggle";
-import { DataTable, PageHeader } from "@/components/ui";
+import { BackLink, DataTable, NextPage, PageHeader } from "@/components/ui";
 import { formatMoney } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
@@ -58,9 +58,7 @@ export default async function CitiesPage({
 
   return (
     <div className="space-y-6">
-      <Link href={`/${locale}/settings`} className="text-sm text-brand hover:underline">
-        ← {messages.settings}
-      </Link>
+      <BackLink href={`/${locale}/settings`} label={messages.settings} />
 
       <PageHeader title={messages.cities} />
 
@@ -170,16 +168,7 @@ export default async function CitiesPage({
         ))}
       </DataTable>
 
-      {result.cursor === null ? null : (
-        <div className="flex justify-center">
-          <Link
-            href={`${base}?cursor=${encodeURIComponent(result.cursor)}${query.q === undefined ? "" : `&q=${encodeURIComponent(query.q)}`}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {messages.loadMore}
-          </Link>
-        </div>
-      )}
+      <NextPage cursor={result.cursor} base={base} query={{ q: query.q }} locale={locale} />
     </div>
   );
 }

@@ -3,9 +3,9 @@ import { eq, sql } from "drizzle-orm";
 
 import { TenantService } from "../../platform/index.js";
 import { DatabaseService } from "../../../shared/database/index.js";
-import { toDocumentLocale } from "../../../shared/documents/index.js";
+import { formatDocumentAmount, toDocumentLocale } from "../../../shared/documents/index.js";
 import { NotFoundError } from "../../../shared/errors/index.js";
-import { CurrencyService, formatMinorUnits } from "../../../shared/money/index.js";
+import { CurrencyService } from "../../../shared/money/index.js";
 import { renderPaymentNote } from "../domain/payment-note.js";
 import { settlements } from "../domain/schema.js";
 
@@ -62,7 +62,8 @@ export class PaymentNoteService {
       return { settlement: row, merchantName: name };
     });
 
-    if (settlement.status === "DRAFT") {
+    // A cancelled one will never be paid, so nobody should sign for it.
+    if (settlement.status === "DRAFT" || settlement.status === "CANCELLED") {
       throw new NotFoundError("Settlement receipt");
     }
 
@@ -71,10 +72,12 @@ export class PaymentNoteService {
       this.currency.exponentOf(settlement.currency),
     ]);
 
-    const money = (amount: bigint): string => formatMinorUnits(amount, exponent);
+    const resolvedLocale = toDocumentLocale(locale ?? profile.defaultLocale);
+    const money = (amount: bigint): string =>
+      formatDocumentAmount(amount, exponent, resolvedLocale);
 
     const html = renderPaymentNote({
-      locale: toDocumentLocale(locale ?? profile.defaultLocale),
+      locale: resolvedLocale,
       courierName: profile.name,
       reference: settlement.code,
       merchantName,

@@ -9,6 +9,7 @@ import {
   Post,
   Query,
   Res,
+  UseInterceptors,
 } from "@nestjs/common";
 import type { FastifyReply } from "fastify";
 import { z } from "zod";
@@ -16,16 +17,23 @@ import { z } from "zod";
 import { asTenantId } from "../../../shared/database/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
 import { NotFoundError } from "../../../shared/errors/index.js";
-import { zodBody } from "../../../shared/http/index.js";
-import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
+import { parseWithZod, zodBody } from "../../../shared/http/index.js";
+import {
+  CurrentPrincipal,
+  RequirePermissions,
+  CodVisibilityInterceptor,
+  mayReadCod,
+} from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
-import { AddressService } from "../../directory/index.js";
+import { AddressService, MerchantService } from "../../directory/index.js";
 import type { AddressView } from "../../directory/index.js";
-import { FeatureService } from "../../platform/index.js";
+import { FeatureService, TrackingLinkService } from "../../platform/index.js";
 import { BulkShipmentService } from "../application/bulk-shipment.service.js";
 import type { BulkCreateResult } from "../application/bulk-shipment.service.js";
 import { DocumentService } from "../application/document.service.js";
 import { LabelService } from "../application/label.service.js";
+import { PodMediaService } from "../application/pod-media.service.js";
+import type { ProofView } from "../application/pod-media.service.js";
 import { ParcelStateService } from "../application/parcel-state.service.js";
 import type { ParcelStateReport } from "../application/parcel-state.service.js";
 import { ShipmentStatsService } from "../application/shipment-stats.service.js";
@@ -35,7 +43,7 @@ import type {
   MerchantStats,
 } from "../application/shipment-stats.service.js";
 import { ShipmentService } from "../application/shipment.service.js";
-import type { ShipmentEventView } from "../application/shipment.service.js";
+import type { ShipmentEventView, ShipmentLegView } from "../application/shipment.service.js";
 import { commandContextOf } from "./command-context.js";
 import { ShipmentTraceabilityService } from "../application/traceability.service.js";
 import type {
@@ -44,7 +52,6 @@ import type {
   CurrentCustodyView,
   JourneyView,
 } from "../application/traceability.service.js";
-import { TrackingService } from "../application/tracking.service.js";
 import { isDocumentType } from "../domain/document.js";
 import type { Shipment } from "../domain/schema.js";
 import {
@@ -57,17 +64,29 @@ import {
   recordPickupSchema,
 } from "../domain/dtos.js";
 
-const listQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(200).optional(),
-  cursor: z.string().min(1).optional(),
-  status: z.string().min(1).optional(),
-  merchantId: z.string().min(1).optional(),
-});
+const listQuerySchema = z
+  .strictObject({
+    limit: z.coerce.number().optional(),
+    cursor: z.string().optional(),
+    /** One status, or several separated by commas. */
+    status: z
+      .string()
+      .transform((value) => value.split(","))
+      .optional(),
+    merchantId: z.string().optional(),
+    q: z.string().optional(),
+  })
+  .transform(({ status, ...rest }) => ({
+    ...rest,
+    ...(status === undefined ? {} : { statuses: status }),
+  }));
 
 interface ShipmentResponse {
   readonly id: string;
   readonly trackingNumber: string;
   readonly merchantId: string | null;
+  /** Null on a command's response, and for a parcel no merchant on file sent. */
+  readonly merchantName: string | null;
   readonly externalReference: string | null;
   readonly recipientId: string | null;
   readonly status: string;
@@ -129,8 +148,14 @@ interface AddressResponse {
   readonly accessNotes: string | null;
 }
 
+/** One parcel with the link its recipient follows it by. */
+interface TrackableShipmentResponse extends ShipmentResponse {
+  /** Null while the courier has the tracking page switched off. */
+  readonly trackingUrl: string | null;
+}
+
 /** A shipment plus its resolved addresses. Returned by the single-row route only. */
-interface ShipmentDetailResponse extends ShipmentResponse {
+interface ShipmentDetailResponse extends TrackableShipmentResponse {
   readonly origin: AddressResponse;
   readonly destination: AddressResponse;
 }
@@ -150,6 +175,14 @@ interface EventResponse {
   readonly routeId: string | null;
   readonly legId: string | null;
   readonly reasonCode: string | null;
+  readonly reasonLabels: Readonly<Record<string, string>> | null;
+  readonly hubName: string | null;
+  /** Null for a caller who may not read drivers: a merchant learns the step, not the person. */
+  readonly driverName: string | null;
+}
+
+interface ProofResponse extends Omit<ProofView, "capturedAt"> {
+  readonly capturedAt: string;
 }
 
 interface LookupResponse {
@@ -201,6 +234,17 @@ const documentQuerySchema = z.object({
   locale: z.string().trim().min(2).max(5).optional(),
 });
 
+/** One print run. Beyond this the page is too heavy for a depot PC to print. */
+const MAX_LABELS = 100;
+
+const labelsQuerySchema = z.strictObject({
+  ids: z
+    .string()
+    .transform((value) => value.split(","))
+    .pipe(z.array(z.uuid()).min(1).max(MAX_LABELS)),
+  locale: documentQuerySchema.shape.locale,
+});
+
 const statsQuerySchema = z.object({
   currency: z
     .string()
@@ -211,20 +255,37 @@ const statsQuerySchema = z.object({
 });
 
 @Controller("v1/shipments")
+@UseInterceptors(CodVisibilityInterceptor)
 export class ShipmentController {
   constructor(
     private readonly shipments: ShipmentService,
     private readonly stats: ShipmentStatsService,
     private readonly parcelState: ParcelStateService,
     private readonly bulkService: BulkShipmentService,
-    private readonly tracking: TrackingService,
+    private readonly links: TrackingLinkService,
     private readonly traceability: ShipmentTraceabilityService,
     private readonly features: FeatureService,
     private readonly labels: LabelService,
     private readonly documents: DocumentService,
     private readonly addresses: AddressService,
     private readonly currencies: CurrencyService,
+    private readonly merchants: MerchantService,
+    private readonly media: PodMediaService,
   ) {}
+
+  /**
+   * A courier that does not handle cash takes no new parcel to collect on. What
+   * its drivers already hold is still collected and handed over.
+   */
+  private async requireCod(hasCod: boolean, principal: Principal): Promise<void> {
+    if (hasCod) {
+      await this.features.requireEnabled(asTenantId(principal.tenantId), "COD_ENABLED");
+    }
+  }
+
+  private trackingUrl(trackingNumber: string, principal: Principal): Promise<string | null> {
+    return this.links.linkFor(asTenantId(principal.tenantId), trackingNumber);
+  }
 
   /** One currency's minor-unit exponent. Cached per process by CurrencyService. */
   private async exponentOf(currency: string): Promise<number> {
@@ -258,6 +319,27 @@ export class ShipmentController {
       distinct.map(async (code) => [code, await this.currencies.exponentOf(code)] as const),
     );
     return new Map(pairs);
+  }
+
+  /** Who sent each parcel on a page, in one query. */
+  private async merchantNames(page: readonly Shipment[]): Promise<ReadonlyMap<string, string>> {
+    return this.merchants.namesByIds(
+      page.flatMap((shipment) => (shipment.merchantId === null ? [] : [shipment.merchantId])),
+    );
+  }
+
+  /**
+   * Printable labels, one page per box, for one parcel or a whole import.
+   *
+   * Declared BEFORE `:id`, or Nest matches "labels" as a shipment id.
+   */
+  @Get("labels")
+  @RequirePermissions("shipment:label")
+  @Header("content-type", "text/html; charset=utf-8")
+  @Header("cache-control", "no-store")
+  async printLabels(@Query() query: unknown): Promise<string> {
+    const { ids, locale } = parseWithZod(labelsQuerySchema, query);
+    return this.documents.renderLabels(ids, locale);
   }
 
   /**
@@ -347,15 +429,18 @@ export class ShipmentController {
   @Header("content-type", "text/csv; charset=utf-8")
   @Header("content-disposition", 'attachment; filename="etat-colis.csv"')
   @Header("cache-control", "no-store")
-  async parcelStateCsv(@Query() query: unknown): Promise<string> {
-    return this.parcelState.csv(query);
+  async parcelStateCsv(
+    @Query() query: unknown,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<string> {
+    return this.parcelState.csv(query, mayReadCod(principal.permissions));
   }
 
   @Get("dashboard")
   @RequirePermissions("shipment:read")
   async dashboard(@Query() query: unknown): Promise<DashboardStats> {
     const { currency } = statsQuerySchema.parse(query);
-    return this.stats.dashboard(currency ?? "TND");
+    return this.stats.dashboard(currency);
   }
 
   @Get("lookup/:trackingNumber")
@@ -368,7 +453,6 @@ export class ShipmentController {
     if (result === null) {
       throw new NotFoundError("Shipment");
     }
-    const token = this.tracking.generateToken(principal.tenantId, result.trackingNumber);
     return {
       id: result.id,
       trackingNumber: result.trackingNumber,
@@ -376,7 +460,7 @@ export class ShipmentController {
       recipientName: result.recipientName,
       codAmountMinor: result.codAmountMinor,
       currency: result.currency,
-      trackingUrl: token,
+      trackingUrl: await this.trackingUrl(result.trackingNumber, principal),
       createdAt: result.createdAt.toISOString(),
       updatedAt: result.updatedAt.toISOString(),
     };
@@ -389,7 +473,7 @@ export class ShipmentController {
     @Query() query: unknown,
   ): Promise<MerchantStats> {
     const { currency } = statsQuerySchema.parse(query);
-    return this.stats.merchantStats(merchantId, currency ?? "TND");
+    return this.stats.merchantStats(merchantId, currency);
   }
 
   @Get("driver/:driverId/stats")
@@ -399,7 +483,7 @@ export class ShipmentController {
     @Query() query: unknown,
   ): Promise<DriverStats> {
     const { currency } = statsQuerySchema.parse(query);
-    return this.stats.driverStats(driverId, currency ?? "TND");
+    return this.stats.driverStats(driverId, currency);
   }
 
   @Post("bulk")
@@ -409,6 +493,10 @@ export class ShipmentController {
     @CurrentPrincipal() principal: Principal,
   ): Promise<BulkCreateResponse> {
     await this.features.requireEnabled(asTenantId(principal.tenantId), "BULK_IMPORT_ENABLED");
+    await this.requireCod(
+      body.items.some((item) => (item.data.codAmountMinor ?? 0n) > 0n),
+      principal,
+    );
     const items = body.items.map((item) => ({
       input: item.data,
       idempotencyKey: item.idempotencyKey,
@@ -426,24 +514,28 @@ export class ShipmentController {
     @Body(zodBody(createShipmentSchema)) body: z.infer<typeof createShipmentSchema>,
     @CurrentPrincipal() principal: Principal,
     @Res({ passthrough: true }) reply: FastifyReply,
-  ): Promise<ShipmentResponse> {
+  ): Promise<TrackableShipmentResponse> {
+    await this.requireCod((body.codAmountMinor ?? 0n) > 0n, principal);
     const shipment = await this.shipments.create(body, commandContextOf(principal));
-    return this.respond(shipment, reply);
+    const [response, trackingUrl] = await Promise.all([
+      this.respond(shipment, reply),
+      this.trackingUrl(shipment.trackingNumber, principal),
+    ]);
+    return { ...response, trackingUrl };
   }
 
   @Get()
   @RequirePermissions("shipment:read")
   async list(@Query() query: unknown): Promise<PageResponse<ShipmentResponse>> {
-    const parsed = listQuerySchema.parse(query);
-    const page = await this.shipments.list({
-      ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
-      ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
-      ...(parsed.status === undefined ? {} : { status: parsed.status }),
-      ...(parsed.merchantId === undefined ? {} : { merchantId: parsed.merchantId }),
-    });
-    const exponents = await this.exponentsFor(page.items.map((item) => item.currency));
+    const page = await this.shipments.list(parseWithZod(listQuerySchema, query));
+    const [exponents, names] = await Promise.all([
+      this.exponentsFor(page.items.map((item) => item.currency)),
+      this.merchantNames(page.items),
+    ]);
     return {
-      data: page.items.map((item) => toResponse(item, exponents.get(item.currency) ?? 0)),
+      data: page.items.map((item) =>
+        toResponse(item, exponents.get(item.currency) ?? 0, nameIn(names, item)),
+      ),
       page: { nextCursor: page.nextCursor, hasMore: page.nextCursor !== null },
     };
   }
@@ -461,24 +553,52 @@ export class ShipmentController {
    */
   @Get(":id")
   @RequirePermissions("shipment:read")
-  async getById(@Param("id") id: string): Promise<ShipmentDetailResponse> {
+  async getById(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<ShipmentDetailResponse> {
     const shipment = await this.shipments.getById(id);
-    const [origin, destination] = await Promise.all([
+    const [origin, destination, exponent, names, trackingUrl] = await Promise.all([
       this.addresses.getById(shipment.originAddressId),
       this.addresses.getById(shipment.destinationAddressId),
+      this.exponentOf(shipment.currency),
+      this.merchantNames([shipment]),
+      this.trackingUrl(shipment.trackingNumber, principal),
     ]);
     return {
-      ...toResponse(shipment, await this.exponentOf(shipment.currency)),
+      ...toResponse(shipment, exponent, nameIn(names, shipment)),
       origin: toAddress(origin),
       destination: toAddress(destination),
+      trackingUrl,
     };
+  }
+
+  /** Who carries it and on which route: planning detail, so not for a merchant. */
+  @Get(":id/legs")
+  @RequirePermissions("shipment:read", "route:read")
+  async getLegs(@Param("id") id: string): Promise<{ data: readonly ShipmentLegView[] }> {
+    return { data: await this.shipments.getLegs(id) };
   }
 
   @Get(":id/events")
   @RequirePermissions("shipment:read")
-  async getEvents(@Param("id") id: string): Promise<{ data: readonly EventResponse[] }> {
+  async getEvents(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<{ data: readonly EventResponse[] }> {
     const events = await this.shipments.getEvents(id);
-    return { data: events.map(toEventResponse) };
+    const namesDrivers = principal.permissions.has("driver:read");
+    return { data: events.map((event) => toEventResponse(event, namesDrivers)) };
+  }
+
+  /** Who took the parcel and what they signed. `data` is null until it is delivered. */
+  @Get(":id/proof")
+  @RequirePermissions("shipment:read")
+  async getProof(@Param("id") id: string): Promise<{ data: ProofResponse | null }> {
+    const proof = await this.media.proofOf(id);
+    return {
+      data: proof === null ? null : { ...proof, capturedAt: proof.capturedAt.toISOString() },
+    };
   }
 
   @Get(":id/custody")
@@ -505,9 +625,16 @@ export class ShipmentController {
     return this.traceability.getAuditLog(id);
   }
 
+  /**
+   * Staff record a collection on a driver's behalf.
+   *
+   * `pickup:assign`, the permission that may name ANY collector. A merchant holds
+   * `shipment:update` for their own parcels, and with it could have put a parcel
+   * in the custody of a driver who never saw it.
+   */
   @Post(":id/pickup")
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions("shipment:update")
+  @RequirePermissions("pickup:assign")
   async recordPickup(
     @Param("id") id: string,
     @Body(zodBody(recordPickupSchema)) body: z.infer<typeof recordPickupSchema>,
@@ -596,11 +723,20 @@ export class ShipmentController {
   }
 }
 
-function toResponse(s: Shipment, currencyExponent: number): ShipmentResponse {
+function nameIn(names: ReadonlyMap<string, string>, shipment: Shipment): string | null {
+  return shipment.merchantId === null ? null : (names.get(shipment.merchantId) ?? null);
+}
+
+function toResponse(
+  s: Shipment,
+  currencyExponent: number,
+  merchantName: string | null = null,
+): ShipmentResponse {
   return {
     id: s.id,
     trackingNumber: s.trackingNumber,
     merchantId: s.merchantId,
+    merchantName,
     externalReference: s.externalReference,
     recipientId: s.recipientId,
     status: s.status,
@@ -650,7 +786,7 @@ function toAddress(a: AddressView): AddressResponse {
   };
 }
 
-function toEventResponse(e: ShipmentEventView): EventResponse {
+function toEventResponse(e: ShipmentEventView, namesDrivers: boolean): EventResponse {
   return {
     id: e.id,
     sequence: e.sequence.toString(),
@@ -666,6 +802,9 @@ function toEventResponse(e: ShipmentEventView): EventResponse {
     routeId: e.routeId,
     legId: e.legId,
     reasonCode: e.reasonCode,
+    reasonLabels: e.reasonLabels,
+    hubName: e.hubName,
+    driverName: namesDrivers ? e.driverName : null,
   };
 }
 

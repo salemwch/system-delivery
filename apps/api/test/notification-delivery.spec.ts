@@ -8,6 +8,7 @@ import { TemplateService } from "../src/modules/notification/application/templat
 import { estimateSegments } from "../src/modules/notification/domain/templates.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { FeatureService } from "../src/modules/platform/application/feature.service.js";
+import { TrackingLinkService } from "../src/modules/platform/application/tracking-link.service.js";
 import { ChannelRoutingProvider } from "../src/modules/platform/infrastructure/channel-routing.provider.js";
 import { ConsoleNotificationProvider } from "../src/modules/platform/infrastructure/console-notification.provider.js";
 import { HttpSmsProvider } from "../src/modules/platform/infrastructure/http-sms.provider.js";
@@ -22,6 +23,7 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { stubConfig } from "./config.stub.js";
 import { CapturingNotificationProvider } from "./auth.factory.js";
 import type { ConsumedEvent } from "../src/modules/platform/domain/consumed-event.js";
 
@@ -273,11 +275,9 @@ describe("notification delivery", () => {
 
     beforeAll(() => {
       sms = new CapturingNotificationProvider();
-      const service = new NotificationService(
-        db,
-        new FeatureService(db, new AuditService(db)),
-        sms,
-      );
+      const features = new FeatureService(db, new AuditService(db));
+      const links = new TrackingLinkService(db, features, stubConfig());
+      const service = new NotificationService(db, features, sms, links);
       handler = new NotificationEventHandler(service);
     });
 

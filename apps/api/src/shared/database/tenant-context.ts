@@ -25,7 +25,15 @@ export function asTenantId(value: string): TenantId {
  * that somehow runs without a tenant context matches zero rows rather than
  * every row — fail closed, not open.
  */
-export const NO_TENANT = asTenantId("00000000-0000-0000-0000-000000000000");
+const NO_TENANT = asTenantId("00000000-0000-0000-0000-000000000000");
+
+/**
+ * The same default, set by each connection for itself: a managed cluster lets
+ * nobody set it on the role. Without it the setting falls back to an empty
+ * string after the first transaction, and the next unscoped query fails on the
+ * cast instead of finding nothing.
+ */
+export const NO_TENANT_YET = { "app.current_tenant_id": NO_TENANT };
 
 /**
  * The driver scope of a DRIVER-role login with no `drivers` record. A real UUID
@@ -91,6 +99,27 @@ export const TenantContext = {
   /** Runs `fn` with the given tenant context bound to the async execution path. */
   run<T>(state: TenantContextState, fn: () => T): T {
     return storage.run(state, fn);
+  },
+
+  /**
+   * Runs `fn` with the whole tenant in view instead of one driver's part of it.
+   *
+   * For what the SERVER decides about a route after checking that it is the
+   * caller's: whether every stop is settled, which parcels stay behind. Under the
+   * driver's own scope a parcel re-planned to a colleague is invisible, and a
+   * check that every stop is settled passes because the open one cannot be seen.
+   * Never for returning data to a driver.
+   */
+  withoutDriverScope<T>(fn: () => T): T {
+    const state = storage.getStore();
+    if (state?.driverId === undefined) {
+      return fn();
+    }
+    const whole: { -readonly [K in keyof TenantContextState]: TenantContextState[K] } = {
+      ...state,
+    };
+    delete whole.driverId;
+    return storage.run(whole, fn);
   },
 
   /** Current context, or `undefined` outside any bound scope. */

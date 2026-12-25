@@ -6,6 +6,7 @@ import { FleetModule } from "../fleet/index.js";
 import { NetworkModule } from "../network/index.js";
 import { PlatformModule } from "../platform/index.js";
 import { ShipmentModule } from "../shipment/index.js";
+import { DispatchController } from "./api/dispatch.controller.js";
 import { DriverSyncController } from "./api/driver-sync.controller.js";
 import { RouteController } from "./api/route.controller.js";
 import { AssignmentService } from "./application/assignment.service.js";
@@ -15,8 +16,12 @@ import {
 } from "./application/optimization.provider.js";
 import type { OptimizationProvider } from "./application/optimization.provider.js";
 import { DistributionNoteService } from "./application/distribution-note.service.js";
+import { DispatchEventHandler } from "./application/dispatch-event.handler.js";
 import { DriverSyncService } from "./application/driver-sync.service.js";
+import { DispatchExceptionService } from "./application/exception.service.js";
+import { RouteStopService } from "./application/route-stop.service.js";
 import { RouteService } from "./application/route.service.js";
+import { WorkQueueService } from "./application/work-queue.service.js";
 import { OsrmOptimizationProvider } from "./infrastructure/osrm-optimization.provider.js";
 import { OsrmClient } from "./infrastructure/osrm.client.js";
 
@@ -37,10 +42,14 @@ import { OsrmClient } from "./infrastructure/osrm.client.js";
  */
 @Module({
   imports: [PlatformModule, DirectoryModule, NetworkModule, FleetModule, ShipmentModule],
-  controllers: [RouteController, DriverSyncController],
+  controllers: [RouteController, DispatchController, DriverSyncController],
   providers: [
     RouteService,
+    RouteStopService,
+    WorkQueueService,
     AssignmentService,
+    DispatchEventHandler,
+    DispatchExceptionService,
     DistributionNoteService,
     DriverSyncService,
     OsrmClient,
@@ -60,6 +69,6 @@ import { OsrmClient } from "./infrastructure/osrm.client.js";
       inject: [AppConfigService, HeuristicOptimizationProvider, OsrmOptimizationProvider],
     },
   ],
-  exports: [RouteService, AssignmentService],
+  exports: [RouteService, AssignmentService, DispatchEventHandler],
 })
 export class DispatchModule {}

@@ -4,10 +4,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { optional, spread, text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
 import { toMinorUnits } from "./minor-units";
+import { decimalAmount } from "./schemas";
 
 /**
  * Les dépenses — recording and deciding.
@@ -21,29 +23,10 @@ import { toMinorUnits } from "./minor-units";
  * the kind of figure nobody re-checks.
  */
 
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
-}
-
-function optional(formData: FormData, field: string): string | undefined {
-  const value = text(formData, field).trim();
-  return value === "" ? undefined : value;
-}
-
-/** Spread-friendly optional — `exactOptionalPropertyTypes` forbids `undefined`. */
-function spread(key: string, value: string | undefined): Record<string, string> {
-  return value === undefined ? {} : { [key]: value };
-}
-
 const createSchema = z
   .object({
     categoryId: z.uuid(),
-    amount: z
-      .string()
-      .trim()
-      .regex(/^\d{1,12}([.,]\d{1,6})?$/u, "invalid"),
+    amount: decimalAmount,
     currency: z.string().trim().length(3),
     exponent: z.coerce.number().int().min(0).max(6),
     spentOn: z.iso.date(),

@@ -1,8 +1,7 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { CorrectionDecision } from "@/components/correction-decision";
-import { DataTable, PageHeader } from "@/components/ui";
+import { DataTable, NextPage, PageHeader, Tabs } from "@/components/ui";
 import { timezone } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
@@ -48,22 +47,13 @@ export default async function CorrectionsPage({
     <div className="space-y-4">
       <PageHeader title={messages.corrections} />
 
-      <div className="flex flex-wrap gap-2">
-        {TABS.map((tab) => (
-          <Link
-            key={tab}
-            href={tab === "PENDING_REVIEW" ? base : `${base}?status=${tab}`}
-            aria-current={tab === status ? "page" : undefined}
-            className={
-              tab === status
-                ? "rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white"
-                : "rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-            }
-          >
-            {statusLabel(tab, locale)}
-          </Link>
-        ))}
-      </div>
+      <Tabs
+        tabs={TABS.map((tab) => ({
+          label: statusLabel(tab, locale),
+          href: tab === "PENDING_REVIEW" ? base : `${base}?status=${tab}`,
+          active: tab === status,
+        }))}
+      />
 
       {result.data.length === 0 ? (
         <p className="rounded-lg border border-dashed border-slate-300 bg-white px-4 py-8 text-center text-sm text-slate-500">
@@ -133,16 +123,7 @@ export default async function CorrectionsPage({
         </DataTable>
       )}
 
-      {result.cursor === null ? null : (
-        <div className="flex justify-center">
-          <Link
-            href={`${base}?status=${status}&cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {messages.loadMore}
-          </Link>
-        </div>
-      )}
+      <NextPage cursor={result.cursor} base={base} query={{ status }} locale={locale} />
     </div>
   );
 }

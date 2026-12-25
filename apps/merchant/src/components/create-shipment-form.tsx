@@ -5,9 +5,11 @@ import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "./ui";
 import { createShipment } from "@/lib/actions";
+import { translate } from "@/lib/copy";
 import { EMPTY_FORM_STATE } from "@/lib/form-state";
 import { MESSAGES } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
+import { PARCEL } from "@/lib/parcel-copy";
 import type { AddressBookEntry } from "@/lib/queries";
 
 /**
@@ -48,21 +50,29 @@ export function CreateShipmentForm({
   const [city, setCity] = useState("");
 
   function fillFrom(entry: AddressBookEntry): void {
-    setName(entry.recipientName);
-    setPhone(entry.recipientPhone);
-    setAddress(entry.rawInput);
-    setCity(entry.city ?? "");
+    setName(entry.fullName);
+    setPhone(entry.phone);
+    setAddress(entry.lastDestination?.street ?? "");
+    setCity(entry.lastDestination?.city ?? "");
   }
 
+  const t = translate(PARCEL, locale);
+  const reasons: Readonly<Record<string, string>> = {
+    required: t.required,
+    format: t.invalidPhone,
+    SENDER_ADDRESS_REQUIRED: t.pickupMissing,
+    SENDER_CONTACT_REQUIRED: t.contactMissing,
+    MERCHANT_SUSPENDED: t.suspended,
+    RECIPIENT_BLOCKED: t.recipientBlocked,
+    FEATURE_NOT_ENTITLED: t.noCod,
+    UNAVAILABLE: t.unavailable,
+  };
   const errorFor = (field: string): string | undefined => {
     const code = state.fieldErrors[field];
     if (code === undefined) return undefined;
-    return code === "required"
-      ? messages.recipientName
-      : code === "format"
-        ? messages.recipientPhoneHint
-        : code;
+    return field === "codAmount" ? t.invalidAmount : (reasons[code] ?? code);
   };
+  const typed = (field: string): string => state.typed?.[field] ?? "";
 
   return (
     <form action={action} className="space-y-6">
@@ -71,7 +81,7 @@ export function CreateShipmentForm({
           role="alert"
           className="rounded-lg border border-red-300 bg-red-50 px-3 py-2 text-sm font-medium text-red-800"
         >
-          {messages.somethingWentWrong}
+          {reasons[state.error] ?? messages.somethingWentWrong}
         </p>
       ) : null}
 
@@ -82,15 +92,15 @@ export function CreateShipmentForm({
           <div className="mt-2 flex gap-2 overflow-x-auto pb-1">
             {addressBook.slice(0, 12).map((entry) => (
               <button
-                key={`${entry.recipientPhone}-${entry.addressId}`}
+                key={entry.phone}
                 type="button"
                 onClick={() => {
                   fillFrom(entry);
                 }}
                 className="min-h-11 shrink-0 rounded-lg border border-slate-300 bg-white px-3 py-2 text-start text-xs hover:border-brand"
               >
-                <span className="block font-medium">{entry.recipientName}</span>
-                <span className="ltr-isolate block text-slate-500">{entry.recipientPhone}</span>
+                <span className="block font-medium">{entry.fullName}</span>
+                <span className="ltr-isolate block text-slate-500">{entry.phone}</span>
               </button>
             ))}
           </div>
@@ -182,7 +192,13 @@ export function CreateShipmentForm({
         </Field>
 
         <Field label={messages.notes} name="notes" hint={messages.notesHint}>
-          <input id="notes" name="notes" maxLength={500} className={INPUT_CLASS} />
+          <input
+            id="notes"
+            name="notes"
+            maxLength={500}
+            defaultValue={typed("notes")}
+            className={INPUT_CLASS}
+          />
         </Field>
       </section>
 
@@ -193,7 +209,7 @@ export function CreateShipmentForm({
           label={`${messages.codAmount} (${currencyCode})`}
           name="codAmount"
           hint={messages.codAmountHint}
-          error={state.fieldErrors["codAmount"] === undefined ? undefined : messages.codAmountHint}
+          error={errorFor("codAmount")}
         >
           <input
             id="codAmount"
@@ -204,6 +220,7 @@ export function CreateShipmentForm({
             dir="ltr"
             placeholder="0"
             maxLength={30}
+            defaultValue={typed("codAmount")}
             className={INPUT_CLASS}
           />
         </Field>
@@ -218,6 +235,7 @@ export function CreateShipmentForm({
               min={0}
               max={1000000}
               dir="ltr"
+              defaultValue={typed("weightGrams")}
               className={INPUT_CLASS}
             />
           </Field>
@@ -230,12 +248,27 @@ export function CreateShipmentForm({
               inputMode="numeric"
               min={1}
               max={100}
-              defaultValue={1}
+              defaultValue={typed("parcelCount") || "1"}
               dir="ltr"
               className={INPUT_CLASS}
             />
           </Field>
         </div>
+
+        <Field
+          label={t.pickup}
+          name="pickupAddress"
+          hint={t.pickupHint}
+          error={errorFor("pickupAddress")}
+        >
+          <input
+            id="pickupAddress"
+            name="pickupAddress"
+            maxLength={500}
+            defaultValue={typed("pickupAddress")}
+            className={INPUT_CLASS}
+          />
+        </Field>
       </section>
 
       <SubmitButton idle={messages.create} busy={messages.creating} />

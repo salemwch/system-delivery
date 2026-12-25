@@ -1,0 +1,46 @@
+# Which hostname goes to which app. Hostnames come from proxy.env.
+http:
+  routers:
+    # The load balancer asks by address, not by name.
+    ready:
+      rule: "Path(`/ready`)"
+      service: api
+      priority: 1000
+    api:
+      rule: 'Host(`{{ env "API_HOST" }}`) || Host(`proxy`)'
+      service: api
+      middlewares: [retry]
+    web:
+      rule: 'Host(`{{ env "WEB_HOST" }}`)'
+      service: web
+      middlewares: [retry]
+    merchant:
+      rule: 'Host(`{{ env "MERCHANT_HOST" }}`)'
+      service: merchant
+      middlewares: [retry]
+    track:
+      rule: 'Host(`{{ env "TRACK_HOST" }}`)'
+      service: track
+      middlewares: [retry]
+
+  middlewares:
+    # Only when no connection could be made, so a command is never sent twice.
+    retry:
+      retry: { attempts: 4, initialInterval: 200ms }
+
+  services:
+    api:
+      loadBalancer:
+        healthCheck: { path: /ready, interval: 3s, timeout: 3s }
+        servers:
+          - url: http://api-1:3000
+          - url: http://api-2:3000
+    web:
+      loadBalancer:
+        servers: [{ url: "http://web:3000" }]
+    merchant:
+      loadBalancer:
+        servers: [{ url: "http://merchant:3000" }]
+    track:
+      loadBalancer:
+        servers: [{ url: "http://track:3000" }]

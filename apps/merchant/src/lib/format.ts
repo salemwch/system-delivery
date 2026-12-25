@@ -28,6 +28,26 @@ export function formatMoney(amountMinor: number, exponent: number, locale: Local
 }
 
 /**
+ * An amount as the API sends it, with its currency: "230,000 TND".
+ *
+ * The digits are cut from the string, never converted to a number: a total over
+ * many parcels may be larger than a JavaScript number holds exactly.
+ */
+export function moneyText(
+  amountMinor: string,
+  exponent: number,
+  currency: string,
+  locale: Locale,
+): string {
+  const sign = amountMinor.startsWith("-") ? "-" : "";
+  const digits = amountMinor.replace("-", "").padStart(exponent + 1, "0");
+  const whole = groupDigits(digits.slice(0, digits.length - exponent), locale);
+  const fraction = digits.slice(digits.length - exponent);
+  const mark = locale === "en" ? "." : ",";
+  return `${sign}${whole}${exponent === 0 ? "" : `${mark}${fraction}`} ${currency}`;
+}
+
+/**
  * Parses a merchant-typed amount into minor units.
  *
  * ⚠️ Accepts both `,` and `.` as the decimal mark. A Tunisian merchant types
@@ -117,4 +137,14 @@ export function formatWeight(grams: number, locale: Locale): string {
   }
   const kg = (grams / 1000).toFixed(grams % 1000 === 0 ? 0 : 1);
   return locale === "ar" ? `${kg} كغ` : `${kg} kg`;
+}
+
+/** From one calendar day (`YYYY-MM-DD`) to another, the same wherever it is read. */
+export function formatPeriod(from: string, to: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(LOCALE_TAGS[locale], {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).formatRange(new Date(`${from}T00:00:00Z`), new Date(`${to}T00:00:00Z`));
 }

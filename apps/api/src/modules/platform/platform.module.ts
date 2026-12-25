@@ -7,7 +7,10 @@ import { OutboxService } from "./application/outbox.service.js";
 import { AuditService } from "./application/audit.service.js";
 import { DeadLetterService } from "./application/dead-letter.service.js";
 import { OperatingConfigService } from "./application/operating-config.service.js";
+import { OperatingSettingsService } from "./application/operating-settings.service.js";
+import { RetentionService } from "./application/retention.service.js";
 import { TenantService } from "./application/tenant.service.js";
+import { TrackingLinkService } from "./application/tracking-link.service.js";
 import { WorkloadService } from "./application/workload.service.js";
 import { NOTIFICATION_PROVIDER } from "./domain/notification-provider.js";
 import { ChannelRoutingProvider } from "./infrastructure/channel-routing.provider.js";
@@ -25,11 +28,14 @@ import { ConsoleNotificationProvider } from "./infrastructure/console-notificati
     OutboxService,
     FeatureService,
     TenantService,
+    TrackingLinkService,
     ConfigBootstrapService,
     AuditService,
     OperatingConfigService,
+    OperatingSettingsService,
     DeadLetterService,
     WorkloadService,
+    RetentionService,
     // The single binding of the outbound-message transport. Both `notification`
     // (business notifications) and `identity` (driver OTP) consume it, so it is
     // bound once here rather than in each.
@@ -44,10 +50,13 @@ import { ConsoleNotificationProvider } from "./infrastructure/console-notificati
     OutboxService,
     FeatureService,
     TenantService,
+    TrackingLinkService,
     AuditService,
     OperatingConfigService,
+    OperatingSettingsService,
     DeadLetterService,
     WorkloadService,
+    RetentionService,
     NOTIFICATION_PROVIDER,
   ],
 })

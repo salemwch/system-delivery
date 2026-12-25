@@ -1,12 +1,10 @@
-export type Locale = "ar" | "fr" | "en";
+export const LOCALES = ["ar", "fr", "en"] as const;
+export type Locale = (typeof LOCALES)[number];
 const DEFAULT_LOCALE: Locale = "fr";
 
 export function toLocale(value: string): Locale {
   const lower = value.toLowerCase();
-  if (lower === "ar" || lower === "fr" || lower === "en") {
-    return lower;
-  }
-  return DEFAULT_LOCALE;
+  return LOCALES.find((locale) => locale === lower) ?? DEFAULT_LOCALE;
 }
 
 export function directionOf(locale: Locale): "rtl" | "ltr" {
@@ -28,6 +26,7 @@ interface Messages {
   readonly fleet: string;
   readonly network: string;
   readonly merchants: string;
+  readonly recipients: string;
   readonly pickups: string;
   readonly custody: string;
   readonly finance: string;
@@ -83,9 +82,6 @@ interface Messages {
   readonly reference: string;
   readonly contact: string;
   readonly parcels: string;
-  readonly pickupWindow: string;
-  readonly claimPickup: string;
-  readonly pickupNotClaimable: string;
   readonly invoices: string;
   readonly invoice: string;
   readonly creditNote: string;
@@ -117,8 +113,6 @@ interface Messages {
   readonly legalAddress: string;
   readonly issueWarning: string;
   readonly correctsInvoice: string;
-  readonly invoiceActionFailed: string;
-  readonly assignedToYou: string;
   readonly pickupAddress: string;
   readonly pickupAddressHint: string;
   readonly city: string;
@@ -134,12 +128,7 @@ interface Messages {
   readonly errorPhone: string;
   readonly errorFormat: string;
   readonly errorWindowOrder: string;
-  readonly requestPickup: string;
-  readonly acceptPickup: string;
-  readonly pickupWindowFrom: string;
-  readonly pickupWindowTo: string;
   readonly notes: string;
-  readonly pickupCreated: string;
   readonly documents: string;
   readonly deliveryNote: string;
   readonly consignmentNote: string;
@@ -311,8 +300,9 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     fleet: "الأسطول",
     network: "الشبكة",
     merchants: "التجار",
+    recipients: "المستلمون",
     pickups: "الاستلام",
-    custody: "الحراسة",
+    custody: "بيانات النقل",
     finance: "المالية",
     complaints: "الشكاوى",
     users: "المستخدمون",
@@ -351,7 +341,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     assignAccountManager: "إسناد المسؤول التجاري",
     portalLogin: "حساب بوابة التاجر",
     createPortalLogin: "إنشاء حساب للتاجر",
-    credentialShownOnce: "تُعرض كلمة المرور مرة واحدة فقط. سلّمها للتاجر الآن.",
+    credentialShownOnce: "تُعرض كلمة المرور مرة واحدة فقط. سلّمها لصاحبها الآن.",
     temporaryPassword: "كلمة المرور المؤقتة",
     performance: "الأداء",
     totalShipments: "إجمالي الطرود",
@@ -364,8 +354,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     reference: "المرجع",
     contact: "جهة الاتصال",
     parcels: "الطرود",
-    pickupWindow: "الموعد",
-    claimPickup: "أتكفّل بها",
     invoices: "الفواتير",
     invoice: "فاتورة",
     creditNote: "إشعار دائن",
@@ -397,9 +385,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     legalAddress: "العنوان القانوني",
     issueWarning: "الإصدار نهائي: يستهلك رقمًا لا يمكن استرجاعه، وتصبح الفاتورة غير قابلة للتعديل.",
     correctsInvoice: "يلغي ويعوض الفاتورة",
-    invoiceActionFailed: "تعذّر تنفيذ العملية.",
-    pickupNotClaimable: "لم تعد متاحة",
-    assignedToYou: "مُسندة إليك",
     pickupAddress: "عنوان الاستلام",
     pickupAddressHint: "بدونه لا يمكن طلب استلام لهذا التاجر",
     city: "المدينة",
@@ -415,12 +400,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     errorPhone: "رقم هاتف غير صالح",
     errorFormat: "صيغة غير صالحة",
     errorWindowOrder: "يجب أن تكون النهاية بعد البداية",
-    requestPickup: "طلب استلام",
-    acceptPickup: "قبول",
-    pickupWindowFrom: "من",
-    pickupWindowTo: "إلى",
     notes: "ملاحظات",
-    pickupCreated: "تم إنشاء طلب الاستلام. اقبله ثم تكفّل به.",
     documents: "الوثائق",
     deliveryNote: "وصل التسليم",
     consignmentNote: "وصل الإرسال",
@@ -588,8 +568,9 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     fleet: "Flotte",
     network: "Réseau",
     merchants: "Commerçants",
+    recipients: "Destinataires",
     pickups: "Ramassages",
-    custody: "Custody",
+    custody: "Manifestes",
     finance: "Finance",
     complaints: "Réclamations",
     users: "Utilisateurs",
@@ -629,7 +610,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     portalLogin: "Accès portail commerçant",
     createPortalLogin: "Créer l'accès du commerçant",
     credentialShownOnce:
-      "Le mot de passe n'est affiché qu'une seule fois. Remettez-le au commerçant maintenant.",
+      "Le mot de passe n'est affiché qu'une seule fois. Transmettez-le maintenant.",
     temporaryPassword: "Mot de passe temporaire",
     performance: "Performance",
     totalShipments: "Total des colis",
@@ -642,8 +623,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     reference: "Référence",
     contact: "Contact",
     parcels: "Colis",
-    pickupWindow: "Créneau",
-    claimPickup: "Je m'en charge",
     invoices: "Factures",
     invoice: "Facture",
     creditNote: "Avoir",
@@ -676,9 +655,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     issueWarning:
       "L'émission est définitive : elle consomme un numéro non réutilisable et fige la facture.",
     correctsInvoice: "Annule et remplace la facture",
-    invoiceActionFailed: "L'opération n'a pas pu aboutir.",
-    pickupNotClaimable: "Plus disponible",
-    assignedToYou: "Qui vous est attribué",
     pickupAddress: "Adresse de ramassage",
     pickupAddressHint: "Sans elle, aucun ramassage ne peut être demandé pour ce commerçant",
     city: "Ville",
@@ -695,12 +671,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     errorPhone: "Numéro de téléphone invalide",
     errorFormat: "Format invalide",
     errorWindowOrder: "La fin doit être après le début",
-    requestPickup: "Demander un ramassage",
-    acceptPickup: "Accepter",
-    pickupWindowFrom: "De",
-    pickupWindowTo: "À",
     notes: "Notes",
-    pickupCreated: "Demande de ramassage créée. Acceptez-la puis prenez-la en charge.",
     documents: "Documents",
     deliveryNote: "Bon de livraison",
     consignmentNote: "Bon d’envoi",
@@ -871,8 +842,9 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     fleet: "Fleet",
     network: "Network",
     merchants: "Merchants",
+    recipients: "Recipients",
     pickups: "Pickups",
-    custody: "Custody",
+    custody: "Manifests",
     finance: "Finance",
     complaints: "Complaints",
     users: "Users",
@@ -911,7 +883,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     assignAccountManager: "Assign account manager",
     portalLogin: "Merchant portal login",
     createPortalLogin: "Create merchant login",
-    credentialShownOnce: "The password is shown once. Hand it to the merchant now.",
+    credentialShownOnce: "The password is shown once. Hand it over now.",
     temporaryPassword: "Temporary password",
     performance: "Performance",
     totalShipments: "Total shipments",
@@ -924,8 +896,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     reference: "Reference",
     contact: "Contact",
     parcels: "Parcels",
-    pickupWindow: "Window",
-    claimPickup: "I'll take it",
     invoices: "Invoices",
     invoice: "Invoice",
     creditNote: "Credit note",
@@ -958,9 +928,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     issueWarning:
       "Issuing is final: it consumes a number that cannot be reused and freezes the invoice.",
     correctsInvoice: "Cancels and replaces invoice",
-    invoiceActionFailed: "The operation could not be completed.",
-    pickupNotClaimable: "No longer available",
-    assignedToYou: "Assigned to you",
     pickupAddress: "Pickup address",
     pickupAddressHint: "Without it, no pickup can be requested for this merchant",
     city: "City",
@@ -976,12 +943,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     errorPhone: "Invalid phone number",
     errorFormat: "Invalid format",
     errorWindowOrder: "The end must be after the start",
-    requestPickup: "Request a pickup",
-    acceptPickup: "Accept",
-    pickupWindowFrom: "From",
-    pickupWindowTo: "To",
     notes: "Notes",
-    pickupCreated: "Pickup request created. Accept it, then claim it.",
     documents: "Documents",
     deliveryNote: "Delivery note",
     consignmentNote: "Consignment note",
@@ -1134,47 +1096,5 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     import: "Import shipments",
     importPickMerchant: "Pick the merchant first — the file carries no merchant column.",
     print: "Print",
-  },
-};
-
-export const STATUS_LABELS: Readonly<Record<Locale, Readonly<Record<string, string>>>> = {
-  ar: {
-    CREATED: "جديد",
-    PICKUP_ASSIGNED: "معيّن للاستلام",
-    PICKED_UP: "تم الاستلام",
-    AT_HUB: "في المركز",
-    IN_TRANSIT: "قيد النقل",
-    OUT_FOR_DELIVERY: "خارج للتوصيل",
-    DELIVERED: "تم التسليم",
-    FAILED_ATTEMPT: "محاولة فاشلة",
-    RETURN_PENDING: "قيد الإرجاع",
-    RETURNED: "مُرجع",
-    CANCELLED: "ملغى",
-  },
-  fr: {
-    CREATED: "Créé",
-    PICKUP_ASSIGNED: "Ramassage assigné",
-    PICKED_UP: "Ramassé",
-    AT_HUB: "Au hub",
-    IN_TRANSIT: "En transit",
-    OUT_FOR_DELIVERY: "En livraison",
-    DELIVERED: "Livré",
-    FAILED_ATTEMPT: "Tentative échouée",
-    RETURN_PENDING: "Retour en cours",
-    RETURNED: "Retourné",
-    CANCELLED: "Annulé",
-  },
-  en: {
-    CREATED: "Created",
-    PICKUP_ASSIGNED: "Pickup assigned",
-    PICKED_UP: "Picked up",
-    AT_HUB: "At hub",
-    IN_TRANSIT: "In transit",
-    OUT_FOR_DELIVERY: "Out for delivery",
-    DELIVERED: "Delivered",
-    FAILED_ATTEMPT: "Failed attempt",
-    RETURN_PENDING: "Return pending",
-    RETURNED: "Returned",
-    CANCELLED: "Cancelled",
   },
 };

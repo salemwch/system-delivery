@@ -1,12 +1,13 @@
 import { Injectable } from "@nestjs/common";
 
-import { AddressService } from "../../directory/index.js";
-import type { AddressView } from "../../directory/index.js";
+import { AddressService, addressLines } from "../../directory/index.js";
 import { TenantService } from "../../platform/index.js";
+import { formatDocumentAmount } from "../../../shared/documents/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
-import { BusinessRuleError } from "../../../shared/errors/index.js";
+import { BusinessRuleError, NotFoundError } from "../../../shared/errors/index.js";
 import { renderDocument, toDocumentLocale } from "../domain/document.js";
 import type { DocumentLocale, DocumentType } from "../domain/document.js";
+import { renderLabels } from "../domain/label-document.js";
 import { parcelQrSvg } from "../domain/parcel-qr.js";
 import type { Shipment } from "../domain/schema.js";
 import { ShipmentService } from "./shipment.service.js";
@@ -87,7 +88,7 @@ export class DocumentService {
       this.addresses.getById(shipment.originAddressId),
       this.addresses.getById(shipment.destinationAddressId),
       parcelQrSvg(shipment.trackingNumber),
-      this.codAmountOf(shipment),
+      this.codAmountOf(shipment, resolvedLocale),
     ]);
 
     const html = renderDocument({
@@ -125,17 +126,65 @@ export class DocumentService {
   }
 
   /**
+   * The labels to stick on these parcels, in the order asked for.
+   *
+   * Refuses the whole batch when one parcel cannot be seen. Printing the others
+   * would leave a box without a label and nothing on the page to say which.
+   */
+  async renderLabels(shipmentIds: readonly string[], locale?: string): Promise<string> {
+    const ids = [...new Set(shipmentIds)];
+    const [profile, found] = await Promise.all([
+      this.tenants.profile(),
+      this.shipments.findManyByIds(ids),
+    ]);
+    const addresses = await this.addresses.getManyByIds(found.map((s) => s.destinationAddressId));
+    const resolvedLocale = toDocumentLocale(locale ?? profile.defaultLocale);
+    const byId = new Map(found.map((shipment) => [shipment.id, shipment]));
+
+    const labels = await Promise.all(
+      ids.map(async (id) => {
+        const shipment = byId.get(id);
+        const destination = addresses.get(shipment?.destinationAddressId ?? "");
+        if (shipment === undefined || destination === undefined) {
+          throw new NotFoundError("Shipment");
+        }
+        const [qrSvg, codAmount] = await Promise.all([
+          parcelQrSvg(shipment.trackingNumber),
+          this.codAmountOf(shipment, resolvedLocale),
+        ]);
+        return {
+          trackingNumber: shipment.trackingNumber,
+          qrSvg,
+          senderName: shipment.senderName,
+          senderPhone: shipment.senderPhone,
+          recipientName: shipment.recipientName,
+          recipientPhone: shipment.recipientPhone,
+          city: destination.city,
+          addressLines: addressLines(destination),
+          accessNotes: destination.accessNotes,
+          parcelCount: shipment.parcelCount,
+          codAmount,
+          currency: shipment.currency,
+          externalReference: shipment.externalReference,
+        };
+      }),
+    );
+    return renderLabels(labels, profile.name, resolvedLocale);
+  }
+
+  /**
    * A COD amount as a decimal string, or null when the parcel carries no COD.
    *
    * Null rather than "0.000": a document that prints a zero amount invites a
    * driver to ask for nothing and a recipient to wonder what it means. "Aucun" is
    * unambiguous.
    */
-  private async codAmountOf(shipment: Shipment): Promise<string | null> {
+  private async codAmountOf(shipment: Shipment, locale: DocumentLocale): Promise<string | null> {
     if (shipment.codAmountMinor <= 0n) {
       return null;
     }
-    return this.currency.toDecimal(shipment.codAmountMinor, shipment.currency);
+    const exponent = await this.currency.exponentOf(shipment.currency);
+    return formatDocumentAmount(shipment.codAmountMinor, exponent, locale);
   }
 
   /** The reason recorded on the `return_initiated` event, when one was captured. */
@@ -160,25 +209,4 @@ export class DocumentService {
       );
     }
   }
-}
-
-/**
- * The printable lines of an address.
- *
- * Falls back to `rawInput` when nothing has been normalised — an ungeocoded
- * address is ordinary in this market (docs/01 §MENA), and a blank address block on
- * a driver's paperwork is worse than an unstructured one.
- */
-function addressLines(address: AddressView): readonly string[] {
-  const structured = [
-    address.normalisedLine1,
-    address.normalisedLine2,
-    [address.postalCode, address.city]
-      .filter((part) => part !== null)
-      .join(" ")
-      .trim(),
-    address.region,
-  ].filter((line): line is string => line !== null && line.trim().length > 0);
-
-  return structured.length > 0 ? structured : [address.rawInput];
 }

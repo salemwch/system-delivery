@@ -4,10 +4,12 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { optional, text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
 import { toMinorUnits } from "./minor-units";
+import { decimalAmount } from "./schemas";
 
 /**
  * Villes — coverage and tariff.
@@ -20,23 +22,6 @@ import { toMinorUnits } from "./minor-units";
  * `Number(x) * 1000` is wrong on values like 4.005 and the error is a millime —
  * invisible in a form, permanent on an invoice.
  */
-
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
-}
-
-/** An optional field: empty means "not provided", never the empty string. */
-function optionalText(formData: FormData, field: string): string | undefined {
-  const value = text(formData, field).trim();
-  return value === "" ? undefined : value;
-}
-
-const decimalAmount = z
-  .string()
-  .trim()
-  .regex(/^\d{1,12}([.,]\d{1,6})?$/u, "invalid");
 
 const citySchema = z.object({
   code: z.string().trim().min(1).max(50),
@@ -69,15 +54,15 @@ export async function saveCity(
   const parsed = citySchema.safeParse({
     code: text(formData, "code"),
     name: text(formData, "name"),
-    nameAr: optionalText(formData, "nameAr"),
+    nameAr: optional(formData, "nameAr"),
     governorate: text(formData, "governorate"),
-    postalCode: optionalText(formData, "postalCode"),
+    postalCode: optional(formData, "postalCode"),
     currency: text(formData, "currency"),
     exponent: text(formData, "exponent"),
     deliveryFee: text(formData, "deliveryFee"),
     returnFee: text(formData, "returnFee"),
     deliveryDelayDays: text(formData, "deliveryDelayDays"),
-    aliases: optionalText(formData, "aliases"),
+    aliases: optional(formData, "aliases"),
   });
   if (!parsed.success) {
     return { error: "validation", fieldErrors: fieldErrorsFrom(parsed.error) };

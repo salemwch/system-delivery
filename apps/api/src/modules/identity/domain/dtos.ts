@@ -52,6 +52,47 @@ const identityFields = {
   locale: locale.optional(),
 } as const;
 
+/** The rules every set of roles obeys, whether granted at creation or later. */
+function checkRoles(
+  roles: readonly (typeof ROLES)[number][],
+  ctx: { addIssue(issue: { code: "custom"; path: string[]; message: string }): void },
+): void {
+  const refuse = (message: string) => {
+    ctx.addIssue({ code: "custom", path: ["roles"], message });
+  };
+  const unique = new Set(roles);
+  if (unique.size !== roles.length) {
+    refuse("roles must be unique");
+  }
+  // Cross-tenant support access is granted by the platform operator out of
+  // band, never by a tenant administrator through the tenant's own API — a
+  // tenant that could mint one could reach every other tenant.
+  if (unique.has("PLATFORM_ADMIN")) {
+    refuse("PLATFORM_ADMIN cannot be granted through this endpoint");
+  }
+  // MERCHANT and COMMERCIAL are the two roles scoped BELOW the tenant; every
+  // other role sees the whole of it. Combining either with a tenant-wide role
+  // yields an account whose courier-side permissions silently return almost
+  // nothing — a dispatcher who is also a commercial would see only the
+  // shipments of the merchants they manage, which reads as data loss rather
+  // than as a misconfiguration, and is diagnosed by nobody for weeks.
+  for (const scoped of ["MERCHANT", "COMMERCIAL"] as const) {
+    if (unique.has(scoped) && unique.size > 1) {
+      refuse(`${scoped} cannot be combined with another role`);
+    }
+  }
+}
+
+/**
+ * A person's roles, replaced as a whole. A merchant's login is not one of them:
+ * it is tied to a merchant when it is created, and stays a merchant's login.
+ */
+export const changeRolesSchema = z
+  .strictObject({ roles: z.array(roleName.exclude(["MERCHANT"])).min(1) })
+  .superRefine((value, ctx) => {
+    checkRoles(value.roles, ctx);
+  });
+
 export const createUserSchema = z
   .strictObject({
     ...identityFields,
@@ -68,22 +109,8 @@ export const createUserSchema = z
     hubScope: z.array(z.uuid()).max(100).optional(),
   })
   .superRefine((value, ctx) => {
+    checkRoles(value.roles, ctx);
     const unique = new Set(value.roles);
-    if (unique.size !== value.roles.length) {
-      ctx.addIssue({ code: "custom", path: ["roles"], message: "roles must be unique" });
-    }
-
-    // Cross-tenant support access is granted by the platform operator out of
-    // band, never by a tenant administrator through the tenant's own API — a
-    // tenant that could mint one could reach every other tenant.
-    if (unique.has("PLATFORM_ADMIN")) {
-      ctx.addIssue({
-        code: "custom",
-        path: ["roles"],
-        message: "PLATFORM_ADMIN cannot be granted through this endpoint",
-      });
-    }
-
     const isMerchant = unique.has("MERCHANT");
 
     // Invariant I23, checked here so the caller gets a field-level 422 instead
@@ -102,22 +129,6 @@ export const createUserSchema = z
         path: ["merchantId"],
         message: "merchantId is only valid for the MERCHANT role (invariant I23)",
       });
-    }
-
-    // MERCHANT and COMMERCIAL are the two roles scoped BELOW the tenant; every
-    // other role sees the whole of it. Combining either with a tenant-wide role
-    // yields an account whose courier-side permissions silently return almost
-    // nothing — a dispatcher who is also a commercial would see only the
-    // shipments of the merchants they manage, which reads as data loss rather
-    // than as a misconfiguration, and is diagnosed by nobody for weeks.
-    for (const scoped of ["MERCHANT", "COMMERCIAL"] as const) {
-      if (unique.has(scoped) && unique.size > 1) {
-        ctx.addIssue({
-          code: "custom",
-          path: ["roles"],
-          message: `${scoped} cannot be combined with another role`,
-        });
-      }
     }
 
     if (isMerchant && value.hubScope !== undefined) {
@@ -161,6 +172,8 @@ export const updateUserSchema = z
   .refine((value) => Object.keys(value).length > 0, {
     message: "at least one field must be provided",
   });
+
+export type UpdateUserInput = z.infer<typeof updateUserSchema>;
 
 export const listUsersQuerySchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(200).optional(),

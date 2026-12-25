@@ -49,6 +49,10 @@ export const AUDIT_ACTIONS = [
   "merchant.application_approved",
   "merchant.application_rejected",
 
+  // Refusing to deliver to a person ever again, and who decided it.
+  "recipient.blocked",
+  "recipient.unblocked",
+
   // ── Tenant lifecycle and configuration (§10) ───────────────────────────────
   "tenant.provisioned",
   "tenant.updated",
@@ -79,12 +83,25 @@ export const AUDIT_ACTIONS = [
   // `address.geocode_corrected`, with the decision in its context.
   "address.geocode_correction_rejected",
 
+  // ── Complaints ─────────────────────────────────────────────────────────────
+  // How a claim against the company was decided, and by whom.
+  "complaint.status_changed",
+
+  // ── Dispatch ───────────────────────────────────────────────────────────────
+  // A route called off takes parcels off a driver, and an exception closed says
+  // that somebody dealt with it. Both are a person's word, recorded nowhere else.
+  "route.cancelled",
+  "dispatch.exception_resolved",
+
   // ── Money (§10: all ledger adjustments, variance, approvals) ───────────────
   "ledger.adjusted",
   "remittance.confirmed_with_variance",
   "remittance.disputed",
+  "remittance.resolved",
   "settlement.approved",
   "settlement.marked_paid",
+  // Frees its parcels for another settlement: who undid an approved payment.
+  "settlement.cancelled",
   "cod.amount_changed",
   // Approving a dépense moves real money out of a cash box or a bank account and
   // posts a ledger transaction. A rejection produces nothing anywhere else, so

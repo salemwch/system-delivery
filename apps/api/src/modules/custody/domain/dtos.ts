@@ -29,10 +29,17 @@ export const openManifestSchema = z.strictObject({
 });
 export type OpenManifestInput = z.infer<typeof openManifestSchema>;
 
-export const addManifestItemSchema = z.strictObject({
-  idempotencyKey,
-  shipmentId: z.uuid(),
-});
+/** The parcel by its id, or by the label a scanner reads. */
+export const addManifestItemSchema = z
+  .strictObject({
+    idempotencyKey,
+    shipmentId: z.uuid().optional(),
+    trackingNumber: trackingNumber.optional(),
+  })
+  .refine((value) => (value.shipmentId === undefined) !== (value.trackingNumber === undefined), {
+    message: "send either shipmentId or trackingNumber",
+    path: ["trackingNumber"],
+  });
 export type AddManifestItemInput = z.infer<typeof addManifestItemSchema>;
 
 export const sealManifestSchema = z.strictObject({
@@ -97,7 +104,7 @@ export const hubInboundScanBatchSchema = z.strictObject({
 export type HubInboundScanBatchInput = z.infer<typeof hubInboundScanBatchSchema>;
 
 export const listManifestsSchema = z.strictObject({
-  limit: z.number().int().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.uuid().optional(),
   status: z.enum(["OPEN", "SEALED", "IN_TRANSIT", "RECEIVED", "RECONCILED"]).optional(),
   type: z.enum(MANIFEST_TYPES).optional(),

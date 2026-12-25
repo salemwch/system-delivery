@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from "@nestjs/common";
 import { z } from "zod";
 
-import { zodBody } from "../../../shared/http/index.js";
+import { zodBody, queryFlag } from "../../../shared/http/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
 import { RequirePermissions } from "../../identity/index.js";
 import { CityService } from "../application/city.service.js";
@@ -15,10 +15,7 @@ const listQuerySchema = z.object({
   governorate: z.string().min(1).optional(),
   zoneId: z.string().min(1).optional(),
   search: z.string().min(1).optional(),
-  active: z
-    .enum(["true", "false"])
-    .transform((v) => v === "true")
-    .optional(),
+  active: queryFlag.optional(),
 });
 
 interface CityResponse {

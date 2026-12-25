@@ -1,12 +1,11 @@
-import Link from "next/link";
-import { notFound } from "next/navigation";
-
 import { CancelShipmentForm } from "@/components/cancel-shipment-form";
-import { SECONDARY_BUTTON_CLASS, StatusBadge } from "@/components/ui";
-import { ApiError } from "@/lib/api";
-import { apiBaseUrl, timezone } from "@/lib/config";
+import { BackLink, SECONDARY_BUTTON_CLASS, StatusBadge } from "@/components/ui";
+import { orNotFound } from "@/lib/api";
+import { timezone } from "@/lib/config";
+import { inLocale } from "@/lib/copy";
 import { formatDateTime, formatMoney, formatWeight } from "@/lib/format";
 import { EVENT_LABELS, MESSAGES, toLocale } from "@/lib/i18n";
+import { PARCEL } from "@/lib/parcel-copy";
 import { fetchBootstrap, fetchShipment, fetchShipmentEvents } from "@/lib/queries";
 
 /** Statuses a merchant may still cancel. Past pickup the courier holds the parcel. */
@@ -25,18 +24,7 @@ export default async function ShipmentDetailPage({
   const query = await searchParams;
   const tz = timezone();
 
-  let shipment;
-  try {
-    shipment = await fetchShipment(id);
-  } catch (error) {
-    // A merchant asking for another merchant's parcel gets a not-found, because
-    // RLS narrows the row away entirely (invariant I24) — the API cannot tell
-    // "yours and missing" from "someone else's", and neither should this page.
-    if (error instanceof ApiError && (error.status === 404 || error.status === 403)) {
-      notFound();
-    }
-    throw error;
-  }
+  const shipment = await orNotFound(fetchShipment(id));
 
   const [config, events] = await Promise.all([
     fetchBootstrap(),
@@ -45,6 +33,17 @@ export default async function ShipmentDetailPage({
 
   const cod = Number(shipment.codAmountMinor);
   const justCreated = query["created"] === "1";
+  const links: readonly (readonly [string, string])[] = [
+    ...(shipment.trackingUrl === null
+      ? []
+      : [[shipment.trackingUrl, inLocale(PARCEL.trackingPage, locale)] as const]),
+    [`/${locale}/labels?ids=${shipment.id}`, inLocale(PARCEL.printLabel, locale)],
+    [`/${locale}/documents/${shipment.id}/consignment-note`, messages.consignmentNote],
+    [`/${locale}/documents/${shipment.id}/delivery-note`, messages.deliveryNote],
+    ...(shipment.status === "RETURN_PENDING" || shipment.status === "RETURNED"
+      ? [[`/${locale}/documents/${shipment.id}/return-note`, messages.returnNote] as const]
+      : []),
+  ];
 
   return (
     <div className="space-y-6">
@@ -58,9 +57,7 @@ export default async function ShipmentDetailPage({
       ) : null}
 
       <header>
-        <Link href={`/${locale}/shipments`} className="text-sm text-brand">
-          ← {messages.back}
-        </Link>
+        <BackLink href={`/${locale}/shipments`} label={messages.back} />
         <div className="mt-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="truncate text-xl font-bold">{shipment.recipientName}</h1>
@@ -91,7 +88,9 @@ export default async function ShipmentDetailPage({
 
           <dt className="text-slate-600">{messages.parcelDetails}</dt>
           <dd className="font-medium">
-            {shipment.parcelCount} · {formatWeight(shipment.weightGrams, locale)}
+            {shipment.parcelCount}
+            {/* Zero is a weight nobody entered, not a parcel that weighs nothing. */}
+            {shipment.weightGrams === 0 ? null : ` · ${formatWeight(shipment.weightGrams, locale)}`}
           </dd>
 
           <dt className="text-slate-600">{messages.created}</dt>
@@ -102,22 +101,17 @@ export default async function ShipmentDetailPage({
       {/* Documents open in a new tab as print-ready HTML — the browser's own
           Print-to-PDF makes the PDF, which is what renders Arabic correctly. */}
       <section className="flex flex-wrap gap-2">
-        <a
-          className={SECONDARY_BUTTON_CLASS}
-          href={`${apiBaseUrl()}/v1/shipments/${shipment.id}/documents/bon-de-livraison?locale=${locale}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          🖨 {messages.deliveryNote}
-        </a>
-        <a
-          className={SECONDARY_BUTTON_CLASS}
-          href={`${apiBaseUrl()}/v1/shipments/${shipment.id}/documents/bon-d-envoi?locale=${locale}`}
-          target="_blank"
-          rel="noreferrer"
-        >
-          🖨 {messages.consignmentNote}
-        </a>
+        {links.map(([href, label]) => (
+          <a
+            key={href}
+            className={SECONDARY_BUTTON_CLASS}
+            href={href}
+            target="_blank"
+            rel="noreferrer"
+          >
+            {label}
+          </a>
+        ))}
       </section>
 
       {events.length > 0 ? (
@@ -138,7 +132,7 @@ export default async function ShipmentDetailPage({
                   <p className="text-sm font-medium">
                     {EVENT_LABELS[locale][event.eventType] ?? event.eventType}
                   </p>
-                  <p className="ltr-isolate text-xs text-slate-500">
+                  <p className="text-xs text-slate-500">
                     {formatDateTime(event.occurredAt, locale, tz)}
                   </p>
                 </div>

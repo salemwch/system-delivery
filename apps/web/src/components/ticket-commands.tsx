@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { updateTicket } from "@/lib/support-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -85,11 +86,7 @@ function StatusButton({
       <input type="hidden" name="ticketId" value={ticketId} />
       <input type="hidden" name="status" value={to} />
       <Submit label={label} pendingLabel={messages.loading} className={className} />
-      {state.error === null ? null : (
-        <p role="alert" className="mt-1 text-xs font-medium text-red-700">
-          <span className="ltr-isolate font-mono">{state.error}</span>
-        </p>
-      )}
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }

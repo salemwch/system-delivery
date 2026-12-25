@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { and, sql } from "drizzle-orm";
 import { z } from "zod";
 
-import { DatabaseService } from "../../../shared/database/index.js";
+import { DatabaseService, containsPattern } from "../../../shared/database/index.js";
 import { ValidationError } from "../../../shared/errors/index.js";
 import { parseWithZod } from "../../../shared/http/index.js";
 import { shipments } from "../domain/schema.js";
@@ -82,7 +82,7 @@ export class AddressBookService {
           ? []
           : [
               sql`(${shipments.recipientPhone} like ${`${params.q}%`}
-                   or ${shipments.recipientName} ilike ${`%${params.q}%`})`,
+                   or ${shipments.recipientName} ilike ${containsPattern(params.q)})`,
             ]),
       ];
 

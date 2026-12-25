@@ -3,7 +3,7 @@
  *
  * Binaries never pass through the API (docs/07 §7.1): the client uploads
  * straight to storage with a presigned URL, and the server only reads back
- * what it must verify. Implementation: `S3ObjectStorage` (MinIO, Spaces, S3).
+ * what it must verify. Implementation: `S3ObjectStorage` (VersityGW, Spaces, S3).
  */
 export interface PresignedUpload {
   readonly url: string;

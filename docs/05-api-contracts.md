@@ -48,11 +48,24 @@ Clients branch on `code`, **never** on `detail` text (which is localised).
 | `FEATURE_NOT_ENTITLED` | 403 | Tenant does not have this `TenantFeature` |
 | `TENANT_SUSPENDED` | 403 | Tenant is suspended; writes blocked |
 | `NOT_FOUND` | 404 | Not found **or not visible to this tenant** (deliberately indistinguishable) |
-| `SHIPMENT_INVALID_TRANSITION` | 409 | State machine rejection |
+| `SHIPMENT_INVALID_TRANSITION` | 422 | State machine rejection |
+| `RECIPIENT_BLOCKED` | 422 | The courier no longer delivers to this phone; an owner can lift it |
+| `COD_NOT_AMENDABLE` | 422 | The amount is fixed once the parcel is collected from its merchant |
+| `SHIPMENT_ON_ROUTE` | 422 | Address change refused while a route stop carries the parcel: take it off the route first |
+| `COD_IN_PROGRESS` | 422 | `COD_ENABLED` cannot be turned off while a driver holds cash or a parcel's COD is not paid out (I15) |
+| `FEATURE_DEPENDENCY_MISSING` · `FEATURE_STILL_REQUIRED` | 422 | A feature needs another one on first, or is needed by one that is on |
 | `DRIVER_SHIFT_ALREADY_OPEN` | 409 | One open shift per driver |
 | `VEHICLE_IN_USE` | 409 | Vehicle already in an open shift |
 | `ROUTE_NOT_DRAFT` | 409 | Mutation attempted on a published route |
-| `MANIFEST_SEALED` | 409 | Contents immutable |
+| `MANIFEST_NOT_OPEN` | 422 | Contents immutable once sealed |
+| `SHIPMENT_NOT_ELIGIBLE_FOR_MANIFEST` | 422 | Wrong status, or not held by whoever is handing it over |
+| `SHIPMENT_ALREADY_ON_MANIFEST` | 409 | On this manifest, or on another that has not been received |
+| `BARCODE_NOT_ON_MANIFEST` | 422 | Received but not expected; recorded as a discrepancy |
+| `MANIFEST_HAS_UNRESOLVED_DISCREPANCIES` | 422 | Explain each one before closing |
+| `HUB_HOLDS_PARCELS` · `HUB_HAS_OPEN_MANIFESTS` · `HUB_HOLDS_CASH` | 422 | A hub closes empty |
+| `DRIVER_HOLDS_CASH` · `DRIVER_HOLDS_PARCELS` · `DRIVER_HAS_OPEN_ROUTE` | 422 | A driver leaves with nothing in hand |
+| `USER_PHONE_TAKEN` | 409 | One phone opens one account |
+| `USER_CANNOT_DEMOTE_SELF` · `USER_LAST_OWNER` · `USER_IS_MERCHANT_LOGIN` | 422 | Role changes |
 | `CORRECTION_NOT_PENDING` | 409 | Address correction already decided (or applied, or superseded) |
 | `MEDIA_NOT_ACCEPTED` | 409 | POD media slot requested for a parcel not out for delivery |
 | `MEDIA_LIMIT_REACHED` | 409 | 1 signature / 5 photos per parcel (rejected slots not counted) |
@@ -63,6 +76,14 @@ Clients branch on `code`, **never** on `detail` text (which is localised).
 | `POD_REQUIRED` | 422 | Delivery attempted without proof |
 | `COD_AMOUNT_MISMATCH` | 422 | Collected ≠ expected without an allowed reason |
 | `VARIANCE_REASON_REQUIRED` | 422 | Remittance variance without explanation |
+| `NOTHING_TO_REMIT` | 422 | No collected cash to hand over |
+| `OVER_REMITTANCE_REASON_REQUIRED` | 422 | More declared than expected, with no reason in `notes` |
+| `REMITTANCE_NOT_SUBMITTED` / `REMITTANCE_INVALID_TRANSITION` | 409 | The handover was already counted, disputed or resolved |
+| `ADJUSTMENT_EXCEEDS_DIFFERENCE` | 422 | Write-off above what no parcel explains |
+| `NOTHING_TO_SETTLE` | 422 | No unsettled COD has reached a hub in the period |
+| `SETTLEMENT_STALE` | 409 | A parcel changed after the draft: cancel and draft again |
+| `COD_ALREADY_REVERSED` / `COD_HANDOVER_IN_PROGRESS` | 409 | Refund refused: already done, or its cash is being counted |
+| `SENDER_CONTACT_REQUIRED` / `SENDER_ADDRESS_REQUIRED` | 422 | A parcel with no sender given and none on the merchant's record |
 | `CAPACITY_EXCEEDED` | 422 | Vehicle capacity violated |
 | `GEOCODE_CONFIDENCE_TOO_LOW` | 422 | Address unusable for auto-dispatch |
 | `RATE_LIMITED` | 429 | With `Retry-After` |
@@ -217,7 +238,7 @@ Refresh token is set as an `HttpOnly; Secure; SameSite=Strict` cookie — never 
     "requiresReview": true
   },
   "legs": [ { "id": "018f7b23-...", "legNumber": 1, "type": "LAST_MILE", "status": "PLANNED" } ],
-  "trackingUrl": "https://track.<domain>/courier-tn/CTN-8K3M-92XQ",
+  "trackingUrl": "https://track.<domain>/fr/courier-tn/CTN-8K3M-92XQ?token=thr3k0.…",
   "createdAt": "2026-07-22T09:14:03.221Z"
 }
 ```
@@ -226,6 +247,8 @@ Refresh token is set as an `HttpOnly; Secure; SameSite=Strict` cookie — never 
 - `destinationAddress` accepts **either** `addressId` **or** an inline address to resolve.
 - **`requiresReview: true`** is returned when `geocodeConfidence` is below the tenant threshold. The shipment is created but **blocked from auto-dispatch** — this is the MENA address-quality control surfacing in the API, not hidden in a background job.
 - `codAmountMinor` is rejected if `COD_ENABLED` is off for the tenant.
+- `trackingUrl` is ready to send to the recipient. Creating, reading one parcel and `lookup/{trackingNumber}` all return it; it is `null` while `TRACKING_PAGE_ENABLED` is off.
+- **`senderName`, `senderPhone` and `origin` are optional for a merchant's parcel** (as built the fields are flat). Whatever is left out comes from the merchant's own record: contact, phone and default pickup address. That address is also where a refused parcel returns to, so it is never guessed: with nothing on file the answer is `422 SENDER_CONTACT_REQUIRED` or `422 SENDER_ADDRESS_REQUIRED`.
 
 **Emits.** `shipment.created`
 
@@ -262,22 +285,30 @@ Refresh token is set as an `HttpOnly; Secure; SameSite=Strict` cookie — never 
 
 ---
 
-### `GET /v1/shipments` — the dispatcher list
+### `GET /v1/shipments` — the parcel desk
 
 ```
-GET /v1/shipments
-  ?status=CREATED,ASSIGNED
-  &promisedTo[lte]=2026-07-23T23:59:59Z
-  &hubId=018f7b00-...
-  &requiresReview=true
-  &sort=-promisedTo
-  &fields=id,trackingNumber,status,recipient,destinationAddress,etaAt
-  &limit=50
+GET /v1/shipments?status=CREATED,ASSIGNED&merchantId=018f7d00-...&q=20%20987%20654&limit=50&cursor=...
 ```
+
+`q` (2 to 100 characters) looks in the tracking number, the merchant's own reference, the recipient's name and, from four digits on, the recipient's phone however it is spaced. Each row carries `merchantName`.
 
 **Response `200`** — `{ "data": [ ...shipment summaries... ], "page": { "nextCursor": "...", "hasMore": true } }`
 
-Filterable/sortable fields are **allow-listed per resource** — an open filter surface is both a performance risk (unindexed sorts) and an information-disclosure risk.
+Filterable fields are **allow-listed per resource**, and a misspelt filter is a `400`, never a list that quietly ignores it.
+
+---
+
+### `GET /v1/shipments/{id}/proof` — proof of delivery
+
+**Response `200`** — `{ "data": null }` until the parcel is delivered, then:
+```json
+{ "data": { "podType": "signature", "recipientName": "Sonia Gharbi", "recipientRelationship": "SELF",
+            "capturedAt": "2026-07-23T14:19:02Z", "distanceFromDestinationM": 14,
+            "media": [ { "id": "018f9...", "purpose": "POD_SIGNATURE", "status": "AVAILABLE" } ] } }
+```
+
+Only the pictures the proof cites are listed. A `status` other than `AVAILABLE` means the picture is still on the driver's phone, or was refused. The bytes are read through `GET /v1/media/{id}`.
 
 ---
 
@@ -302,7 +333,7 @@ Filterable/sortable fields are **allow-listed per resource** — an open filter 
 }
 ```
 
-**Notes.** Sequence 3 shows `recordedAt` **33 minutes after** `occurredAt` — an offline capture synced later. This is normal, not an error. **SLA is always measured on `occurredAt`.**
+**Notes.** Each event also carries `hubName`, `reasonLabels` (the courier's own wording, by language) and, for callers with `driver:read`, `driverName`. Sequence 3 shows `recordedAt` **33 minutes after** `occurredAt` — an offline capture synced later. This is normal, not an error. **SLA is always measured on `occurredAt`.**
 
 ---
 
@@ -379,7 +410,7 @@ Filterable/sortable fields are **allow-listed per resource** — an open filter 
 
 **Emits (one transaction).** `delivery.attempted` → `pod.captured` → `shipment.delivered` → `cod.collected`
 
-**Errors.** `409 SHIPMENT_INVALID_TRANSITION` (already delivered/returned; reported in preference to `403`, so a late offline retry learns the parcel's real state) · `422 POD_REQUIRED` · `422 COD_AMOUNT_MISMATCH` · `403 FORBIDDEN` (caller is not a driver, or the shipment is not in their custody)
+**Errors.** `422 SHIPMENT_INVALID_TRANSITION` (already delivered/returned; reported in preference to `403`, so a late offline retry learns the parcel's real state) · `422 POD_REQUIRED` · `422 COD_AMOUNT_MISMATCH` · `403 FORBIDDEN` (caller is not a driver, or the shipment is not in their custody)
 
 ---
 
@@ -438,7 +469,7 @@ A staff closure (no driver record behind the caller) also writes an `audit_log` 
 
 **Emits.** `shipment.return_initiated`, then `shipment.returned` (carrying `codCollected: false` for the merchant SMS).
 
-**Errors.** `409 SHIPMENT_INVALID_TRANSITION` — only `RETURN_PENDING` may be completed, so a parcel still `OUT_FOR_DELIVERY` cannot be declared returned.
+**Errors.** `422 SHIPMENT_INVALID_TRANSITION` — only `RETURN_PENDING` may be completed, so a parcel still `OUT_FOR_DELIVERY` cannot be declared returned.
 
 ---
 
@@ -459,7 +490,7 @@ this page. Nothing is fetched at render time — CSS and the QR SVG are inline, 
 warehouse PC on a bad connection prints the same document as anyone else.
 
 The COD amount is formatted through the currency's real ISO 4217 exponent.
-**TND has three decimal places**, so this prints `45.500`, never `45.50`.
+**TND has three decimal places**, so this prints `45,500` in French and Arabic and `45.500` in English, never `45,50`.
 
 **Permission.** `shipment:label` — the same authority as printing the parcel
 label, and RLS plus the merchant scope apply, so a merchant cannot fetch a rival's
@@ -469,6 +500,20 @@ document.
 a return note on a parcel that is not `RETURN_PENDING` or `RETURNED` — that
 document would otherwise be signed as proof a merchant took back a parcel still
 out for delivery.
+
+---
+
+### `GET /v1/shipments/labels?ids=a,b&locale=fr`
+
+One 100 × 150 mm page per box, up to 100 parcels: tracking number, QR code, recipient, street and the cash to collect. A parcel of three boxes prints "1/3", "2/3", "3/3".
+
+**Permission.** `shipment:label`. **Errors.** `404` for the whole batch if any id is not visible to the caller: a missing label is a parcel that leaves without one.
+
+---
+
+### `POST /v1/shipments/{id}/pickup`
+
+**Permission.** `pickup:assign`. Puts the parcel in a named driver's custody without a scan, so it is for whoever directs drivers. A merchant hands parcels over through a pickup request, where the driver scans them.
 
 ---
 
@@ -497,6 +542,19 @@ Polling the job returns per-row results with **actionable rejections** — `"Row
 { "legIds": ["018f7b23-...", "018f7b24-..."] }
 ```
 → `200` with the updated stop list and running capacity utilisation.
+
+Parcels for one person at one place join one stop, including one already on the route.
+
+**Errors.** `409 ROUTE_NOT_DRAFT` · `409 LEG_ALREADY_PLANNED` (names the route) · `422 SHIPMENT_NOT_PLANNABLE` · `422 GEOCODE_CONFIDENCE_TOO_LOW` (names the parcel; place its pin first) · `422 CAPACITY_EXCEEDED`
+
+### `PATCH /v1/routes/{id}` · `POST /{id}/stops/order` · `POST /{id}/stops/{stopId}/skip` · `POST /{id}/cancel`
+
+Added 2026-12-25.
+
+- **PATCH** (`route:create`) changes `driverId`, `vehicleId`, `startHubId`, `endHubId` or `plannedStartAt` of a draft; `null` clears one. `422 DRIVER_NOT_ACTIVE` · `422 VEHICLE_NOT_ACTIVE`.
+- **Order** (`route:create`) `{ "stopIds": [...] }` is the dispatcher's own order: every stop, once, or `422 STOP_ORDER_INCOMPLETE`.
+- **Skip** (`route:publish`) `{ "reason": "..." }` gives up on a stop of a published or running route. Its parcels go back to the queue and an exception records why. `409 STOP_NOT_OPEN` · `409 ROUTE_NOT_PUBLISHED`.
+- **Cancel** (`route:publish`) `{ "reason": "..." }` returns every unfinished parcel to the queue.
 
 ### `POST /v1/routes/{id}/optimize`
 
@@ -535,7 +593,7 @@ Job result:
 **Notes.** `totalCodAmountMinor` tells the driver upfront how much cash they will carry — a genuine safety and planning concern, not a nicety.
 
 **Emits.** `route.published`
-**Errors.** `422` no driver / no vehicle · `409` driver already has an `IN_PROGRESS` route
+**Errors.** `422 ROUTE_EMPTY` · `422` no driver / no vehicle · `422 DRIVER_NOT_ACTIVE` · `422 VEHICLE_NOT_ACTIVE` · `422 DRIVER_COD_FROZEN` (cash parcels for a driver whose handover is disputed) · `409` driver already has an `IN_PROGRESS` route
 
 ### `GET /v1/routes/{id}/manifest` — the driver's day
 
@@ -569,9 +627,39 @@ Job result:
 
 **Added for the driver app (milestone 2, 2026-10-19).** `startHubId` (where the day starts and the cash goes back: the remittance hub); per stop `addressId` (so a pin correction can be queued offline, §5); per shipment `status` (the server's truth, which the app lays its unsent outcomes over). Because the route version is the manifest's SHA-256, a parcel changing status changes the version, and the next sync carries the fresh manifest.
 
+**Amounts follow the permission (2026-12-25).** Without `cod:read_amount` (a dispatcher), `cod` and `summary.codExpected` are absent here and in the route summary; the distribution note prints a tick where cash is due. The driver of the route sees them: they collect it.
+
+### `GET /v1/dispatch/overview` · `/map` · `/work-queue` · `/exceptions` — the board
+
+Added 2026-12-25. Permission `route:create`.
+
+- **`work-queue`** lists every leg nobody has planned, in due order: `stage` is `READY` (at a hub, or with a driver after a failed attempt), `NOT_COLLECTED` or `IN_TRANSIT`, every one of them when it is absent. Filters: `hubId`, `city`, `needsReview` (the pin is a guess, so the parcel cannot be planned), `q` (tracking number, name or phone). Keyset cursor.
+- **`exceptions`** lists what a dispatcher must decide, open ones by default. `POST /exceptions/{id}/resolve` `{ "resolution": "..." }` closes one; the text is audited.
+- **`suggest-routes`** `POST { "legIds": [...], "plannedDate": "..." }` ranks that day's drafts by the distance they would gain, each with its reasons.
+- **`overview`** counts the queue by stage, the addresses to place, the late routes, the parcels out on no route and the open exceptions.
+- **`map?plannedDate=`** gives the positions for the live map: hubs, unplanned parcels that have one, and the stops of that day's routes. At most 2,000 of each, `truncated` when there were more. No names of recipients and no phones.
+
+### `GET /v1/shipments/{id}/legs`
+
+Added 2026-12-25. Permissions `shipment:read` **and** `route:read`, so not a merchant. Each leg with the route, stop (`stopSequence`, 0 based) and driver carrying it.
+
 ---
 
 ## 5. Driver Operations
+
+### `POST /v1/drivers/{id}/activate` · `/suspend` · `/deactivate`
+
+**Auth.** `driver:update`. No body. The driver's way into the app follows their status:
+
+- **activate** creates their login if they have none, on the phone they are registered with. `USER_PHONE_TAKEN` when that number already opens another account.
+- **suspend** ends their sessions and refuses new codes. Everything they hold stays recorded.
+- **deactivate** is refused while they hold something: `DRIVER_HOLDS_CASH`, `DRIVER_HOLDS_PARCELS`, `DRIVER_HAS_OPEN_ROUTE`, `DRIVER_SHIFT_OPEN`.
+
+A new `phone` sent to `PATCH /v1/drivers/{id}` moves the login to that number and ends the sessions opened with the old one. A session opened with a code carries the `DRIVER` role only, whatever else the person is.
+
+### `PUT /v1/users/{id}/roles`
+
+**Auth.** `user:manage`. `{ "roles": ["HUB_OPERATOR", "FINANCE"] }` replaces them all, ends the person's sessions, and writes `user.role_granted` / `user.role_revoked` to the audit trail. Refused: `USER_CANNOT_DEMOTE_SELF`, `USER_LAST_OWNER`, `USER_IS_MERCHANT_LOGIN`.
 
 ### `POST /v1/drivers/me/shifts` · `POST /v1/drivers/me/shifts/{id}/end`
 
@@ -663,13 +751,13 @@ End response includes an outstanding-cash prompt:
 
 ### `POST /v1/drivers/me/routes/{id}/start` · `/complete` — the driver runs their own route
 
-Added 2026-10-19 (milestone 2). Permission **`route:drive`** (DRIVER; deliberately narrow: start and complete only, no planning, no re-assignment). `200 { "id", "status" }`. The route must be the caller's own: another driver's route is `404`, exactly like a missing one; a non-driver or a DRIVER login with no driver record is `403`. Start runs the same `RouteService.start` as dispatch: every leg in the driver's custody goes `OUT_FOR_DELIVERY`. Complete is `422` while a stop is open.
+Added 2026-10-19 (milestone 2). Permission **`route:drive`** (DRIVER; deliberately narrow: start and complete only, no planning, no re-assignment). `200 { "id", "status" }`. The route must be the caller's own: another driver's route is `404`, exactly like a missing one; a non-driver or a DRIVER login with no driver record is `403`. Start runs the same `RouteService.start` as dispatch: every leg in the driver's custody goes `OUT_FOR_DELIVERY`; the rest stay where they are and raise an exception (domain §3.9 rule 9). Complete is `422` while a stop is open.
 
 **Stops settle themselves.** After each delivery, failure or return recorded through sync, every open stop (PENDING/ARRIVED) of an IN_PROGRESS route that serves the parcel is checked: once every parcel at the stop has an outcome, the stop becomes `COMPLETED` (at least one delivered) or `FAILED` (`failureReason: "NO_PARCEL_DELIVERED"`), and `stop.completed` is published. Without this a route could never be completed from the app.
 
 ### `POST /v1/addresses/{id}/corrections` — driver pin correction (2.10)
 
-Permission `address:correct` (DRIVER, OWNER). Implemented 2026-10-19, migration 0051.
+Permission `address:correct` (DRIVER, DISPATCHER, OWNER). Implemented 2026-10-19, migration 0051. A pin placed by staff is stored as `geocode_source = manual`; only a driver's is `driver_corrected` (2026-12-25).
 
 ```json
 {
@@ -700,7 +788,7 @@ Permission `address:correct` (DRIVER, OWNER). Implemented 2026-10-19, migration 
 | Status | When | Effect on the address |
 |---|---|---|
 | `APPLIED` | Moved ≤ 2 km, or there was no pin | Pin moved, `geocode_source = driver_corrected`, confidence 1, `address.geocode_corrected` emitted, audited |
-| `PENDING_REVIEW` | Moved > 2 km (docs/03 guard on `CorrectAddressGeocode`) | None until a dispatcher decides |
+| `PENDING_REVIEW` | Moved > 2 km (docs/03 guard on `CorrectAddressGeocode`), unless staff replace a pin below the 0.7 dispatch floor: that one was a guess, and there is nothing to protect | None until a dispatcher decides |
 | `SUPERSEDED` | `occurredAt` is not after the observation behind the current pin | None. A late offline sync never restores an older pin |
 
 **Notes.**
@@ -722,106 +810,204 @@ Permission `address:review` (DISPATCHER, OWNER; never DRIVER). List filters: `st
 
 ## 6. Hub & Custody
 
-### `POST /v1/manifests` · `/items` · `/seal` · `/receive-scan` · `/finalise`
+### `/v1/manifests` — what moves between hubs
 
-Seal → `200` `{ "id": "...", "code": "MF-TUN01-0231", "status": "SEALED", "itemCount": 128, "sealedAt": "..." }`
-
-Receive scan (one call per physical scan):
-```json
-{ "barcode": "CTN-8K3M-92XQ" }
-```
-→ `200` `{ "matched": true, "shipmentId": "018f7b22-...", "scannedCount": 41, "expectedCount": 128 }`
+| Call | Needs | Does |
+|---|---|---|
+| `POST /v1/manifests` | `manifest:seal` | Opens one: `type` and its two ends |
+| `POST /{id}/items` · `DELETE /{id}/items/{shipmentId}` | `manifest:seal` | Loads or takes off a parcel, while `OPEN`. Name it by `trackingNumber` or `shipmentId`, not both |
+| `POST /{id}/seal` · `/{id}/dispatch` | `manifest:seal` | Freezes the contents; records the departure (`LINEHAUL` and `TRANSFER` only) |
+| `POST /{id}/receive` · `/receive/batch` | `manifest:receive` | One scan, or up to 200 queued offline, each with its own verdict |
+| `POST /{id}/finalise-receipt` | `manifest:receive` | Whatever was not scanned becomes `MISSING` |
+| `POST /{id}/discrepancies/resolve` · `/{id}/reconcile` | `manifest:receive` | Explains one difference; closes the manifest |
+| `GET /v1/manifests?status&type&fromHubId&toHubId` · `/{id}` · `/by-code/{code}` · `/{id}/items` · `/{id}/discrepancies` | `manifest:read` | Hubs, drivers and vehicles come with their names |
 
 Finalise → `200`
 ```json
-{
-  "manifestId": "018fa000-...", "status": "RECEIVED",
-  "expectedCount": 128, "scannedCount": 126,
-  "missingShipmentIds": ["018f7b90-...", "018f7b91-..."],
-  "unexpectedShipmentIds": [],
-  "discrepancyCount": 2,
-  "requiresResolution": true
-}
+{ "manifestId": "018fa000-...", "expectedCount": 128, "scannedCount": 127, "discrepancyCount": 2,
+  "missing": [ { "kind": "MISSING", "trackingNumber": "CTN-8K3M-92XQ", "shipmentId": "018f7b90-...",
+                 "resolutionReason": null, "resolvedAt": null } ],
+  "unexpected": [ { "kind": "UNEXPECTED", "trackingNumber": "CTN-1A2B-33CD", "...": "..." } ] }
 ```
 
-**Notes.** Receipt is a **physical scan loop, not a bulk-confirm button**. `requiresResolution: true` blocks `RECONCILED` until every discrepancy has a reason and an owner. 🟥 Hotspot H2 (accountability) is unresolved.
+**Notes.** Receipt is a **physical scan loop, not a bulk-confirm button**. Someone with a `hubScope` sees only manifests that leave or reach their hubs (`404` otherwise); only the sending hub fills and sends one, only the receiving hub receives it (`403`). Custody moves as each parcel is scanned in. A parcel received although nobody recorded its departure gets that departure written first, and an unexpected one is booked in at the receiving hub once somebody explains it. 🟥 Hotspot H2 (accountability) is unresolved.
 
-**Emits.** `manifest.sealed` / `.received` / `.discrepancy_raised`
+### `POST /v1/hubs/{hubId}/inbound` · `/inbound/batch` — arrivals without a manifest
+
+`{ "idempotencyKey": "...", "trackingNumber": "CTN-8K3M-92XQ" }` → `200` with `status` `ACCEPTED` or `REJECTED` and, when refused, a `code`: `SHIPMENT_NOT_FOUND`, `SHIPMENT_AT_ANOTHER_HUB` or `SHIPMENT_NOT_RECEIVABLE`. A refusal is not an error: the operator is unloading and keeps scanning.
+
+**Emits.** `manifest.sealed` / `.dispatched` / `.received` / `.discrepancy_raised` / `.reconciled`
+
+### `POST /v1/hubs/{hubId}/deactivate`
+
+**Auth.** `hub:manage`. A hub closes empty: `HUB_HOLDS_PARCELS`, `HUB_HAS_OPEN_MANIFESTS` or `HUB_HOLDS_CASH` says what is left.
 
 ---
 
 ## 7. Finance
 
+Every amount is a decimal **string** of minor units, because a JSON number loses precision and a `bigint` cannot be serialized at all. `date`, `from`, `to` and the settlement period are days on the **tenant's own calendar**.
+
 ### `GET /v1/finance/drivers/{id}/cash`
+
+**Auth.** `cod:remit_receive`. `?currency` defaults to the tenant's.
+
 ```json
 {
-  "driverId": "018f7a99-...",
-  "balance": { "amountMinor": 486500, "currency": "TND", "currencyExponent": 3 },
+  "driverId": "018f7a99-...", "fullName": "Karim Trabelsi", "employeeCode": "D-014",
+  "balance": { "amountMinor": "486500", "currency": "TND", "currencyExponent": 3 },
+  "pendingMinor": "0",
+  "carriedMinor": "500",
   "unremittedCollections": [
     { "shipmentId": "018f7b22-...", "trackingNumber": "CTN-8K3M-92XQ",
-      "amountMinor": 12500, "collectedAt": "2026-07-23T14:02:11Z" }
+      "amountMinor": "12500", "collectedAt": "2026-07-23T14:02:11Z" }
   ],
+  "unremittedCount": 27,
   "oldestCollectionAt": "2026-07-23T09:12:00Z",
   "remittanceOverdue": false
 }
 ```
+`pendingMinor` is declared and waiting to be counted. `carriedMinor` is what no parcel explains: an old shortage (positive) or surplus (negative). At most 200 collections are listed, oldest first; `unremittedCount` is always the full number. Overdue means older than the tenant's `remittanceSlaHours` (billing settings, 24 by default).
+
+### `GET /v1/finance/me/cash` — the driver's own wallet
+
+**Auth.** `cod:collect`. The driver is the login (I26); the request names nobody. `403` for a login that is no driver.
+
+The shape above, plus:
+
+```json
+{
+  "toHandOver": { "amountMinor": "486500", "currency": "TND", "currencyExponent": 3 },
+  "handovers": [
+    { "id": "018f7c31-...", "code": "RM-20260723-004", "status": "CONFIRMED",
+      "expectedAmountMinor": "120000", "declaredAmountMinor": "120000",
+      "countedAmountMinor": "120000", "submittedAt": "2026-07-23T17:40:00Z" }
+  ],
+  "hubs": [ { "id": "018f7b00-...", "name": "Tunis Centre" } ]
+}
+```
+`toHandOver` is what a hub would expect now: held and not declared yet, never negative. Collections the ledger consumer has not reached are recorded first, exactly as a handover does, so the phone never shows less than the hub is about to expect. `hubs` lists the open ones, the driver's own first.
+
+### `POST /v1/finance/drivers/{id}/cash-adjustments`
+
+**Auth.** `ledger:adjust`, never the driver's own login. Writes off a difference; audited.
+
+```json
+{ "direction": "SHORTAGE", "amountMinor": "500", "reason": "Agreed with the driver", "idempotencyKey": "..." }
+```
+→ `200` with the body of `GET …/cash`. **Errors.** `422 ADJUSTMENT_EXCEEDS_DIFFERENCE` (more than `carriedMinor`).
 
 ### `POST /v1/finance/remittances`
 
-**Auth.** `cod:collect` (Driver; Owner holds every permission). A driver may name only their own driver record in `driverId`; any other id, or a DRIVER login with no driver record, is `403 FORBIDDEN` and records nothing. The error says nothing about the named driver (domain §3.13 rule 9).
+**Auth.** `cod:collect` (Driver; Owner holds every permission). A driver may name only their own driver record in `driverId`; any other id, or a DRIVER login with no driver record, is `403 FORBIDDEN` and records nothing. The error says nothing about the named driver (domain §3.13 rule 12).
 
 ```json
-{ "driverId": "018f7a99-...", "hubId": "018f7b00-...", "declaredAmountMinor": 486500, "currency": "TND" }
+{ "driverId": "018f7a99-...", "hubId": "018f7b00-...", "declaredAmountMinor": "486500", "currency": "TND",
+  "idempotencyKey": "...", "notes": "..." }
 ```
 → `201`
 ```json
-{ "id": "018fb000-...", "code": "RMT-20260723-0044", "status": "SUBMITTED",
-  "expectedAmountMinor": 486500, "declaredAmountMinor": 486500,
-  "currency": "TND", "currencyExponent": 3, "shipmentCount": 27 }
+{ "id": "018fb000-...", "code": "RM-20260723-7F3A21", "status": "SUBMITTED",
+  "driverId": "018f7a99-...", "driverName": "Karim Trabelsi", "driverCode": "D-014",
+  "hubId": "018f7b00-...", "hubName": "Hub Tunis",
+  "expectedAmountMinor": "486500", "declaredAmountMinor": "486500", "countedAmountMinor": null,
+  "varianceMinor": "0", "varianceDirection": null,
+  "currency": "TND", "currencyExponent": 3,
+  "shipmentCount": 27, "shipmentIds": ["..."],
+  "shipments": [ { "shipmentId": "...", "trackingNumber": "...", "amountMinor": "12500", "collectedAt": "...", "reversed": false } ],
+  "recentVariances": { "count": 0, "netMinor": "0" } }
 ```
+**Errors.** `422 NOTHING_TO_REMIT` · `422 OVER_REMITTANCE_REASON_REQUIRED` (declared above expected without `notes`) · `422 IDEMPOTENCY_KEY_REUSED`.
+
+### `GET /v1/finance/remittances` · `/{id}`
+
+**Auth.** `cod:remit_receive`, limited to the caller's hubs. Filters: `status` (or `OPEN`: submitted and disputed), `driverId`, `hubId`, `from`, `to`. `recentVariances` is this driver's counted differences over the last 30 days.
 
 ### `POST /v1/finance/remittances/{id}/confirm`
 
-**Auth.** Hub Operator, Finance, Owner — **not** the submitting driver.
+**Auth.** `cod:remit_receive` — **never** the driver whose cash it is.
 
 ```json
-{ "countedAmountMinor": 486000, "varianceReason": "SHORT_500_MILLIMES_DRIVER_ACKNOWLEDGED", "notes": "Driver to repay next shift" }
+{ "countedAmountMinor": "486000", "varianceReason": "Short 500, driver acknowledged", "notes": "Repays next shift" }
 ```
-→ `200`
+→ `200`: the handover, plus
 ```json
 {
-  "id": "018fb000-...", "status": "CONFIRMED",
-  "expectedAmountMinor": 486500,
-  "declaredAmountMinor": 486500,
-  "countedAmountMinor": 486000,
-  "varianceMinor": -500,
+  "status": "CONFIRMED",
+  "countedAmountMinor": "486000",
+  "varianceMinor": "-500",
   "varianceDirection": "SHORTAGE",
-  "currency": "TND", "currencyExponent": 3,
   "ledgerTransactionId": "018fb100-...",
-  "driverBalanceAfter": { "amountMinor": 500, "currency": "TND", "currencyExponent": 3 },
-  "fraudFlagRaised": true
+  "driverBalanceAfter": { "amountMinor": "500", "currency": "TND", "currencyExponent": 3 }
 }
 ```
 
 **Notes.** **All three amounts appear in the response.** `-500` minor units on a 3-decimal currency is **0.500 TND**, not 5.00. `driverBalanceAfter` is `500` because the shortfall remains the driver's liability until repaid or written off — the ledger never silently absorbs a discrepancy.
 
 **Emits.** `cod.cash_remitted`, `cod.variance_detected`
-**Errors.** `422 VARIANCE_REASON_REQUIRED`
+**Errors.** `422 VARIANCE_REASON_REQUIRED` · `409 REMITTANCE_NOT_SUBMITTED`
+
+### `POST /v1/finance/remittances/{id}/dispute` · `/resolve`
+
+Dispute (`cod:remit_receive`): `{ "reason": "...", "countedAmountMinor?": "480000" }`. Nothing is posted. Resolve (`ledger:adjust`): `{ "countedAmountMinor": "486000", "resolution": "..." }`; posts and answers exactly as a confirmation. **Errors.** `409 REMITTANCE_INVALID_TRANSITION`.
 
 ### `GET /v1/finance/cash-in-field`
+
+**Auth.** `ledger:read`.
+
 ```json
 {
-  "total": { "amountMinor": 4820000, "currency": "TND", "currencyExponent": 3 },
-  "byDriver": [ { "driverId": "018f7a99-...", "fullName": "Karim Trabelsi",
-                  "amountMinor": 486500, "oldestCollectionAt": "2026-07-23T09:12:00Z", "overdue": false } ],
+  "total": { "amountMinor": "4820000", "currency": "TND", "currencyExponent": 3 },
+  "owedToMerchants": { "amountMinor": "9130000", "currency": "TND", "currencyExponent": 3 },
+  "byDriver": [ { "driverId": "018f7a99-...", "fullName": "Karim Trabelsi", "employeeCode": "D-014",
+                  "amountMinor": "486500", "pendingMinor": "0", "carriedMinor": "0",
+                  "oldestCollectionAt": "2026-07-23T09:12:00Z", "overdue": false } ],
   "asOf": "2026-07-23T18:30:00Z"
 }
 ```
 **Notes.** Read **synchronously from the ledger**, never from an eventually-consistent projection. This is money.
 
-### `POST /v1/finance/settlements` · `/approve` · `/mark-paid`
+### `GET /v1/finance/reconciliation?date&currency`
+
+**Auth.** `ledger:read`. `date` defaults to today.
+
+```json
+{
+  "date": "2026-07-23", "currency": "TND", "currencyExponent": 3,
+  "collectedMinor": "4820000", "collectedCount": 212,
+  "remittedMinor": "4819500", "varianceMinor": "-500", "shortageMinor": "500", "surplusMinor": "0",
+  "reversedMinor": "0", "outstandingMinor": "0", "outstandingCount": 0,
+  "reconciled": false
+}
+```
+`outstanding` is what was collected **on that day** and no hub has counted yet. `reconciled` is true when nothing is outstanding and the counts matched.
+
+### Settlements — `GET` · `POST /v1/finance/settlements` · `GET /eligible` · `/{id}` · `/{id}/shipments` · `/{id}/payment-note` · `POST /{id}/approve` · `/mark-paid` · `/cancel`
+
+| Route | Auth |
+|---|---|
+| `GET` list, one, `/shipments`, `/payment-note` | `settlement:read`. A merchant: their own, from `APPROVED` on |
+| `GET /eligible`, `POST` (draft), `/cancel` | `settlement:draft` |
+| `/approve` | `settlement:approve`, FINANCE or OWNER, never the drafter |
+| `/mark-paid` | `settlement:mark_paid` |
+
+`GET /eligible` lists who can be paid: `settleableMinor` (at a hub), `awaitingMinor` (collected, not counted yet), `recoverableMinor` (paid out, then refunded: comes off the next payment) and `oldestDay`.
+
+Draft: `{ "merchantId", "periodFrom", "periodTo", "currency", "deliveryFeesMinor?" }`. Every other amount is computed.
+
+**Errors.** `422 NOTHING_TO_SETTLE` · `422 SETTLEMENT_FEES_EXCEED_GROSS` · `409 SETTLEMENT_NOT_DRAFT` / `_NOT_APPROVED` / `_NOT_CANCELLABLE` · `409 SETTLEMENT_STALE`.
 
 Approve is rejected with `403 FORBIDDEN` when the approver created the draft — separation of duties, enforced in the domain service, not the controller.
+
+---
+
+## 7b. Recipients
+
+### `GET /v1/recipients` · `/{id}` · `PATCH /{id}` · `POST /{id}/block` · `/{id}/unblock`
+
+`q` searches the name and the phone. The counters (`totalShipments`, `successfulDeliveries`, `failedDeliveries`) are counted from the parcels when asked for, never stored, so they cannot drift.
+
+`block` needs a reason and is for the owner alone. A blocked phone refuses new parcels with `422 RECIPIENT_BLOCKED` on every way in: the desk, the merchant portal and CSV import. Parcels already on their way are still delivered. Both actions are in the audit log.
 
 ---
 
@@ -879,7 +1065,7 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 
 **Notes — this is the most exposed endpoint in the system:**
 - **Minimal PII by design.** First name only, masked address, **no phone number**, no other shipments, no driver identity.
-- Token is unguessable, HMAC-verified, expiring, and scoped to **one** shipment.
+- Token is unguessable, HMAC-verified, expiring, and scoped to **one** shipment. It is `<expiry>.<128-bit signature>`; the courier and the parcel it signs are in the path, which keeps the link short enough for one SMS.
 - `statusLabel` is pre-localised into all three languages so the page renders correctly with no client-side dictionary.
 - **Live driver position is not exposed at MVP** — it reveals a courier's whereabouts to anyone holding a link.
 - Rate-limited harder than any authenticated endpoint. Gated by `TRACKING_PAGE_ENABLED`.
@@ -888,11 +1074,11 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 
 ## 10. WebSocket (dispatcher)
 
-**`wss://api.<domain>/v1/realtime`** — JWT in handshake, re-validated on refresh.
+**`wss://api.<domain>/v1/realtime`** — access token in the handshake (`Authorization: Bearer`). The socket is closed with `4401` when that token expires; reconnect with a new one. Needs `driver:location:read_live`.
 
 **Client → server**
 ```json
-{ "op": "subscribe", "channels": ["drivers:viewport"], "viewport": { "bbox": [10.10, 36.79, 10.28, 36.90] } }
+{ "op": "subscribe", "channels": ["drivers:viewport"], "viewport": [10.10, 36.79, 10.28, 36.90] }
 { "op": "subscribe", "channels": ["route:018f7f10-...", "shipment:018f7b22-..."] }
 ```
 
@@ -901,11 +1087,12 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 { "op": "positions", "ts": "2026-07-23T14:02:03Z",
   "drivers": [ { "id": "018f7a99-...", "lat": 36.8622, "lon": 10.1953, "hdg": 148, "spd": 5.1, "bat": 74 } ] }
 
-{ "op": "shipment_updated", "shipment": { "id": "018f7b22-...", "status": "DELIVERED", "etaAt": null } }
+{ "op": "shipment_updated", "shipment": { "id": "018f7b22-...", "trackingNumber": "SD-8K3M-92XQ", "status": "DELIVERED" } }
 
-{ "op": "alert", "severity": "warning", "code": "DRIVER_OFFLINE",
-  "driverId": "018f7a99-...", "lastSeenAt": "2026-07-23T13:42:00Z", "stopsRemaining": 14 }
+{ "op": "alert", "severity": "warning", "code": "MANIFEST_DISCREPANCY", "manifestId": "018f7a99-..." }
 ```
+
+`shipment_updated` carries the parcel's present status, not the one of the event that caused it, and goes to every dispatcher of the tenant. The worker's `realtime` consumer sends both.
 
 **Rules.** One coalesced `positions` frame per second per client (never one per driver) · viewport-scoped · server verifies tenant ownership of every subscription · under backpressure, drop superseded `positions` frames but **never** `shipment_updated` or `alert`.
 
@@ -931,6 +1118,16 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 ```
 
 **Notes.** One call at app start supplies everything needed to render correctly. **Failure reasons are tenant-configured data, not a hardcoded enum** — a new reason code is a config change, not a release. `allowsReattempt` drives the app's flow directly.
+
+---
+
+### `GET /health` · `GET /ready` (unauthenticated)
+
+`/health` says the process answers. `/ready` also asks PostgreSQL and Valkey, and answers `503` when either is gone: it is what the load balancer and the proxy ask, so an instance that cannot work gets no requests. Neither says why.
+
+### `/v1/operating-config` — how the courier works
+
+**Auth.** `tenant:update`. `GET` returns working hours, holidays, failure reasons and SLA templates. `PUT /working-hours`, `POST /holidays`, `PUT /failure-reasons/{code}` and `PUT /sla-templates/{serviceLevel}` replace one part, and take effect on the next attempt, promise or complaint deadline.
 
 ---
 

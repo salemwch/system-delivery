@@ -78,9 +78,9 @@ The product's centre of gravity — dispatchers live here 8 hours a day. **If it
 
 | Concern | Decision |
 |---|---|
-| Map | **MapLibre GL** (BSD) with Mapbox tiles. **WebGL markers, not DOM** — DOM markers die past ~500 pins; we need 2,000+ |
-| Live positions | WebSocket, **one coalesced frame per second**, client interpolates between points for smooth 60 fps motion |
-| Viewport subscription | Only drivers in the current bounding box plus explicitly watched entities |
+| Map | **MapLibre GL** (BSD). The street layer is any MapLibre style, set by `MAP_STYLE_URL`: the courier chooses the tile provider and holds the account. Without one the pins are drawn on a plain ground. **WebGL markers, not DOM** — DOM markers die past ~500 pins; we need 2,000+ |
+| Live positions | WebSocket to the API, **one coalesced frame per second**. The console's own server holds the socket and passes the frames on as server-sent events (`/dispatch/live`), so the access token never reaches the browser |
+| Viewport subscription | The API filters by bounding box. The console asks for the whole fleet: a few hundred drivers fit in one frame a second |
 | Shipment list | **Virtualised** (TanStack Virtual). A 10,000-row list must not mount 10,000 nodes |
 | Assignment | **Optimistic UI with rollback.** Drag-to-assign updates instantly; a server rejection reverts with a toast |
 | Refresh | Push, not poll. Poll only as a reconnect fallback |

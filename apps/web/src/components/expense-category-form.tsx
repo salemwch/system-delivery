@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { createExpenseCategory } from "@/lib/expense-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -53,7 +55,11 @@ export function ExpenseCategoryForm({
       )}
 
       <div className="grid gap-3 sm:grid-cols-3">
-        <Field label={messages.reference} name="code" error={state.fieldErrors["code"]}>
+        <Field
+          label={messages.reference}
+          name="code"
+          error={fieldErrorMessage(state.fieldErrors["code"], locale)}
+        >
           <input
             id="code"
             name="code"
@@ -64,11 +70,19 @@ export function ExpenseCategoryForm({
           />
         </Field>
 
-        <Field label={messages.category} name="name" error={state.fieldErrors["name"]}>
+        <Field
+          label={messages.category}
+          name="name"
+          error={fieldErrorMessage(state.fieldErrors["name"], locale)}
+        >
           <input id="name" name="name" required maxLength={200} className={INPUT_CLASS} />
         </Field>
 
-        <Field label={messages.nameArabic} name="nameAr" error={state.fieldErrors["nameAr"]}>
+        <Field
+          label={messages.nameArabic}
+          name="nameAr"
+          error={fieldErrorMessage(state.fieldErrors["nameAr"], locale)}
+        >
           <input id="nameAr" name="nameAr" dir="rtl" maxLength={200} className={INPUT_CLASS} />
         </Field>
       </div>
@@ -86,11 +100,7 @@ export function ExpenseCategoryForm({
             {messages.cancel}
           </button>
         ) : null}
-        {state.error === null || state.error === "validation" ? null : (
-          <p role="alert" className="text-sm font-medium text-red-700">
-            <span className="ltr-isolate font-mono">{state.error}</span>
-          </p>
-        )}
+        <Refusal state={state} locale={locale} inputsExplain />
       </div>
     </form>
   );

@@ -69,7 +69,7 @@ describe("directory", () => {
       new AuditService(dbService),
       new AddressService(dbService, new ManualGeocodingProvider()),
     );
-    recipients = new RecipientService(dbService);
+    recipients = new RecipientService(dbService, new AuditService(dbService));
     addresses = new AddressService(dbService, new ManualGeocodingProvider());
   }, 240_000);
 

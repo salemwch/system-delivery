@@ -1,0 +1,40 @@
+import type { Copy } from "./copy";
+
+/** The payments pages: what the courier owes, what it has paid, for which parcels. */
+export const PAYMENTS = {
+  title: ["مستحقاتي", "Mes paiements", "My payments"],
+  owed: ["مستحق لكم", "Vous est dû", "Owed to you"],
+  owedHint: [
+    "حُصّل من المستلمين ولم يُدفع لكم بعد",
+    "Encaissé auprès des destinataires, pas encore versé",
+    "Collected from recipients, not paid to you yet",
+  ],
+  paid: ["دُفع لكم", "Déjà versé", "Paid to you"],
+  toCollect: ["بانتظار التحصيل", "Encore à encaisser", "Still to collect"],
+  toCollectHint: ["طرود لم تُسلّم بعد", "Colis pas encore livrés", "Parcels not delivered yet"],
+  coming: ["دفعات قيد الإنجاز", "Paiements à venir", "Payments on the way"],
+  history: ["الدفعات السابقة", "Paiements reçus", "Payments received"],
+  none: ["لا توجد دفعات بعد", "Aucun paiement pour le moment", "No payments yet"],
+  noneHint: [
+    "تظهر هنا كل دفعة مع الطرود التي تغطيها.",
+    "Chaque versement apparaît ici avec les colis qu'il couvre.",
+    "Each payment appears here with the parcels it covers.",
+  ],
+  payment: ["دفعة", "Paiement", "Payment"],
+  period: ["الفترة", "Période", "Period"],
+  gross: ["مجموع المحصّل", "Total encaissé", "Total collected"],
+  fees: ["رسوم التوصيل المخصومة", "Frais de livraison déduits", "Delivery fees deducted"],
+  adjustments: ["تعديلات", "Ajustements", "Adjustments"],
+  net: ["المبلغ المدفوع", "Net versé", "Net paid"],
+  netDue: ["المبلغ الذي سيُدفع", "Net à verser", "Net to be paid"],
+  paidOn: ["دُفع في", "Versé le", "Paid on"],
+  method: ["طريقة الدفع", "Moyen de paiement", "Payment method"],
+  reference: ["مرجع الدفع", "Référence du paiement", "Payment reference"],
+  print: ["طباعة وصل الدفع", "Imprimer le bon de paiement", "Print the payment note"],
+  parcels: ["الطرود المشمولة", "Colis couverts", "Parcels covered"],
+  recovered: ["مبلغ مسترجع (نزاع)", "Repris suite à un litige", "Taken back after a dispute"],
+  more: ["عرض المزيد", "Afficher plus", "Show more"],
+  BANK_TRANSFER: ["تحويل بنكي", "Virement", "Bank transfer"],
+  CASH: ["نقدا", "Espèces", "Cash"],
+  CHEQUE: ["شيك", "Chèque", "Cheque"],
+} as const satisfies Readonly<Record<string, Copy>>;

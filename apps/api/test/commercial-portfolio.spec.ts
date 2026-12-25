@@ -26,6 +26,7 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { workingWindow } from "./working-window.harness.js";
 
 /**
  * The COMMERCIAL role and the portfolio scope (invariant I25, migration 0030).
@@ -130,9 +131,9 @@ describe("commercial portfolio", () => {
     const outbox = new OutboxService();
     const audit = new AuditService(db);
     addresses = new AddressService(db, new ManualGeocodingProvider());
-    pickups = new PickupService(db, outbox);
+    pickups = new PickupService(db, outbox, new OperatingConfigService(db));
     merchants = new MerchantService(db, outbox, audit, addresses);
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     shipments = new ShipmentService(
       db,
       new ShipmentEventService(outbox),
@@ -615,8 +616,7 @@ describe("commercial portfolio", () => {
               })
             ).addressId,
         );
-        const from = new Date(Date.now() + 60 * 60 * 1000);
-        const to = new Date(from.getTime() + 2 * 60 * 60 * 1000);
+        const { from, to } = workingWindow();
         const created = await pickups.request(
           {
             idempotencyKey: randomUUID(),

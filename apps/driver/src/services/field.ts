@@ -1,8 +1,12 @@
 import { useSyncExternalStore } from "react";
+import type { z } from "zod";
+
 import { ApiError } from "../core/api";
+import { myCashSchema } from "../core/cash";
+import type { MyCash } from "../core/cash";
 import { currentShift } from "../core/endpoints";
 import type { CurrentShift } from "../core/endpoints";
-import { bootstrap, bootstrapSchema, outboxPorts } from "../core/field-endpoints";
+import { bootstrap, bootstrapSchema, myCash, outboxPorts } from "../core/field-endpoints";
 import type { Bootstrap } from "../core/field-endpoints";
 import type { Manifest, Pending } from "../core/manifest";
 import { flushOutbox } from "../core/outbox";
@@ -37,6 +41,8 @@ export interface FieldState {
   readonly actions: readonly OutboxAction[];
   readonly config: Bootstrap | null;
   readonly shift: CurrentShift | null;
+  /** The ledger's view of this driver's cash, as of the last answer. */
+  readonly cash: MyCash | null;
   readonly features: Readonly<Record<string, boolean>>;
   readonly lastSyncAt: number | null;
   readonly syncing: boolean;
@@ -51,6 +57,7 @@ let state: FieldState = {
   actions: [],
   config: null,
   shift: null,
+  cash: null,
   features: {},
   lastSyncAt: null,
   syncing: false,
@@ -69,12 +76,17 @@ function subscribe(listener: () => void): () => void {
   return () => listeners.delete(listener);
 }
 
+/** The state right now, for an action that has just awaited a sync. */
+export function currentField(): FieldState {
+  return state;
+}
+
 export function useField(): FieldState {
   return useSyncExternalStore(subscribe, () => state);
 }
 
 /** The device's local date (YYYY-MM-DD), the day routes are planned for. */
-export function today(now: Date = new Date()): string {
+function today(now: Date = new Date()): string {
   const pad = (n: number) => String(n).padStart(2, "0");
   return `${String(now.getFullYear())}-${pad(now.getMonth() + 1)}-${pad(now.getDate())}`;
 }
@@ -88,6 +100,7 @@ const META = {
   config: "field.config",
   configAt: "field.configAt",
   lastSyncAt: "field.lastSyncAt",
+  cash: "field.cash",
 } as const;
 
 /** The courier's configuration is re-read at most hourly (failure reasons rarely move). */
@@ -96,14 +109,16 @@ const WEEK_MS = 7 * 24 * 60 * 60_000;
 
 /** Re-reads the database into the store. Cheap; called after every write. */
 export async function reload(): Promise<void> {
-  const [{ active, all }, pending, actions, lastSync, rawConfig] = await Promise.all([
+  const [{ active, all }, pending, actions, lastSync, rawConfig, rawCash] = await Promise.all([
     storedManifests(today()),
     pendingOutcomes(),
     recentActions(startOfDay()),
     readMeta(META.lastSyncAt),
     state.config === null ? readMeta(META.config) : Promise.resolve(null),
+    state.cash === null ? readMeta(META.cash) : Promise.resolve(null),
   ]);
-  const cached = rawConfig === null ? null : parseConfig(rawConfig);
+  const cached = rawConfig === null ? null : parseStored(rawConfig, bootstrapSchema);
+  const cash = rawCash === null ? null : parseStored(rawCash, myCashSchema);
   set({
     manifests: active,
     todayManifests: all,
@@ -111,6 +126,7 @@ export async function reload(): Promise<void> {
     actions,
     lastSyncAt: lastSync === null ? null : Number(lastSync),
     ...(cached === null ? {} : { config: cached }),
+    ...(cash === null ? {} : { cash }),
     loaded: true,
   });
 }
@@ -144,7 +160,7 @@ async function runSync(): Promise<void> {
       ...(report.features === null ? {} : { features: report.features }),
     });
     if (!report.offline) {
-      await Promise.all([refreshConfig(), refreshShift()]);
+      await Promise.all([refreshConfig(), refreshShift(), refreshCash()]);
       await pruneActions(Date.now() - WEEK_MS);
     }
   } catch (error) {
@@ -171,6 +187,20 @@ async function refreshConfig(): Promise<void> {
   } catch (error) {
     if (!(error instanceof ApiError)) throw error;
     // Keep the cached configuration; failure reasons from yesterday still work.
+  }
+}
+
+/** The ledger's view of the driver's cash. Null when the server did not answer. */
+export async function refreshCash(): Promise<MyCash | null> {
+  try {
+    const cash = await myCash(await api());
+    await writeMeta(META.cash, JSON.stringify(cash));
+    set({ cash });
+    return cash;
+  } catch (error) {
+    if (!(error instanceof ApiError)) throw error;
+    // The last figure stays on screen, with the time it was read.
+    return null;
   }
 }
 
@@ -205,9 +235,9 @@ export async function record(
   void syncNow().catch(() => undefined);
 }
 
-function parseConfig(raw: string): Bootstrap | null {
+function parseStored<T>(raw: string, schema: z.ZodType<T>): T | null {
   try {
-    const parsed = bootstrapSchema.safeParse(JSON.parse(raw));
+    const parsed = schema.safeParse(JSON.parse(raw));
     return parsed.success ? parsed.data : null;
   } catch {
     return null;
@@ -222,6 +252,7 @@ export function resetField(): void {
     pending: [],
     actions: [],
     shift: null,
+    cash: null,
     features: {},
     lastSyncAt: null,
     offline: false,

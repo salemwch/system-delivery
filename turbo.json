@@ -6,8 +6,16 @@
   "tasks": {
     "build": {
       "dependsOn": ["^build"],
-      "inputs": ["src/**", "migrations/**", "tsconfig*.json", "nest-cli.json", "package.json"],
-      "outputs": ["dist/**"]
+      "inputs": [
+        "src/**",
+        "migrations/**",
+        "tsconfig*.json",
+        "nest-cli.json",
+        "next.config.ts",
+        "postcss.config.mjs",
+        "package.json"
+      ],
+      "outputs": ["dist/**", ".next/**", "!.next/cache/**", "!.next/dev/**"]
     },
     "typecheck": {
       "dependsOn": ["^build"],

@@ -25,59 +25,6 @@ export interface PaginatedResult<T> {
   readonly cursor: string | null;
 }
 
-export interface ShipmentSummary {
-  readonly id: string;
-  readonly trackingNumber: string;
-  readonly status: string;
-  readonly recipientName: string;
-  readonly recipientPhone: string;
-  /** No merchant NAME on the list — only the id. Resolve it if you need one. */
-  readonly merchantId: string | null;
-  readonly currency: string;
-  /** Minor units as a decimal STRING. A bigint; parsing it as a number rounds. */
-  readonly codAmountMinor: string;
-  /** ISO 4217 exponent for `currency`. TND is 3 — never hardcode it. */
-  readonly currencyExponent: number;
-  readonly codStatus: string;
-  readonly serviceLevel: string;
-  readonly parcelCount: number;
-  readonly weightGrams: number;
-  readonly attemptCount: number;
-  readonly createdAt: string;
-}
-
-/** Only the single-row route resolves addresses; the list returns ids. */
-export interface ShipmentDetail extends ShipmentSummary {
-  readonly senderName: string;
-  readonly senderPhone: string;
-  readonly origin: Address;
-  readonly destination: Address;
-  readonly promisedTo: string | null;
-  readonly maxAttempts: number;
-  readonly updatedAt: string;
-}
-
-interface Address {
-  readonly rawInput: string;
-  readonly line1: string | null;
-  readonly city: string | null;
-  readonly region: string | null;
-  readonly countryCode: string | null;
-  readonly latitude: number | null;
-  readonly longitude: number | null;
-  readonly accessNotes: string | null;
-}
-
-/** `GET /v1/shipments/:id/events` — a separate call, never embedded. */
-export interface ShipmentEvent {
-  readonly id: string;
-  readonly sequence: string;
-  readonly eventType: string;
-  readonly occurredAt: string;
-  readonly actorType: string;
-  readonly reasonCode: string | null;
-}
-
 export interface DriverSummary {
   readonly id: string;
   readonly fullName: string;
@@ -87,13 +34,18 @@ export interface DriverSummary {
   readonly employmentType: string;
   readonly homeHubId: string | null;
   readonly defaultVehicleId: string | null;
+  readonly licenceExpiryAt: string | null;
 }
 
 export interface VehicleSummary {
   readonly id: string;
   readonly plateNumber: string;
   readonly type: string;
+  readonly make: string | null;
+  readonly model: string | null;
   readonly status: string;
+  readonly insuranceExpiryAt: string | null;
+  readonly inspectionExpiryAt: string | null;
 }
 
 export interface MerchantSummary {
@@ -127,8 +79,8 @@ export interface MerchantStats {
   readonly deliveryRate: number;
   readonly avgAttemptsPerDelivery: number;
   /** Minor units as a decimal STRING — a bigint that would lose precision as a number. */
-  readonly totalCodMinor: string;
-  readonly deliveredCodMinor: string;
+  readonly totalCodMinor: string | null;
+  readonly deliveredCodMinor: string | null;
   readonly currency: string;
   /** ISO 4217 minor-unit exponent from the API. TND is 3, never assume 2. */
   readonly currencyExponent: number;
@@ -144,37 +96,8 @@ export interface HubSummary {
   readonly latitude: number;
   readonly longitude: number;
   readonly timezone: string;
+  readonly parentHubId: string | null;
   readonly status: string;
-}
-
-export interface RouteSummary {
-  readonly id: string;
-  readonly code: string;
-  readonly status: string;
-  /** No driver NAME — the route carries an id only. */
-  readonly driverId: string | null;
-  readonly vehicleId: string | null;
-  readonly plannedDate: string;
-  readonly stopCount: number;
-  /** Metres, and null until the route is optimised. */
-  readonly plannedDistanceM: number | null;
-  readonly actualDistanceM: number | null;
-  readonly createdAt: string;
-}
-
-export interface ManifestSummary {
-  readonly id: string;
-  readonly code: string;
-  readonly type: string;
-  readonly status: string;
-  readonly fromHubId: string | null;
-  readonly toHubId: string | null;
-  readonly fromDriverId: string | null;
-  readonly toDriverId: string | null;
-  /** Parcels on the manifest. Named itemCount by the API, not shipmentCount. */
-  readonly itemCount: number;
-  readonly discrepancyCount: number;
-  readonly createdAt: string;
 }
 
 export interface UserSummary {
@@ -186,22 +109,10 @@ export interface UserSummary {
   readonly status: string;
   readonly mfaEnabled: boolean;
   readonly merchantId: string | null;
+  /** The hubs this person works at. Empty means every hub. */
+  readonly hubScope: readonly string[];
+  readonly locale: string;
   readonly lastLoginAt: string | null;
-  readonly createdAt: string;
-}
-
-export interface ComplaintSummary {
-  readonly id: string;
-  readonly code: string;
-  readonly type: string;
-  readonly status: string;
-  /** The API calls this SEVERITY. There is no `priority` field. */
-  readonly severity: string;
-  readonly shipmentId: string | null;
-  readonly merchantId: string | null;
-  readonly description: string;
-  readonly slaDueAt: string | null;
-  readonly slaBreached: boolean;
   readonly createdAt: string;
 }
 
@@ -236,26 +147,6 @@ export interface AuditEntry {
  * is real now — the list route resolves it through directory in one batched
  * lookup — but it is NULLABLE, so render a fallback rather than assuming.
  */
-export interface PickupSummary {
-  readonly id: string;
-  /** Tenant-facing reference, e.g. PU-4K2M-9XQ1. */
-  readonly code: string;
-  readonly merchantId: string;
-  /** Null when the merchant is outside the caller's scope. Never assume a name. */
-  readonly merchantName: string | null;
-  readonly status: string;
-  readonly contactName: string;
-  readonly contactPhone: string;
-  readonly requestedWindowFrom: string;
-  readonly requestedWindowTo: string;
-  readonly estimatedParcelCount: number;
-  /** Null until the run is collected — then it is what was actually scanned. */
-  readonly actualParcelCount: number | null;
-  /** Who is going to collect. Not necessarily a driver — a commercial may claim it. */
-  readonly assignedDriverId: string | null;
-  readonly createdAt: string;
-}
-
 /**
  * `GET /v1/shipments/dashboard`.
  *
@@ -274,8 +165,12 @@ export interface DashboardStats {
   readonly deliveryRate: number;
   readonly avgAttemptsPerDelivery: number;
   /** Minor units as decimal STRINGS — bigints that would round as numbers. */
-  readonly codCollectedMinor: string;
-  readonly codPendingMinor: string;
+  readonly codCollectedMinor: string | null;
+  readonly codPendingMinor: string | null;
+  /** Collected and not yet paid to the merchants. */
+  readonly codOwedMinor: string | null;
+  /** Already paid to the merchants. */
+  readonly codSettledMinor: string | null;
   readonly currency: string;
   readonly currencyExponent: number;
 }
@@ -291,7 +186,7 @@ export interface DashboardStats {
  * so a filter value containing `&` cannot smuggle in a second parameter, and so
  * a path that already carries one is impossible to construct here at all.
  */
-async function fetchPage<T>(
+export async function fetchPage<T>(
   path: string,
   cursor?: string | null,
   limit?: number,
@@ -316,42 +211,30 @@ export async function fetchDashboard(): Promise<DashboardStats> {
   return apiFetch<DashboardStats>("/v1/shipments/dashboard");
 }
 
-export async function fetchShipments(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<ShipmentSummary>> {
-  return fetchPage<ShipmentSummary>("/v1/shipments", cursor, limit);
-}
-
-export async function fetchShipment(id: string): Promise<ShipmentDetail> {
-  return apiFetch<ShipmentDetail>(`/v1/shipments/${encodeURIComponent(id)}`);
-}
-
-/**
- * A shipment's custody trail.
- *
- * A SEPARATE call. The detail response never embedded `events`, so a page that
- * assumed it did crashed on `.map` of undefined.
- */
-export async function fetchShipmentEvents(id: string): Promise<readonly ShipmentEvent[]> {
-  const result = await apiFetch<{ data: readonly ShipmentEvent[] }>(
-    `/v1/shipments/${encodeURIComponent(id)}/events`,
-  );
-  return result.data;
-}
-
 export async function fetchDrivers(
   cursor?: string | null,
   limit = 50,
+  status?: string,
 ): Promise<PaginatedResult<DriverSummary>> {
-  return fetchPage<DriverSummary>("/v1/drivers", cursor, limit);
+  return fetchPage<DriverSummary>(
+    "/v1/drivers",
+    cursor,
+    limit,
+    status === undefined ? {} : { status },
+  );
 }
 
 export async function fetchVehicles(
   cursor?: string | null,
   limit = 50,
+  status?: string,
 ): Promise<PaginatedResult<VehicleSummary>> {
-  return fetchPage<VehicleSummary>("/v1/vehicles", cursor, limit);
+  return fetchPage<VehicleSummary>(
+    "/v1/vehicles",
+    cursor,
+    limit,
+    status === undefined ? {} : { status },
+  );
 }
 
 export async function fetchMerchants(
@@ -381,25 +264,46 @@ export async function fetchHubs(): Promise<PaginatedResult<HubSummary>> {
   return fetchPage<HubSummary>("/v1/hubs", null, 100);
 }
 
-export async function fetchRoutes(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<RouteSummary>> {
-  return fetchPage<RouteSummary>("/v1/routes", cursor, limit);
+export async function fetchHub(id: string): Promise<HubSummary> {
+  return apiFetch<HubSummary>(`/v1/hubs/${encodeURIComponent(id)}`);
 }
 
-export async function fetchManifests(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<ManifestSummary>> {
-  return fetchPage<ManifestSummary>("/v1/manifests", cursor, limit);
+/** One line of a select. */
+export interface Choice {
+  readonly value: string;
+  readonly label: string;
+}
+
+/** Hubs that are open. */
+export async function fetchHubChoices(): Promise<readonly Choice[]> {
+  const hubs = await fetchHubs();
+  return hubs.data
+    .filter((hub) => hub.status === "ACTIVE")
+    .map((hub) => ({ value: hub.id, label: hub.name }));
+}
+
+export async function fetchDriverChoices(): Promise<readonly Choice[]> {
+  const drivers = await fetchDrivers(null, 200, "ACTIVE");
+  return drivers.data.map((driver) => ({
+    value: driver.id,
+    label: `${driver.fullName} (${driver.employeeCode})`,
+  }));
+}
+
+export async function fetchVehicleChoices(): Promise<readonly Choice[]> {
+  const vehicles = await fetchVehicles(null, 200, "ACTIVE");
+  return vehicles.data.map((vehicle) => ({ value: vehicle.id, label: vehicle.plateNumber }));
 }
 
 export async function fetchUsers(
   cursor?: string | null,
-  limit = 25,
+  filters: Readonly<Record<string, string>> = {},
 ): Promise<PaginatedResult<UserSummary>> {
-  return fetchPage<UserSummary>("/v1/users", cursor, limit);
+  return fetchPage<UserSummary>("/v1/users", cursor, 50, filters);
+}
+
+export async function fetchUser(id: string): Promise<UserSummary> {
+  return apiFetch<UserSummary>(`/v1/users/${encodeURIComponent(id)}`);
 }
 
 /** The tenant's commercials, for the account-manager picker. */
@@ -407,25 +311,11 @@ export async function fetchCommercials(): Promise<PaginatedResult<UserSummary>> 
   return fetchPage<UserSummary>("/v1/users", null, 100, { role: "COMMERCIAL" });
 }
 
-export async function fetchComplaints(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<ComplaintSummary>> {
-  return fetchPage<ComplaintSummary>("/v1/complaints", cursor, limit);
-}
-
 export async function fetchAudit(
   cursor?: string | null,
   limit = 25,
 ): Promise<PaginatedResult<AuditEntry>> {
   return fetchPage<AuditEntry>("/v1/audit", cursor, limit);
-}
-
-export async function fetchPickups(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<PickupSummary>> {
-  return fetchPage<PickupSummary>("/v1/pickups", cursor, limit);
 }
 
 /**
@@ -781,6 +671,8 @@ export interface BillingSettings {
   readonly vatRateBp: number;
   readonly stampDutyMinor: string;
   readonly paymentTermsDays: number;
+  /** How long a driver may hold collected cash before the console shows them as late. */
+  readonly remittanceSlaHours: number;
   readonly legalName: string | null;
   readonly taxIdentifier: string | null;
   readonly legalAddress: string | null;
@@ -949,8 +841,8 @@ interface ParcelStateRow {
   readonly byStatus: Readonly<Record<string, number>>;
   readonly deliveryRate: number;
   /** Minor units as decimal STRINGS — bigints a JSON number would round. */
-  readonly codCollectedMinor: string;
-  readonly codPendingMinor: string;
+  readonly codCollectedMinor: string | null;
+  readonly codPendingMinor: string | null;
   readonly currency: string;
   readonly currencyExponent: number;
 }
@@ -1003,6 +895,8 @@ export interface WorkloadCounts {
   readonly lowStock: number;
   /** Driver pin corrections held for review (moved more than 2 km). */
   readonly addressCorrections: number;
+  /** Cash handovers waiting to be counted or in dispute. */
+  readonly remittances: number;
 }
 
 export async function fetchWorkload(): Promise<WorkloadCounts> {
@@ -1038,4 +932,24 @@ export interface EmailStatus {
 
 export async function fetchEmailStatus(): Promise<EmailStatus> {
   return apiFetch<EmailStatus>("/v1/tenant/email-status");
+}
+
+/** The courier's own currency, and how many decimals it has. TND has three. */
+export async function fetchCurrency(): Promise<{
+  readonly code: string;
+  readonly exponent: number;
+}> {
+  return (await fetchBootstrap()).currency;
+}
+
+/** The days nobody works: 1 = Monday … 7 = Sunday. */
+export async function fetchWeekend(): Promise<readonly number[]> {
+  return (await fetchBootstrap()).weekendDays;
+}
+
+async function fetchBootstrap(): Promise<{
+  readonly currency: { readonly code: string; readonly exponent: number };
+  readonly weekendDays: readonly number[];
+}> {
+  return apiFetch("/v1/config/bootstrap");
 }

@@ -2,7 +2,7 @@ import { createHash, createHmac } from "node:crypto";
 
 /**
  * AWS Signature Version 4, query-string ("presigned URL") form, for S3 and
- * S3-compatible stores (MinIO locally, DigitalOcean Spaces in production).
+ * S3-compatible stores (VersityGW locally, DigitalOcean Spaces in production).
  *
  * Hand-rolled on `node:crypto` instead of `@aws-sdk/s3-request-presigner`
  * (decision 2026-10-19): one pure function, no dependency tree to audit, the
@@ -26,7 +26,7 @@ export interface PresignInput {
   readonly region: string;
   readonly accessKeyId: string;
   readonly secretAccessKey: string;
-  /** `bucket` in the path (MinIO) instead of in the host name (Spaces, S3). */
+  /** `bucket` in the path (the local store) instead of in the host name (Spaces, S3). */
   readonly forcePathStyle: boolean;
   /** 1 s to 7 days, the SigV4 bound. */
   readonly expiresInSeconds: number;

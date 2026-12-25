@@ -77,6 +77,9 @@ async function main(): Promise<void> {
     new NestConfigService<AppConfig, true>(configSchema.parse(process.env)),
   );
   const migrationUrl = config.get("MIGRATION_DATABASE_URL");
+  if (migrationUrl === undefined) {
+    throw new Error("MIGRATION_DATABASE_URL is not set");
+  }
 
   const sql = postgres(migrationUrl, { max: 4, onnotice: () => undefined });
   const db = drizzle(sql);

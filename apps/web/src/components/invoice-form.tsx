@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { createInvoiceDraft } from "@/lib/invoice-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -55,7 +57,11 @@ export function InvoiceForm({
       <input type="hidden" name="exponent" value={exponent} />
 
       <div className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2">
-        <Field label={messages.merchants} name="merchantId" error={state.fieldErrors["merchantId"]}>
+        <Field
+          label={messages.merchants}
+          name="merchantId"
+          error={fieldErrorMessage(state.fieldErrors["merchantId"], locale)}
+        >
           <select
             id="merchantId"
             name="merchantId"
@@ -78,7 +84,7 @@ export function InvoiceForm({
           label={messages.period}
           name="periodFrom"
           hint={currency}
-          error={state.fieldErrors["periodFrom"]}
+          error={fieldErrorMessage(state.fieldErrors["periodFrom"], locale)}
         >
           <input
             id="periodFrom"
@@ -90,7 +96,11 @@ export function InvoiceForm({
           />
         </Field>
 
-        <Field label="→" name="periodTo" error={state.fieldErrors["periodTo"]}>
+        <Field
+          label="→"
+          name="periodTo"
+          error={fieldErrorMessage(state.fieldErrors["periodTo"], locale)}
+        >
           <input
             id="periodTo"
             type="date"
@@ -157,17 +167,17 @@ export function InvoiceForm({
         )}
       </div>
 
-      <Field label={messages.reason} name="notes" error={state.fieldErrors["notes"]}>
+      <Field
+        label={messages.reason}
+        name="notes"
+        error={fieldErrorMessage(state.fieldErrors["notes"], locale)}
+      >
         <textarea id="notes" name="notes" maxLength={2000} rows={2} className={INPUT_CLASS} />
       </Field>
 
       <div className="flex items-center gap-3">
         <SubmitButton label={messages.create} pendingLabel={messages.loading} />
-        {state.error === null || state.error === "validation" ? null : (
-          <p role="alert" className="text-sm font-medium text-red-700">
-            <span className="ltr-isolate font-mono">{state.error}</span>
-          </p>
-        )}
+        <Refusal state={state} locale={locale} inputsExplain />
       </div>
     </form>
   );

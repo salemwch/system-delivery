@@ -29,6 +29,7 @@ import type { DriverLogin, TestDatabase } from "./database.harness.js";
 import { jpegFixture, pngFixture } from "./media.fixtures.js";
 import { createTestStorage } from "./storage.harness.js";
 import type { TestStorage } from "./storage.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * POD media end to end on a real database and a real S3 store (migration
@@ -77,7 +78,7 @@ describe("POD media", () => {
           senderPhone: "+21620000001",
           origin: { rawInput: "Tunis", countryCode: "TN", coordinates: { lat: 36.8, lng: 10.18 } },
           recipientName: "Recipient",
-          recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+          recipientPhone: nextPhone(),
           destination: {
             rawInput: "Sfax",
             countryCode: "TN",
@@ -148,7 +149,7 @@ describe("POD media", () => {
       new ShipmentEventService(outbox),
       outbox,
       new MerchantService(db, outbox, new AuditService(db), addresses),
-      new RecipientService(db),
+      new RecipientService(db, new AuditService(db)),
       addresses,
       new OperatingConfigService(db),
       new AuditService(db),
@@ -444,6 +445,15 @@ describe("POD media", () => {
         photoObjectKeys: [photo.artifact.objectKey],
       });
       expect(delivered.status).toBe("DELIVERED");
+
+      // The console shows both, and that neither picture has arrived yet.
+      expect(await asSystem(t, () => media.proofOf(shipmentId))).toMatchObject({
+        podType: "signature",
+        media: [
+          { id: signature.artifact.id, purpose: "POD_SIGNATURE", status: "PENDING_UPLOAD" },
+          { id: photo.artifact.id, purpose: "POD_PHOTO", status: "PENDING_UPLOAD" },
+        ],
+      });
 
       // Offline order: the delivery synced first; the photo uploads afterwards.
       expect(await upload(photo, jpegFixture())).toBe(200);

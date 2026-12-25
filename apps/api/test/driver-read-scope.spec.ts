@@ -1,30 +1,26 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { sql } from "drizzle-orm";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { DistributionNoteService } from "../src/modules/dispatch/application/distribution-note.service.js";
-import { HeuristicOptimizationProvider } from "../src/modules/dispatch/application/optimization.provider.js";
-import { RouteService } from "../src/modules/dispatch/application/route.service.js";
+import type { RouteService } from "../src/modules/dispatch/application/route.service.js";
 import { AddressCorrectionService } from "../src/modules/directory/application/address-correction.service.js";
 import { AddressService } from "../src/modules/directory/application/address.service.js";
 import { MerchantService } from "../src/modules/directory/application/merchant.service.js";
 import { RecipientService } from "../src/modules/directory/application/recipient.service.js";
 import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
-import { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import { VehicleService } from "../src/modules/fleet/application/vehicle.service.js";
 import { HubService } from "../src/modules/network/application/hub.service.js";
 import { PickupService } from "../src/modules/pickup/application/pickup.service.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
-import { FeatureService } from "../src/modules/platform/application/feature.service.js";
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
 import { TenantService } from "../src/modules/platform/application/tenant.service.js";
 import { ShipmentEventService } from "../src/modules/shipment/application/shipment-event.service.js";
 import { ShipmentService } from "../src/modules/shipment/application/shipment.service.js";
 import type { CommandContext } from "../src/modules/shipment/application/shipment.service.js";
-import { FieldCipher } from "../src/shared/crypto/field-cipher.js";
 import { DatabaseService } from "../src/shared/database/database.service.js";
 import { NO_DRIVER, TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
 import { NotFoundError } from "../src/shared/errors/index.js";
@@ -37,6 +33,10 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { DriverLogin, TestDatabase } from "./database.harness.js";
+import { dispatchServices } from "./dispatch.harness.js";
+import { driverService } from "./fleet.harness.js";
+import { workingWindow } from "./working-window.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * Driver read scope (invariant I28, migration 0045).
@@ -181,8 +181,8 @@ describe("driver read scope (I28)", () => {
     addresses = new AddressService(db, new ManualGeocodingProvider());
     corrections = new AddressCorrectionService(db, outbox, new AuditService(db));
     merchants = new MerchantService(db, outbox, new AuditService(db), addresses);
-    recipients = new RecipientService(db);
-    pickups = new PickupService(db, outbox);
+    recipients = new RecipientService(db, new AuditService(db));
+    pickups = new PickupService(db, outbox, new OperatingConfigService(db));
     shipments = new ShipmentService(
       db,
       new ShipmentEventService(outbox),
@@ -195,18 +195,9 @@ describe("driver read scope (I28)", () => {
     );
     const hubs = new HubService(db, outbox, addresses);
     vehicles = new VehicleService(db, outbox, hubs);
-    const drivers = new DriverService(db, outbox, hubs, new FieldCipher(randomBytes(32)));
-    routes = new RouteService(
-      db,
-      outbox,
-      new FeatureService(db, new AuditService(db)),
-      new HeuristicOptimizationProvider(),
-      shipments,
-      vehicles,
-      drivers,
-      hubs,
-      addresses,
-    );
+    const drivers = driverService(db, hubs);
+    const dispatch = dispatchServices(db, { shipments, vehicles, drivers, hubs, addresses });
+    routes = dispatch.routes;
     notes = new DistributionNoteService(
       routes,
       shipments,
@@ -379,7 +370,7 @@ describe("driver read scope (I28)", () => {
               coordinates: { lat: 36.8, lng: 10.18 },
             },
             recipientName: "Route recipient",
-            recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+            recipientPhone: nextPhone(),
             destination: {
               rawInput: "Ariana",
               city: "Ariana",
@@ -441,9 +432,9 @@ describe("driver read scope (I28)", () => {
         NotFoundError,
       );
       // The printable bon de distribution lists every recipient on the route.
-      await expect(asDriver(tenantId, b, () => notes.render(routeId))).rejects.toBeInstanceOf(
-        NotFoundError,
-      );
+      await expect(
+        asDriver(tenantId, b, () => notes.render(routeId, { showCod: true })),
+      ).rejects.toBeInstanceOf(NotFoundError);
       // The stop rows themselves, read directly: the database refuses too.
       const stops = await asDriver(tenantId, b, () =>
         db.withTenant((tx) =>
@@ -559,7 +550,7 @@ describe("driver read scope (I28)", () => {
       return asStaff(tenantId, async () => {
         const merchant = await merchants.create({ name: `M ${randomUUID().slice(0, 6)}` });
         const addressId = pickupAddressId ?? (await merchantPickupAddress(tenantId));
-        const from = new Date(Date.now() + 3_600_000);
+        const { from, to } = workingWindow();
         const pickup = await pickups.request(
           {
             idempotencyKey: randomUUID(),
@@ -568,7 +559,7 @@ describe("driver read scope (I28)", () => {
             contactName: "Contact",
             contactPhone: "+21620123456",
             requestedWindowFrom: from.toISOString(),
-            requestedWindowTo: new Date(from.getTime() + 7_200_000).toISOString(),
+            requestedWindowTo: to.toISOString(),
           },
           { actorId: staff.actor.actorId ?? "" },
         );

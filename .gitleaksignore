@@ -18,3 +18,6 @@ e27cd7213fe3701b66b15eaacc0b196ed0dd381c:apps/api/test/merchant-portal.spec.ts:g
 68c3b70de0d7b73eb8bcbee959e06a2fabcbab15:apps/api/test/realtime.spec.ts:generic-api-key:20
 # apps/api/test/identity-auth.spec.ts: password of seeded test users
 aa2682560d24819fbd8670a5fea8bf13f34d5313:apps/api/test/identity-auth.spec.ts:generic-api-key:40
+
+# The made-up tracking link in the SMS preview sample: signs nothing, opens nothing.
+c71ab520a253288d5c8e017233671e70931c35ae:apps/api/src/modules/notification/application/template.service.ts:generic-api-key:253

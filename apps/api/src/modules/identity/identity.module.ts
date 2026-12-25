@@ -13,8 +13,10 @@ import { OtpService } from "./application/otp.service.js";
 import { UserService } from "./application/user.service.js";
 import { AuditController } from "./api/audit.controller.js";
 import { FeatureController } from "./api/feature.controller.js";
+import { OperatingSettingsController } from "./api/operating-settings.controller.js";
 import { TenantSettingsController } from "./api/tenant-settings.controller.js";
 import { DeadLetterController } from "./api/dead-letter.controller.js";
+import { HealthController } from "./api/health.controller.js";
 import { MfaController } from "./api/mfa.controller.js";
 import { TenantLookupController } from "./api/tenant-lookup.controller.js";
 import { AuthController } from "./api/auth.controller.js";
@@ -38,6 +40,7 @@ import { TenantContextInterceptor } from "./api/tenant-context.interceptor.js";
 @Module({
   imports: [PlatformModule],
   controllers: [
+    HealthController,
     AuthController,
     TenantLookupController,
     UserController,
@@ -45,6 +48,7 @@ import { TenantContextInterceptor } from "./api/tenant-context.interceptor.js";
     MfaController,
     DeadLetterController,
     TenantSettingsController,
+    OperatingSettingsController,
     FeatureController,
     WorkloadController,
   ],
@@ -63,6 +67,13 @@ import { TenantContextInterceptor } from "./api/tenant-context.interceptor.js";
     // A malformed UUID route parameter is the client's 400, not our 500.
     { provide: APP_PIPE, useClass: UuidParamPipe },
   ],
-  exports: [PasswordService, TokenService, AuthService, AccessService, ProvisioningService],
+  exports: [
+    PasswordService,
+    TokenService,
+    AuthService,
+    AccessService,
+    ProvisioningService,
+    UserService,
+  ],
 })
 export class IdentityModule {}

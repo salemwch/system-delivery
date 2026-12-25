@@ -750,6 +750,81 @@ describe("user administration", () => {
 
   // ── The audit trail ────────────────────────────────────────────────────────
 
+  describe("roles", () => {
+    const person = (tenantId: string, roles: string[]) =>
+      asAdmin(tenantId, () =>
+        usersService.create({ email: email("p"), fullName: "Person", roles }),
+      );
+
+    it("replaces them, ends the sessions, and records who gained and lost what", async () => {
+      const tenantId = await seedTenant("roles");
+      const boss = await person(tenantId, ["OWNER"]);
+      const { user, temporaryPassword } = await person(tenantId, ["DISPATCHER"]);
+      const signedIn = await auth.login({
+        tenantId,
+        email: user.email,
+        password: temporaryPassword ?? "",
+      });
+      if (!signedIn.ok) throw new Error("expected a session");
+
+      const changed = await asAdmin(tenantId, () =>
+        usersService.changeRoles(user.id, { roles: ["HUB_OPERATOR", "FINANCE"] }, boss.user.id),
+      );
+      expect([...changed.roles].sort()).toEqual(["FINANCE", "HUB_OPERATOR"]);
+      // FINANCE cannot sign in without a second factor.
+      expect(changed.mfaEnabled).toBe(true);
+      expect((await auth.refresh(tenantId, signedIn.session.refreshToken)).ok).toBe(false);
+
+      const trail = await withTenantContext(
+        database.migrator,
+        tenantId,
+        (tx) =>
+          tx<{ action: string }[]>`
+            select action from audit_log
+             where resource_id = ${user.id} and action like 'user.role%' order by action`,
+      );
+      expect(trail.map((row) => row.action)).toEqual(["user.role_granted", "user.role_revoked"]);
+    });
+
+    it("never leaves the company without an owner", async () => {
+      const tenantId = await seedTenant("roles-owner");
+      const boss = await person(tenantId, ["OWNER"]);
+      const demote = (by: string) =>
+        asAdmin(tenantId, () =>
+          usersService.changeRoles(boss.user.id, { roles: ["DISPATCHER"] }, by),
+        );
+      await expect(demote(boss.user.id)).rejects.toMatchObject({
+        code: "USER_CANNOT_DEMOTE_SELF",
+      });
+      await expect(demote(randomUUID())).rejects.toMatchObject({ code: "USER_LAST_OWNER" });
+    });
+
+    it.each([
+      { roles: ["PLATFORM_ADMIN"] },
+      { roles: ["MERCHANT"] },
+      { roles: ["COMMERCIAL", "DISPATCHER"] },
+      { roles: [] },
+    ])("refuses $roles", async ({ roles }) => {
+      const tenantId = await seedTenant("roles-bad");
+      const { user } = await person(tenantId, ["DISPATCHER"]);
+      await expect(
+        asAdmin(tenantId, () => usersService.changeRoles(user.id, { roles }, randomUUID())),
+      ).rejects.toBeInstanceOf(ValidationError);
+    });
+
+    it("says so when a phone already opens another account", async () => {
+      const tenantId = await seedTenant("phone-taken");
+      const phone = "+21620444333";
+      await asAdmin(tenantId, () =>
+        usersService.create({ email: email("a"), fullName: "A", phone, roles: ["DISPATCHER"] }),
+      );
+      const { user } = await person(tenantId, ["DISPATCHER"]);
+      await expect(
+        asAdmin(tenantId, () => usersService.update(user.id, { phone })),
+      ).rejects.toMatchObject({ code: "USER_PHONE_TAKEN" });
+    });
+  });
+
   describe("events", () => {
     it("records the lifecycle in the outbox without leaking PII", async () => {
       const tenantId = await seedTenant("useradmin");

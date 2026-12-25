@@ -1,0 +1,146 @@
+name: Deploy
+
+# Started by hand: choose the environment, and the branch or tag to release.
+# What each environment must hold is listed in docs/staging-deployment.md §3.
+on:
+  workflow_dispatch:
+    inputs:
+      environment:
+        description: Where to
+        type: choice
+        options: [staging, production]
+        required: true
+
+# One release at a time per environment, and never cut short halfway through.
+concurrency:
+  group: deploy-${{ inputs.environment }}
+  cancel-in-progress: false
+
+permissions:
+  contents: read
+
+env:
+  RELEASE: ${{ github.sha }}
+  TRIVY_IMAGE: aquasec/trivy:0.77.0
+
+jobs:
+  images:
+    name: Build ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    permissions:
+      contents: read
+      packages: write
+    strategy:
+      matrix:
+        include:
+          - { name: api, target: api }
+          - { name: web, target: web }
+          - { name: merchant, target: web }
+          - { name: track, target: web }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        env:
+          NAME: ${{ matrix.name }}
+          TARGET: ${{ matrix.target }}
+        run: |
+          IMAGE="ghcr.io/${GITHUB_REPOSITORY,,}-$NAME:$RELEASE"
+          echo "IMAGE=$IMAGE" >>"$GITHUB_ENV"
+          docker build --target "$TARGET" --build-arg "APP=$NAME" --tag "$IMAGE" .
+
+      # Before it is published, not after.
+      - name: Scan for known vulnerabilities
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock "$TRIVY_IMAGE" \
+            image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "$IMAGE"
+
+      - name: Publish
+        env:
+          TOKEN: ${{ github.token }}
+        run: |
+          echo "$TOKEN" | docker login ghcr.io --username "$GITHUB_ACTOR" --password-stdin
+          docker push --quiet "$IMAGE"
+
+  release:
+    name: Release to ${{ inputs.environment }}
+    needs: images
+    runs-on: ubuntu-24.04
+    timeout-minutes: 30
+    # Secrets, and the approval production asks for, belong to the environment.
+    environment: ${{ inputs.environment }}
+    permissions:
+      contents: read
+      packages: read
+    env:
+      TAG: delivery-${{ inputs.environment }}-app
+      DIGITALOCEAN_ACCESS_TOKEN: ${{ secrets.DO_TOKEN }}
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Install doctl
+        env:
+          VERSION: "2.20.0"
+          SHA256: 02dead5a1aa0322ab2404530d8ec1288c37b95bf88376b27cfe5d0981143b415
+        run: |
+          curl -fsSL -o doctl.tar.gz "https://github.com/digitalocean/doctl/releases/download/v$VERSION/doctl-$VERSION-linux-amd64.tar.gz"
+          echo "$SHA256  doctl.tar.gz" | sha256sum --check --quiet
+          sudo tar -xzf doctl.tar.gz -C /usr/local/bin doctl
+
+      - name: Find the droplets and their firewall
+        run: |
+          DROPLETS=$(doctl compute droplet list --tag-name "$TAG" --format Name,PublicIPv4 --no-header | sort | awk '{print $2}' | xargs)
+          FIREWALL=$(doctl compute firewall list --format ID,Name --no-header | awk -v name="$TAG" '$2 == name {print $1}')
+          if [ -z "$DROPLETS" ] || [ -z "$FIREWALL" ]; then
+            echo "Nothing is tagged $TAG: has Terraform been applied?"
+            exit 1
+          fi
+          RUNNER_IP=$(curl -fsS https://api.ipify.org)
+          {
+            echo "DROPLETS=$DROPLETS"
+            echo "FIREWALL=$FIREWALL"
+            echo "RULE=protocol:tcp,ports:22,address:$RUNNER_IP/32"
+          } >>"$GITHUB_ENV"
+
+      - name: Prepare SSH
+        env:
+          KEY: ${{ secrets.DEPLOY_SSH_KEY }}
+          # Recorded once from the machines themselves, so a release cannot be
+          # handed to whoever answers at that address.
+          KNOWN_HOSTS: ${{ vars.SSH_KNOWN_HOSTS }}
+        run: |
+          install -d -m 0700 ~/.ssh
+          install -m 0600 /dev/null ~/.ssh/id_ed25519
+          echo "$KEY" >~/.ssh/id_ed25519
+          echo "$KNOWN_HOSTS" >~/.ssh/known_hosts
+
+      - name: Open SSH to this runner only
+        run: doctl compute firewall add-rules "$FIREWALL" --inbound-rules "$RULE"
+
+      - name: Release, one droplet after the other
+        env:
+          API_ENV: ${{ secrets.API_ENV }}
+          MIGRATE_ENV: ${{ secrets.MIGRATE_ENV }}
+          WEB_ENV: ${{ secrets.WEB_ENV }}
+          MERCHANT_ENV: ${{ secrets.MERCHANT_ENV }}
+          TRACK_ENV: ${{ secrets.TRACK_ENV }}
+          PROXY_ENV: ${{ vars.PROXY_ENV }}
+          TOKEN: ${{ github.token }}
+        run: |
+          export IMAGE_PREFIX="ghcr.io/${GITHUB_REPOSITORY,,}"
+          migrate=--migrate
+          for droplet in $DROPLETS; do
+            echo "::group::$droplet"
+            bash infra/deploy/to-droplet.sh "$droplet" "$RELEASE" $migrate
+            echo "::endgroup::"
+            migrate=
+          done
+
+      - name: Close SSH again
+        if: always() && env.FIREWALL != ''
+        run: doctl compute firewall remove-rules "$FIREWALL" --inbound-rules "$RULE"

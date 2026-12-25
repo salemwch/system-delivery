@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { apiBaseUrl, tenantSlug } from "./config";
 import { LOCALE_HEADER, PATHNAME_HEADER } from "./session-cookie";
@@ -25,6 +25,21 @@ export class ApiError extends Error {
   ) {
     super(message);
     this.name = "ApiError";
+  }
+}
+
+/**
+ * One record for its own page: a missing one is "not found", not a crash.
+ * 400 is the API refusing an id that is not a UUID, so a mistyped address.
+ */
+export async function orNotFound<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 400)) {
+      notFound();
+    }
+    throw error;
   }
 }
 
@@ -178,6 +193,11 @@ async function currentSession(): Promise<Session> {
   return redirectToRefresh();
 }
 
+/** Renews the session when it is about to end. For a Server Action only. */
+export async function ensureSession(): Promise<void> {
+  await currentSession();
+}
+
 /**
  * Whether this context may write cookies — true in a Server Action or Route
  * Handler, false during a render.
@@ -196,6 +216,15 @@ async function canPersistCookies(session: Session): Promise<boolean> {
   } catch {
     return false;
   }
+}
+
+/**
+ * Who is really asking. The API records an address with each sign-in and each
+ * audited change, and would otherwise record this server's own.
+ */
+async function visitor(): Promise<Record<string, string>> {
+  const chain = (await headers()).get("x-forwarded-for");
+  return chain === null ? {} : { "x-forwarded-for": chain };
 }
 
 /** The locale and path the proxy recorded for this request. */
@@ -226,7 +255,11 @@ export async function refresh(session: Session): Promise<Session | null> {
   try {
     const response = await fetch(`${apiBaseUrl()}/v1/auth/refresh`, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        ...(await visitor()),
+      },
       body: JSON.stringify({
         tenantId: session.tenantId,
         refreshToken: session.refreshToken,
@@ -248,6 +281,7 @@ async function callWith<T>(accessToken: string, path: string, options: RequestOp
   const headers: Record<string, string> = {
     accept: "application/json",
     authorization: `Bearer ${accessToken}`,
+    ...(await visitor()),
   };
   if (options.body !== undefined) {
     headers["content-type"] = "application/json";
@@ -316,7 +350,11 @@ export async function login(
   const id = await resolveTenantId();
   const response = await fetch(`${apiBaseUrl()}/v1/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     body: JSON.stringify({
       tenantId: id,
       email,
@@ -356,7 +394,11 @@ export async function login(
 export async function verifyMfa(challenge: string, code: string): Promise<Session> {
   const response = await fetch(`${apiBaseUrl()}/v1/auth/mfa/challenge`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     body: JSON.stringify({ challenge, code }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: "no-store",
@@ -373,7 +415,11 @@ export async function bootstrapMfaEnrol(
 ): Promise<{ uri: string; secret: string; qrSvg: string }> {
   const response = await fetch(`${apiBaseUrl()}/v1/auth/mfa/bootstrap/enrol`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     // ⚠️ The challenge goes in the BODY. It was sent as `Authorization: Bearer`
     // with no body at all, which the endpoint's strict schema rejected — so
     // every privileged sign-in died here and the login page reported it as
@@ -404,7 +450,11 @@ export async function bootstrapMfaEnrol(
 export async function bootstrapMfaConfirm(challenge: string, code: string): Promise<Session> {
   const response = await fetch(`${apiBaseUrl()}/v1/auth/mfa/bootstrap/confirm`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     // Both fields in the body, as the endpoint's strict schema requires. The
     // challenge was previously a Bearer header the endpoint never reads.
     body: JSON.stringify({ challenge, code }),
@@ -434,7 +484,13 @@ function toSession(body: unknown): Session {
     accessToken?: unknown;
     refreshToken?: unknown;
     expiresIn?: unknown;
-    user?: { id?: unknown; tenantId?: unknown; roles?: unknown; permissions?: unknown };
+    user?: {
+      id?: unknown;
+      tenantId?: unknown;
+      roles?: unknown;
+      permissions?: unknown;
+      hubScope?: unknown;
+    };
   };
   if (
     typeof b.accessToken !== "string" ||
@@ -450,12 +506,13 @@ function toSession(body: unknown): Session {
     refreshToken: b.refreshToken,
     tenantId: b.user.tenantId,
     userId: b.user.id,
-    roles: Array.isArray(b.user.roles) ? b.user.roles.filter(isString) : [],
-    permissions: Array.isArray(b.user.permissions) ? b.user.permissions.filter(isString) : [],
+    roles: strings(b.user.roles),
+    permissions: strings(b.user.permissions),
+    hubScope: strings(b.user.hubScope),
     expiresAt: Date.now() + b.expiresIn * 1_000,
   };
 }
 
-function isString(value: unknown): value is string {
-  return typeof value === "string";
+function strings(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }

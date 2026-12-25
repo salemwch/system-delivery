@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 
 import { DataTable, PageHeader } from "@/components/ui";
 import { timezone } from "@/lib/config";
+import { monthBounds } from "@/lib/dates";
 import { formatMoney, formatRate } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
@@ -42,6 +43,8 @@ export default async function ReportsPage({
   if (!hasPermission(session, P.SHIPMENT_READ)) {
     notFound();
   }
+
+  const seesCod = hasPermission(session, P.COD_READ_AMOUNT);
 
   const period = monthBounds(query.from, query.to, timezone());
 
@@ -144,8 +147,7 @@ export default async function ReportsPage({
           messages.parcels,
           ...SHOWN_STATUSES.map((status) => statusLabel(status, locale)),
           messages.deliveryRate,
-          messages.codCollected,
-          messages.codPending,
+          ...(seesCod ? [messages.codCollected, messages.codPending] : []),
         ]}
       >
         {report.rows.map((row) => (
@@ -160,12 +162,16 @@ export default async function ReportsPage({
             <td className="px-4 py-3 text-end text-sm tabular-nums">
               {formatRate(row.deliveryRate, locale, 1)}
             </td>
-            <td className="px-4 py-3 text-end text-sm tabular-nums ltr-isolate">
-              {formatMoney(BigInt(row.codCollectedMinor), row.currencyExponent, locale)}
-            </td>
-            <td className="px-4 py-3 text-end text-sm tabular-nums ltr-isolate text-amber-900">
-              {formatMoney(BigInt(row.codPendingMinor), row.currencyExponent, locale)}
-            </td>
+            {row.codCollectedMinor === null || row.codPendingMinor === null ? null : (
+              <>
+                <td className="px-4 py-3 text-end text-sm tabular-nums ltr-isolate">
+                  {formatMoney(BigInt(row.codCollectedMinor), row.currencyExponent, locale)}
+                </td>
+                <td className="px-4 py-3 text-end text-sm tabular-nums ltr-isolate text-amber-900">
+                  {formatMoney(BigInt(row.codPendingMinor), row.currencyExponent, locale)}
+                </td>
+              </>
+            )}
           </tr>
         ))}
       </DataTable>
@@ -182,27 +188,4 @@ function statusLabel(status: string, locale: "ar" | "fr" | "en"): string {
     RETURNED: { ar: "أُرجع", fr: "Retournés", en: "Returned" },
   };
   return labels[status]?.[locale] ?? status;
-}
-
-/**
- * The reporting window, defaulting to the current month IN THE TENANT'S
- * TIMEZONE.
- *
- * ⚠️ `new Date()` on the server is UTC. For a courier in Africa/Tunis (UTC+1)
- * the first hour of every month falls in the previous one, so a parcel created
- * at 00:30 on the 1st would be missing from the month it belongs to.
- */
-function monthBounds(
-  from: string | undefined,
-  to: string | undefined,
-  tz: string,
-): { from: string; to: string } {
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
-  const [year = "2026", month = "01"] = today.split("-");
-  const lastDay = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
-
-  return {
-    from: from ?? `${year}-${month}-01`,
-    to: to ?? `${year}-${month}-${String(lastDay).padStart(2, "0")}`,
-  };
 }

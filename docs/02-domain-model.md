@@ -385,6 +385,7 @@ PROVISIONING → ACTIVE ⇄ SUSPENDED → CLOSED
 10. `trackingNumber` is generated (not sequential), unique per tenant, and immutable.
 11. Terminal states (`DELIVERED`, `RETURNED`, `CANCELLED`) accept no further lifecycle events — only annotations such as a dispute note.
 12. A shipment must have **at least one `ShipmentLeg`** at creation, even for a single-hop same-city delivery.
+13. **The sender comes from the merchant's record when it is not given.** The origin is where a refused parcel returns to, so a missing one is refused, never guessed.
 
 **Lifecycle.** See the state machine in §5.1.
 
@@ -422,6 +423,7 @@ PROVISIONING → ACTIVE ⇄ SUSPENDED → CLOSED
 5. Completing the final leg is what makes the shipment eligible for `DELIVERED`.
 6. A `FAILED` last-mile leg spawns either a re-attempt leg or a `RETURN` leg — never leaves the shipment legless.
 7. **MVP simplification:** most shipments have 1–2 legs. The model supports *n* and requires no change to support it.
+8. **Every attempt is its own leg** (2026-12-25). A failed attempt closes its leg `FAILED` and opens a re-attempt leg, so the parcel is back in the planning queue the same day and each try keeps its own times. A `RETURN` leg goes to the sender: their name and phone are the contact, and there is nothing to collect. Cancelling or returning a parcel closes whatever leg was still open.
 
 **Lifecycle.** `PLANNED → ASSIGNED → IN_PROGRESS → COMPLETED | FAILED`, or `CANCELLED` from any non-terminal state.
 
@@ -503,7 +505,10 @@ PROVISIONING → ACTIVE ⇄ SUSPENDED → CLOSED
 5. A route cannot be deleted after `IN_PROGRESS`; it is `CANCELLED`, and its incomplete stops return to the unassigned pool.
 6. `COMPLETED` requires every stop to be in a terminal state (`COMPLETED`, `FAILED`, or `SKIPPED`).
 7. Route completion does **not** imply shipment delivery — a failed stop completes the route but not the shipment.
-8. Optimization has a hard timeout; on expiry a deterministic nearest-neighbour + 2-opt fallback produces the sequence. **A dispatcher never sees an indefinite spinner.**
+8. **Publishing checks the day can happen** (2026-12-25): at least one stop, an `ACTIVE` driver and vehicle, capacity, required skills, and no cash parcel for a driver whose handover is disputed (§3.13 rule 8).
+9. **Starting a route sends out what is aboard, not what was planned.** A parcel held by another driver, at another hub or in transit stays where it is, its stop is skipped, its leg returns to the queue, and the dispatcher gets an exception. Its recipient is not told that it is coming. A parcel still at its merchant goes out when the driver collects it. Starting again finishes an interrupted start and repeats nothing.
+10. **Cancelling requires a reason**, kept on the route (`cancelReason`) and published with `route.cancelled`.
+11. Optimization has a hard timeout; on expiry a deterministic nearest-neighbour + 2-opt fallback produces the sequence. **A dispatcher never sees an indefinite spinner.**
 
 **Lifecycle**
 
@@ -541,9 +546,9 @@ DRAFT → PUBLISHED → IN_PROGRESS → COMPLETED
 
 **Business rules**
 
-1. `sequence` is unique and contiguous within a route.
+1. `sequence` is unique and contiguous within a route. Parcels for one person at one place (same phone, same coordinates), or for one hub, share a stop.
 2. A stop must serve at least one leg, except `BREAK`.
-3. `ARRIVED` is set by geofence entry or driver confirmation; `actualArrivalAt` is never inferred from the plan.
+3. `ARRIVED` is set by geofence entry or driver confirmation; `actualArrivalAt` is never inferred from the plan. The fence is a circle round the stop itself, for the driver of that route only while it is `IN_PROGRESS`; its radius is the zone's, or 150 m outside any zone. Nobody has to draw one first.
 4. A stop cannot be `COMPLETED` while any of its legs is unresolved.
 5. `locked` stops cannot be resequenced. Locking is automatic once the route is `PUBLISHED` and the driver has begun.
 6. `SKIPPED` requires a reason and raises a dispatcher exception.
@@ -647,29 +652,33 @@ OPEN → SEALED → IN_TRANSIT → RECEIVED → RECONCILED
 | `driverId` / `hubId` | UUID | |
 | `receivedByUserId` | UUID | Hub operator who counted it |
 | `status` | enum | `DRAFT` · `SUBMITTED` · `CONFIRMED` · `DISPUTED` · `RESOLVED` |
-| **`expectedAmountMinor`** | bigint | Sum of `CODCollected` not yet remitted. **System-computed** |
+| **`expectedAmountMinor`** | bigint | The driver's cash balance, less what is already in an open handover. **System-computed** |
 | **`declaredAmountMinor`** | bigint | What the driver says they are handing over |
 | **`countedAmountMinor?`** | bigint | What the hub operator actually counted |
 | **`varianceMinor`** | bigint | `counted − expected`. Signed |
 | `currency` | string(3) | |
-| `shipmentIds` | UUID[] | Which collections this covers |
+| `shipmentIds` | UUID[] | What the phone listed. Kept as sent, never used: what a handover covers is `CodCollection.remittanceId` |
 | `varianceReason?` | string | Mandatory when variance ≠ 0 |
 | `submittedAt?` / `confirmedAt?` | timestamptz | |
-| `notes?` | string | |
+| `notes?` | string | The driver's reason when handing over more than expected (rule 5) |
+| `resolution?` / `resolvedAt?` / `resolvedByUserId?` | string / timestamptz / UUID | How finance closed a dispute. Mandatory on `RESOLVED` |
 
 **Relationships.** Belongs to `Tenant`, `Driver`, `Hub`. References many `Shipment`. **Produces `LedgerEntry` records.**
 
 **Business rules**
 
 1. **Three separate amounts are recorded — expected, declared, counted.** Collapsing them into one destroys the ability to distinguish a driver's mistake from a hub's miscount from theft. This is the entire point of the entity.
-2. `expectedAmountMinor` is computed by the system from unremitted `CODCollected` events. It is never entered by a human.
+2. `expectedAmountMinor` is computed by the system from the ledger. It is never entered by a human, and the same cash is never expected in two open handovers. Collections the ledger consumer has not reached yet are recorded first, in the same transaction.
 3. **`varianceReason` is mandatory when `varianceMinor != 0`.** Unexplained variance cannot be confirmed.
 4. **Confirmation writes the ledger entries atomically** with the status change: credit driver cash, debit hub cash.
 5. **A driver cannot remit more than they hold.** `declaredAmountMinor > expectedAmountMinor` is permitted only with an explicit over-remittance reason (it happens — a driver may repay a prior shortfall).
 6. Remittances are **never deleted**. A wrong remittance is corrected by a reversing adjustment.
 7. All amounts share one currency — the tenant's. Mixed-currency remittance is out of scope until V3.
 8. `DISPUTED` freezes the driver's ability to take new COD shipments until resolved.
-9. **A driver remits only their own cash.** When the caller is a driver, `driverId` must be the driver record behind their own login (I26); a colleague's id, or a DRIVER login with no driver record, is refused without saying whether the other driver exists or what they hold. A remittance submitted in another driver's name would move that driver's cash balance and disclose their expected amount in the response.
+9. **Resolving a dispute posts like a confirmation.** Finance states the amount that was really there and why; the ledger moves by that amount.
+10. **Nobody counts their own cash.** Confirming, disputing, resolving or adjusting is refused to the login of the driver concerned, whatever other role it holds. A hub operator limited to certain hubs sees and counts only those hubs' handovers.
+11. **A shortfall is the driver's debt, never the merchant's loss.** Every parcel of a counted handover becomes payable in full, even when the count is short. The difference stays on the driver until repaid, or is written off by finance (`ledger.adjusted`) — and only up to what no parcel explains, so a write-off can never make a parcel's cash disappear.
+12. **A driver remits only their own cash.** When the caller is a driver, `driverId` must be the driver record behind their own login (I26); a colleague's id, or a DRIVER login with no driver record, is refused without saying whether the other driver exists or what they hold. A remittance submitted in another driver's name would move that driver's cash balance and disclose their expected amount in the response.
 
 **Lifecycle**
 
@@ -677,6 +686,22 @@ OPEN → SEALED → IN_TRANSIT → RECEIVED → RECONCILED
 DRAFT → SUBMITTED → CONFIRMED
                  ↘ DISPUTED → RESOLVED
 ```
+
+#### 3.13.1 CodCollection — which parcels the cash belongs to
+
+One row per parcel whose COD was collected, written in the same transaction as its ledger posting. The ledger says how much is where; this says **which parcels** that money is.
+
+| State | Recorded as |
+|---|---|
+| With the driver | no `remittanceId` |
+| Handed over, waiting to be counted | `remittanceId` |
+| At the hub: the merchant can be paid | `remittedAt` |
+| In a settlement | `settlementId` |
+| Handed back to the recipient (a COD dispute) | `reversedAt`; if it had been paid out, `recoverySettlementId` names the settlement that took it back |
+
+1. **One row per parcel** (unique). A redelivered event, or the consumer and a handover reaching a parcel together, record the cash once.
+2. **It is never a balance.** Every amount the business acts on still comes from the ledger.
+3. **A refund takes the cash from whoever holds it now**: the driver before a handover, the hub after the count. While a handover is waiting to be counted it is refused (`409 COD_HANDOVER_IN_PROGRESS`).
 
 ---
 
@@ -775,9 +800,9 @@ DRAFT → SUBMITTED → CONFIRMED
 | `code` | string | Unique per tenant |
 | `status` | enum | `DRAFT` · `APPROVED` · `PAID` · `DISPUTED` · `CANCELLED` |
 | `periodFrom` / `periodTo` | date | Settlement window |
-| `grossCodAmountMinor` | bigint | Total COD collected in period |
+| `grossCodAmountMinor` | bigint | COD collected in the period, counted at a hub, and in no other settlement |
 | `deliveryFeesMinor` | bigint | Courier's charges |
-| `adjustmentsMinor` | bigint | Signed |
+| `adjustmentsMinor` | bigint | Signed. Negative when cash already paid out was given back to a recipient |
 | **`netPayableMinor`** | bigint | `gross − fees + adjustments` |
 | `currency` | string(3) | |
 | `shipmentCount` | int | |
@@ -790,13 +815,16 @@ DRAFT → SUBMITTED → CONFIRMED
 
 **Business rules**
 
-1. **Only `REMITTED` COD is settleable.** Cash still in a driver's pocket has not been collected by the company and cannot be paid out.
+1. **Only `REMITTED` COD is settleable.** Cash still in a driver's pocket has not been collected by the company and cannot be paid out. Decided from `CodCollection.remittedAt`, and a database constraint.
 2. A shipment appears in **at most one** settlement. Enforced by a unique index on the settlement-line join.
 3. `netPayableMinor` is computed, never entered.
 4. **`APPROVED` requires a user with the `FINANCE` or `OWNER` role, and it must not be the user who created the draft** — separation of duties.
 5. Ledger entries post on `PAID`, not on `APPROVED`.
-6. **Negative `netPayableMinor` is valid** (fees exceed COD) and becomes a receivable, not a payment.
+6. **Negative `netPayableMinor` is valid** (fees exceed COD) and becomes a receivable, not a payment. **Not supported at MVP**: fees above the COD are refused and invoiced instead.
 7. Settlements are never deleted; `CANCELLED` before payment, reversed by adjustment after.
+8. **A settlement is paid only while its figures are true.** If a parcel in it is refunded after the draft, approval and payment are refused (`409 SETTLEMENT_STALE`): cancel and draft again.
+9. **A refund after payment comes off the next settlement**, whole parcels at a time and never below zero.
+10. **A merchant sees a settlement once it is approved.** A draft is not yet a promise to pay.
 
 **Lifecycle**
 
@@ -1029,6 +1057,7 @@ OPEN → INVESTIGATING → RESOLVED | REJECTED
 | `AuditLog` | Append-only actor/action/resource record |
 | `TrackingToken` | Expiring, unguessable public tracking access |
 | `FraudFlag` | Rule-triggered review item |
+| `DispatchException` | Something a dispatcher must decide: a stop skipped, a parcel left behind, an offline action refused, a manifest discrepancy, proof captured over 150 m from a trusted address. Raised once per cause, closed with a written resolution (0055, 2026-12-25) |
 
 ---
 
@@ -1039,20 +1068,20 @@ Invariants that span aggregates. Each is enforced by a database constraint, a do
 | # | Invariant | Enforced by |
 |---|---|---|
 | I1 | Every `LedgerEntry` group by `transactionId` sums to zero per currency | Deferred DB constraint |
-| I2 | `LedgerAccount.balanceMinor` equals `SUM(entries)` | Scheduled reconciliation job → P1 alert on drift |
+| I2 | `LedgerAccount.balanceMinor` equals `SUM(entries)` | Nightly job (`BooksCheckService`) → P1 alert on drift |
 | I3 | A `DELIVERED` shipment has exactly one `POD` | Domain service + DB check |
 | I4 | A `DELIVERED` COD shipment has a `COD_COLLECTED` ledger transaction | Same transaction as the delivery |
-| I5 | Sum of unremitted `COD_COLLECTED` per driver equals `DRIVER_CASH` balance | Reconciliation job |
+| I5 | Sum of unremitted `COD_COLLECTED` per driver equals `DRIVER_CASH` balance | Nightly job (`BooksCheckService`) |
 | I6 | Leg *n*'s destination equals leg *n+1*'s origin | Domain service on write |
 | I7 | A driver has at most one `OPEN` shift | Partial unique index |
 | I8 | A driver has at most one `IN_PROGRESS` route | Partial unique index |
 | I9 | A vehicle is in at most one `OPEN` shift | Partial unique index |
-| I10 | `shipment.status` always equals the projection of its events | Written in one transaction; verified by an audit job |
+| I10 | `shipment.status` always equals the projection of its events | Written in one transaction; verified by a nightly job (`ProjectionCheckService`) |
 | I11 | Location data exists only for periods covered by an `OPEN` shift | Server-side rejection + retention job |
 | I12 | Every tenant-scoped row is reachable only under its own `tenantId` | Forced RLS + blocking CI test suite |
 | I13 | A shipment appears in at most one settlement | Unique index |
 | I14 | `Manifest` contents are unchanged after `SEALED` | Domain service + DB trigger |
-| I15 | `COD_ENABLED` is off ⟹ no non-zero `DRIVER_CASH` balance and no un-settled COD shipment for that tenant | Domain service on disable + reconciliation job |
+| I15 | `COD_ENABLED` is off ⟹ no non-zero `DRIVER_CASH` balance and no un-settled COD shipment for that tenant | `FeatureService` refuses (`COD_IN_PROGRESS`) + nightly job |
 | I16 | A feature is enabled ⟹ all its declared prerequisite features are enabled | Domain service on enable |
 | I17 | No business logic branches on a literal `tenantId` | **ESLint rule failing CI** — the whole point of `TenantFeature` |
 | I18 | The identifier `customer` never appears in schema, code, or API field names | **Semgrep rule failing CI** — Tenant / Merchant / Recipient are three distinct concepts (§1.1) |
@@ -1107,12 +1136,14 @@ stateDiagram-v2
 | **IN_TRANSIT** | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ⚠️ |
 | **OUT_FOR_DELIVERY** | ❌ | ❌ | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ⚠️ |
 | **ATTEMPT_FAILED** | ❌ | ❌ | ✅ | ❌ | ✅ | ❌ | ❌ | ✅ | ❌ | ⚠️ |
-| **RETURN_PENDING** | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| **RETURN_PENDING** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | **DELIVERED** | ❌ | ❌ | ❌ | ❌ | **❌** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **RETURNED** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **CANCELLED** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ allowed · ❌ rejected with `SHIPMENT_INVALID_TRANSITION` · ⚠️ allowed only with `OWNER` role + reason + audit
+
+**Two events change where a parcel is without changing its status** (2026-12-25). `assigned` on a parcel already collected plans it again and records the driver. A parcel in `RETURN_PENDING` stays `RETURN_PENDING` through every hub scan and van until it is back with its merchant: turning it into `AT_HUB` offered it for delivery a second time.
 
 **`DELIVERED → OUT_FOR_DELIVERY` is bolded because it is the canonical illegal transition** and the one most likely to be attempted by a late-arriving offline event. It is rejected into the exception queue, never applied.
 
@@ -1128,11 +1159,14 @@ stateDiagram-v2
     COLLECTED --> REMITTED: handed to hub
     REMITTED --> SETTLED: merchant paid
     PENDING --> CANCELLED: shipment returned or cancelled
+    COLLECTED --> CANCELLED: refunded (COD dispute)
+    REMITTED --> CANCELLED: refunded (COD dispute)
+    SETTLED --> CANCELLED: refunded (COD dispute)
     SETTLED --> [*]
     CANCELLED --> [*]
 ```
 
-Each transition writes a ledger transaction. `codStatus` is a **projection of the ledger**, exactly as `shipment.status` is a projection of events — it is never the source of truth.
+Each transition writes a ledger transaction. `codStatus` is a **projection of the ledger**, exactly as `shipment.status` is a projection of events — it is never the source of truth. The shipment context advances it from `cod.cash_remitted`, `settlement.paid` and `complaint.resolved`.
 
 **⚠️ `CANCELLED`, not `NOT_APPLICABLE`, is the return/cancellation terminus — a correction to this diagram made during implementation (migration 0027).** As first drawn, `PENDING → NOT_APPLICABLE` contradicted invariant 6 above: that invariant ties `NOT_APPLICABLE` to a **zero amount**, and a returned parcel's `codAmountMinor` does not change, so the transition could not be made without violating the check constraint. Zeroing the amount instead is worse than the bug — it erases what the parcel was worth, which is the one number a merchant dispute is argued over months later. The two values now mean different things and are not interchangeable: `NOT_APPLICABLE` means there never was a COD; `CANCELLED` means there was one and it will never be collected.
 

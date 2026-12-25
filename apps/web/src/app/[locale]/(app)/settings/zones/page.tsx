@@ -1,7 +1,6 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { DataTable, PageHeader } from "@/components/ui";
+import { BackLink, DataTable, NextPage, PageHeader } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { timezone } from "@/lib/config";
@@ -43,9 +42,7 @@ export default async function ZonesPage({
 
   return (
     <div className="space-y-4">
-      <Link href={`/${locale}/settings`} className="text-sm text-brand hover:underline">
-        ← {messages.settings}
-      </Link>
+      <BackLink href={`/${locale}/settings`} label={messages.settings} />
 
       <PageHeader title={messages.zones} />
 
@@ -89,16 +86,7 @@ export default async function ZonesPage({
         ))}
       </DataTable>
 
-      {result.cursor !== null ? (
-        <div className="flex justify-center">
-          <Link
-            href={`/${locale}/settings/zones?cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {locale === "ar" ? "المزيد" : locale === "fr" ? "Voir plus" : "Load more"}
-          </Link>
-        </div>
-      ) : null}
+      <NextPage cursor={result.cursor} base={`/${locale}/settings/zones`} locale={locale} />
     </div>
   );
 }

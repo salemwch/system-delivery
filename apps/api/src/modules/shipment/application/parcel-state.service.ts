@@ -1,16 +1,17 @@
 import { Injectable } from "@nestjs/common";
-import { and, gte, isNotNull, lte, sql } from "drizzle-orm";
+import { and, isNotNull, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
 import { MerchantService } from "../../directory/index.js";
-import { DatabaseService } from "../../../shared/database/index.js";
+import { TenantService } from "../../platform/index.js";
+import { DatabaseService, onLocalDays } from "../../../shared/database/index.js";
 import { CurrencyService, formatMinorUnits } from "../../../shared/money/index.js";
 import { parseWithZod } from "../../../shared/http/index.js";
 import { roundTo } from "../../../shared/math/index.js";
 import { parcelStateQuerySchema } from "../domain/dtos.js";
 import { toCsv } from "../domain/parcel-state-csv.js";
 import { shipments } from "../domain/schema.js";
-import { SHIPMENT_STATUSES } from "../domain/shipment-status.js";
+import { COD_COLLECTED_STATUSES, SHIPMENT_STATUSES } from "../domain/shipment-status.js";
 
 /**
  * One merchant's parcels over the period, broken down by status.
@@ -56,21 +57,22 @@ export class ParcelStateService {
     private readonly database: DatabaseService,
     private readonly merchants: MerchantService,
     private readonly currencies: CurrencyService,
+    private readonly tenants: TenantService,
   ) {}
 
   async report(input: unknown): Promise<ParcelStateReport> {
     const dto = parseWithZod(parcelStateQuerySchema, input);
+    const { timezone } = await this.tenants.profile();
 
     const rows = await this.database.withTenant(async (tx) => {
-      const conditions: SQL[] = [
+      const conditions: (SQL | undefined)[] = [
         // A parcel with no merchant belongs to the courier itself — a walk-in,
         // or a test. It has no row in a per-merchant report.
         isNotNull(shipments.merchantId),
-        gte(shipments.createdAt, new Date(`${dto.from}T00:00:00.000Z`)),
         // ⚠️ Inclusive of the whole final day. `<= 2026-08-31` against a
         // timestamp excludes everything after midnight, which silently drops a
         // day's parcels from every month-end report.
-        lte(shipments.createdAt, new Date(`${dto.to}T23:59:59.999Z`)),
+        onLocalDays(shipments.createdAt, { from: dto.from, to: dto.to }, timezone),
         ...(dto.merchantId === undefined ? [] : [sql`${shipments.merchantId} = ${dto.merchantId}`]),
       ];
 
@@ -110,10 +112,11 @@ export class ParcelStateService {
       entry.total += row.count;
       entry.byStatus[row.status] = (entry.byStatus[row.status] ?? 0) + row.count;
 
-      // COLLECTED is cash the driver has taken; PENDING is cash still owed on a
-      // parcel yet to be delivered. Anything else — cancelled, not applicable —
-      // is neither, and counting it in either column would misstate the field.
-      if (row.codStatus === "COLLECTED") {
+      // Collected stays collected as the cash moves on to the hub and the
+      // merchant; PENDING is cash still owed on a parcel yet to be delivered.
+      // Anything else — cancelled, not applicable — is neither, and counting it
+      // in either column would misstate the field.
+      if (COD_COLLECTED_STATUSES.includes(row.codStatus)) {
         entry.codCollectedMinor += BigInt(row.codMinor);
       } else if (row.codStatus === "PENDING") {
         entry.codPendingMinor += BigInt(row.codMinor);
@@ -155,8 +158,9 @@ export class ParcelStateService {
    *
    * Built from the same {@link report} rather than its own query, so the file a
    * courier archives can never disagree with the screen it was exported from.
+   * Whoever may not read amounts gets the file without those columns.
    */
-  async csv(input: unknown): Promise<string> {
+  async csv(input: unknown, showCod: boolean): Promise<string> {
     const { from, to, rows } = await this.report(input);
 
     const headers = [
@@ -167,9 +171,7 @@ export class ParcelStateService {
       "total",
       ...SHIPMENT_STATUSES.map((status) => status.toLowerCase()),
       "delivery_rate",
-      "cod_collected",
-      "cod_pending",
-      "currency",
+      ...(showCod ? ["cod_collected", "cod_pending", "currency"] : []),
     ];
 
     const body = rows.map((row) => [
@@ -182,9 +184,13 @@ export class ParcelStateService {
       row.deliveryRate,
       // Formatted as a decimal, not minor units: this file is opened in a
       // spreadsheet by a human, and 45000 in a money column is a bug report.
-      formatMinorUnits(BigInt(row.codCollectedMinor), row.currencyExponent),
-      formatMinorUnits(BigInt(row.codPendingMinor), row.currencyExponent),
-      row.currency,
+      ...(showCod
+        ? [
+            formatMinorUnits(BigInt(row.codCollectedMinor), row.currencyExponent),
+            formatMinorUnits(BigInt(row.codPendingMinor), row.currencyExponent),
+            row.currency,
+          ]
+        : []),
     ]);
 
     return toCsv(headers, body);

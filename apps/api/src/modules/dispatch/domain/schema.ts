@@ -73,6 +73,7 @@ export const routes = pgTable(
     polyline: geographyLineString("polyline"),
     optimizationJobId: uuid("optimization_job_id"),
     publishedAt: timestamp("published_at", { withTimezone: true }),
+    cancelReason: text("cancel_reason"),
     createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
     updatedAt: timestamp("updated_at", { withTimezone: true }).notNull().defaultNow(),
   },
@@ -148,6 +149,40 @@ export const optimizationJobs = pgTable(
     completedAt: timestamp("completed_at", { withTimezone: true }),
   },
   (table) => [index("optimization_jobs_route_idx").on(table.tenantId, table.routeId)],
+);
+
+/** What a dispatcher has to look at (migration 0055). Closed, never deleted. */
+export const dispatchExceptions = pgTable(
+  "dispatch_exceptions",
+  {
+    id: uuid("id")
+      .primaryKey()
+      .default(sql`uuidv7()`),
+    tenantId: uuid("tenant_id").notNull(),
+    /** One of {@link DISPATCH_EXCEPTION_KINDS}. */
+    kind: text("kind").notNull(),
+    /** Names the fact, so a retry or a redelivered event records it once. */
+    dedupeKey: text("dedupe_key").notNull(),
+    shipmentId: uuid("shipment_id"),
+    routeId: uuid("route_id"),
+    manifestId: uuid("manifest_id"),
+    driverId: uuid("driver_id"),
+    detail: jsonb("detail")
+      .$type<Record<string, unknown>>()
+      .notNull()
+      .default(sql`'{}'::jsonb`),
+    occurredAt: timestamp("occurred_at", { withTimezone: true }).notNull(),
+    createdAt: timestamp("created_at", { withTimezone: true }).notNull().defaultNow(),
+    resolvedAt: timestamp("resolved_at", { withTimezone: true }),
+    resolvedByUserId: uuid("resolved_by_user_id"),
+    resolution: text("resolution"),
+  },
+  (table) => [
+    uniqueIndex("dispatch_exceptions_dedupe_uq").on(table.tenantId, table.dedupeKey),
+    index("dispatch_exceptions_open_idx")
+      .on(table.tenantId, table.id)
+      .where(sql`resolved_at IS NULL`),
+  ],
 );
 
 export type Route = typeof routes.$inferSelect;

@@ -3,7 +3,9 @@ import { redirect } from "next/navigation";
 
 import { signOut } from "@/lib/actions";
 import { courierName } from "@/lib/api";
+import { inLocale } from "@/lib/copy";
 import { LOCALES, MESSAGES, toLocale } from "@/lib/i18n";
+import { PAYMENTS } from "@/lib/payments-copy";
 import { readSession } from "@/lib/session";
 
 /**
@@ -84,6 +86,7 @@ export default async function PortalLayout({
         >
           <NavLink href={base} label={messages.dashboard} />
           <NavLink href={`${base}/shipments`} label={messages.shipments} />
+          <NavLink href={`${base}/payments`} label={inLocale(PAYMENTS.title, locale)} />
           <NavLink href={`${base}/address-book`} label={messages.addressBook} />
         </nav>
       </header>

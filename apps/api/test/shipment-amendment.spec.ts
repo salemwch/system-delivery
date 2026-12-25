@@ -123,7 +123,7 @@ describe("shipment amendments", () => {
     const outbox = new OutboxService();
     const audit = new AuditService(db);
     const addresses = new AddressService(db, new ManualGeocodingProvider());
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const merchants = new MerchantService(db, outbox, audit, addresses);
     shipments = new ShipmentService(
       db,
@@ -479,32 +479,29 @@ describe("shipment amendments", () => {
       ).rejects.toBeInstanceOf(BusinessRuleError);
     });
 
-    it("⚠️ refuses to re-price cash that has already been COLLECTED", async () => {
+    it("⚠️ freezes the cash amount once the parcel is collected from the merchant", async () => {
       const shipmentId = await seedShipment(tenantId, { codAmountMinor: 45_000 });
-      // Force the state the guard exists for; getting here through the real
-      // lifecycle needs a driver, a route and a delivery.
       await withTenantContext(
         database.migrator,
         tenantId,
-        (tx) => tx`update shipments set cod_status = 'COLLECTED' where id = ${shipmentId}`,
+        (tx) => tx`update shipments set status = 'PICKED_UP' where id = ${shipmentId}`,
       );
 
-      // Changing the amount now would rewrite what a driver handed over and what
-      // the ledger already recorded. The correction for that is a ledger
-      // adjustment, not an edit to the parcel.
+      // Lowering what a driver must collect while they hold the parcel is how
+      // cash disappears (docs/02 §3.6 rule 5).
       await expect(
         asStaff(tenantId, () =>
           amendments.request(shipmentId, { codAmountMinor: 1_000 }, userId, false),
         ),
-      ).rejects.toBeInstanceOf(BusinessRuleError);
+      ).rejects.toMatchObject({ code: "COD_NOT_AMENDABLE" });
     });
 
-    it("still allows a NON-money change on a parcel whose cash is collected", async () => {
+    it("still allows a NON-money change after that", async () => {
       const shipmentId = await seedShipment(tenantId, { codAmountMinor: 45_000 });
       await withTenantContext(
         database.migrator,
         tenantId,
-        (tx) => tx`update shipments set cod_status = 'COLLECTED' where id = ${shipmentId}`,
+        (tx) => tx`update shipments set status = 'PICKED_UP' where id = ${shipmentId}`,
       );
 
       // The guard is about the amount, not about the parcel. Correcting a

@@ -23,7 +23,11 @@ export function createFastifyAdapter(): FastifyAdapter {
     // Reject oversized payloads at the transport layer rather than after
     // parsing (docs/07-security-architecture.md §7).
     bodyLimit: BODY_LIMIT_BYTES,
-    trustProxy: true,
+    // The visitor's address goes into sign-in records and the audit trail. Our
+    // own proxies sit on private addresses, so the first public one, counted from
+    // our side, is the visitor. With `true` it would be the leftmost, which is
+    // whatever the visitor typed into the header.
+    trustProxy: "loopback, linklocal, uniquelocal",
 
     /**
      * ⚠️ The request id must be a UUID, and this is load-bearing rather than

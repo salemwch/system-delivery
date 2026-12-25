@@ -12,27 +12,22 @@ import {
   toDirection,
   toOwnerType,
 } from "../domain/ledger.js";
-import type {
-  AccountType,
-  Direction,
-  EntryType,
-  NormalBalance,
-  OwnerType,
-} from "../domain/ledger.js";
+import type { AccountRef, Direction, EntryType, NormalBalance } from "../domain/ledger.js";
 import { ledgerAccounts, ledgerEntries } from "../domain/schema.js";
-
-/** Identifies the account a posting line touches; resolved to a row by owner. */
-export interface AccountRef {
-  readonly ownerType: OwnerType;
-  readonly ownerId: string;
-  readonly accountType: AccountType;
-}
 
 /** One side of a transaction. `amountMinor` is always positive; direction signs it. */
 export interface PostingLine {
   readonly account: AccountRef;
   readonly direction: Direction;
   readonly amountMinor: bigint;
+  /** On a REVERSAL line: the original entry it undoes (domain §3.15 rule 3). */
+  readonly reversalOfEntryId?: string;
+}
+
+/** One posted entry, read back with its account resolved to an owner. */
+export interface PostedEntry extends PostingLine {
+  readonly id: string;
+  readonly currency: string;
 }
 
 export interface PostTransactionInput {
@@ -48,6 +43,8 @@ export interface PostTransactionInput {
   readonly remittanceId?: string;
   readonly settlementId?: string;
   readonly createdByUserId?: string;
+  /** Minted by the caller (`generateUuidV7`) when another row must name it first. */
+  readonly transactionId?: string;
 }
 
 /**
@@ -79,7 +76,7 @@ export class LedgerService {
   async postTransaction(tx: TenantTransaction, input: PostTransactionInput): Promise<string> {
     this.assertBalanced(input.lines);
 
-    const transactionId = await generateUuidV7(tx);
+    const transactionId = input.transactionId ?? (await generateUuidV7(tx));
     const occurredAt = input.occurredAt ?? new Date();
 
     for (const line of input.lines) {
@@ -100,6 +97,9 @@ export class LedgerService {
         ...(input.settlementId === undefined ? {} : { settlementId: input.settlementId }),
         ...(input.sourceEventId === undefined ? {} : { sourceEventId: input.sourceEventId }),
         ...(input.createdByUserId === undefined ? {} : { createdBy: input.createdByUserId }),
+        ...(line.reversalOfEntryId === undefined
+          ? {}
+          : { reversalOfEntryId: line.reversalOfEntryId }),
       });
 
       // Keep the cached balance in step. The truth remains SUM(entries); this is
@@ -118,30 +118,19 @@ export class LedgerService {
   }
 
   /**
-   * Reads posted entries back, resolved to their account references.
+   * The entries of one transaction, resolved to their account references.
    *
    * Exists so a REVERSAL can mirror what was actually posted rather than
-   * recomputing it. Those differ more often than one would like: a partial
-   * collection, a later adjustment, a shipment whose COD was edited before
-   * delivery. Reversing a recomputed figure leaves the ledger balanced against
-   * itself but wrong against reality, which is the harder error to find.
+   * recomputing it. Reversing a recomputed figure leaves the ledger balanced
+   * against itself but wrong against reality, which is the harder error to find.
    *
    * Joins to `ledger_accounts` because a reversal needs the owner triple, not the
    * opaque `account_id` — `postTransaction` resolves accounts by reference.
    */
-  async entriesFor(
-    tx: TenantTransaction,
-    filter: { readonly shipmentId: string; readonly entryType: EntryType },
-  ): Promise<
-    readonly {
-      readonly account: AccountRef;
-      readonly direction: Direction;
-      readonly amountMinor: bigint;
-      readonly currency: string;
-    }[]
-  > {
+  async entriesOf(tx: TenantTransaction, transactionId: string): Promise<readonly PostedEntry[]> {
     const rows = await tx
       .select({
+        id: ledgerEntries.id,
         ownerType: ledgerAccounts.ownerType,
         ownerId: ledgerAccounts.ownerId,
         accountType: ledgerAccounts.accountType,
@@ -151,15 +140,11 @@ export class LedgerService {
       })
       .from(ledgerEntries)
       .innerJoin(ledgerAccounts, eq(ledgerAccounts.id, ledgerEntries.accountId))
-      .where(
-        and(
-          eq(ledgerEntries.shipmentId, filter.shipmentId),
-          eq(ledgerEntries.entryType, filter.entryType),
-        ),
-      )
+      .where(eq(ledgerEntries.transactionId, transactionId))
       .orderBy(ledgerEntries.id);
 
     return rows.map((row) => ({
+      id: row.id,
       account: {
         // TEXT columns behind CHECK constraints; narrowed on the way out so an
         // unrecognised value fails here rather than deep inside a posting.
@@ -174,21 +159,44 @@ export class LedgerService {
   }
 
   /**
-   * True if a transaction has already been posted for this event — the ledger's
-   * own idempotency check, independent of the consumer's `processed_events` ledger,
-   * so a redelivery cannot double-post cash even if the two commits interleave.
+   * Locks an account until the caller's transaction ends and returns its balance.
+   *
+   * ⚠️ LOCK ORDER. Anything that decides from a driver's cash (a handover, its
+   * count, a reversal, a write-off) takes the DRIVER_CASH account FIRST, then the
+   * hub's, then `cod_collections` rows. Two of them on one driver at the same
+   * moment then queue instead of deadlocking.
    */
-  async hasPostedForEvent(
+  async lockBalance(
     tx: TenantTransaction,
     tenantId: string,
-    eventId: string,
-  ): Promise<boolean> {
+    currency: string,
+    ref: AccountRef,
+  ): Promise<bigint> {
+    // Created first if missing: a row that does not exist cannot be locked, and
+    // two first-ever callers would then both proceed.
+    const account = await this.ensureAccount(tx, tenantId, currency, ref);
     const rows = await tx
-      .select({ id: ledgerEntries.id })
+      .select({ balance: ledgerAccounts.balanceMinor })
+      .from(ledgerAccounts)
+      .where(eq(ledgerAccounts.id, account.id))
+      .for("update");
+    return rows[0]?.balance ?? 0n;
+  }
+
+  /** The transaction this event or idempotency key already posted, if any. */
+  async transactionFor(
+    tx: TenantTransaction,
+    tenantId: string,
+    sourceEventId: string,
+  ): Promise<string | undefined> {
+    const rows = await tx
+      .select({ transactionId: ledgerEntries.transactionId })
       .from(ledgerEntries)
-      .where(and(eq(ledgerEntries.tenantId, tenantId), eq(ledgerEntries.sourceEventId, eventId)))
+      .where(
+        and(eq(ledgerEntries.tenantId, tenantId), eq(ledgerEntries.sourceEventId, sourceEventId)),
+      )
       .limit(1);
-    return rows.length > 0;
+    return rows[0]?.transactionId;
   }
 
   /** The cached balance of an account, or 0 when it has never been touched. */

@@ -24,3 +24,7 @@ allowed_origins = [
   "https://app.example.tn",
   "https://driver.example.tn",
 ]
+
+# The PUBLIC half of the key the deploy workflow signs in with. Make one for this
+# purpose alone: ssh-keygen -t ed25519 -f delivery-deploy -C delivery-deploy
+deploy_ssh_public_keys = []

@@ -1,12 +1,15 @@
 import { Injectable } from "@nestjs/common";
 import { and, desc, eq, lt, sql } from "drizzle-orm";
 
+import { addressLines } from "../../directory/index.js";
 import { AuditService, OutboxService, TenantService } from "../../platform/index.js";
 import { DatabaseService, TenantContext } from "../../../shared/database/index.js";
 import type { TenantTransaction } from "../../../shared/database/index.js";
 import { BusinessRuleError, NotFoundError } from "../../../shared/errors/index.js";
 import { parseWithZod } from "../../../shared/http/index.js";
+import { formatDocumentAmount } from "../../../shared/documents/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
+import { FALLBACK_SETTINGS } from "../domain/billing-defaults.js";
 import { renderInvoiceDocument, toInvoiceLocale } from "../domain/invoice-document.js";
 import {
   NUMBER_PREFIX,
@@ -36,23 +39,6 @@ export interface InvoicePage {
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
-
-/**
- * Defaults for a tenant that has never opened the billing settings.
- *
- * Carries the same SHAPE as a stored row, nulls included. A narrower object
- * would force every consumer to branch on whether the row exists — and the
- * document renderer, the response mapper and the party snapshot would each
- * invent their own way of doing it.
- */
-const FALLBACK_SETTINGS = {
-  vatRateBp: 1900,
-  stampDutyMinor: 1000n,
-  paymentTermsDays: 30,
-  legalName: null,
-  taxIdentifier: null,
-  legalAddress: null,
-} as const;
 
 /**
  * Factures and avoirs.
@@ -412,18 +398,17 @@ export class InvoiceService {
         ? await this.database.withTenant((tx) => partiesFor(tx, invoice.merchantId, {}))
         : null;
 
-    // One pass over the amounts rather than an await per line: `toDecimal`
-    // resolves the exponent from a per-process cache, and an invoice with 200
-    // lines would otherwise serialise 200 trivial async calls.
-    const money = (amount: bigint): Promise<string> =>
-      this.currency.toDecimal(amount, invoice.currency);
-    const [subtotal, vatAmount, stampDuty, total, ...lineAmounts] = await Promise.all([
+    const documentLocale = toInvoiceLocale(locale ?? profile.defaultLocale);
+    const exponent = await this.currency.exponentOf(invoice.currency);
+    const money = (amount: bigint): string =>
+      formatDocumentAmount(amount, exponent, documentLocale);
+    const [subtotal, vatAmount, stampDuty, total, ...lineAmounts] = [
       money(invoice.subtotalMinor),
       money(invoice.vatAmountMinor),
       money(invoice.stampDutyMinor),
       money(invoice.totalMinor),
       ...lines.flatMap((line) => [money(line.unitPriceMinor), money(line.lineTotalMinor)]),
-    ]);
+    ];
 
     const correctsNumber =
       invoice.correctsInvoiceId === null
@@ -431,7 +416,7 @@ export class InvoiceService {
         : (await this.getById(invoice.correctsInvoiceId)).invoice.number;
 
     return renderInvoiceDocument({
-      locale: toInvoiceLocale(locale ?? profile.defaultLocale),
+      locale: documentLocale,
       kind: invoice.kind === "CREDIT_NOTE" ? "CREDIT_NOTE" : "INVOICE",
       number: invoice.number,
       status: invoice.status,
@@ -536,6 +521,10 @@ export class InvoiceService {
         resourceId: tenantId,
         changes: {
           vatRateBp: { from: before.vatRateBp, to: settings.vatRateBp },
+          remittanceSlaHours: {
+            from: before.remittanceSlaHours,
+            to: settings.remittanceSlaHours,
+          },
           stampDutyMinor: {
             from: before.stampDutyMinor.toString(),
             to: settings.stampDutyMinor.toString(),
@@ -689,17 +678,26 @@ async function partiesFor(
   // One query, not two: the buyer's postal address lives on `addresses` behind
   // the merchant's default pickup address, and a second round-trip for one
   // string on the slowest path in the module is not worth it.
-  const rows = await tx.execute<{ name: string; address: string | null }>(sql`
+  const rows = await tx.execute<{
+    name: string;
+    rawInput: string | null;
+    normalisedLine1: string | null;
+    normalisedLine2: string | null;
+    city: string | null;
+    postalCode: string | null;
+  }>(sql`
     select m.name,
-           coalesce(
-             nullif(concat_ws(', ', a.normalised_line1, a.normalised_line2, a.city, a.postal_code), ''),
-             a.raw_input
-           ) as address
+           a.raw_input        as "rawInput",
+           a.normalised_line1 as "normalisedLine1",
+           a.normalised_line2 as "normalisedLine2",
+           a.city,
+           a.postal_code      as "postalCode"
       from merchants m
       left join addresses a on a.id = m.default_pickup_address_id
      where m.id = ${merchantId}
   `);
   const merchant = rows[0];
+  const rawInput = merchant?.rawInput ?? null;
   const tenantRows = await tx.execute<{ name: string }>(sql`
     select name from tenants where id = current_setting('app.current_tenant_id', true)::uuid
   `);
@@ -714,7 +712,10 @@ async function partiesFor(
     // Merchants carry no tax identifier yet; printing nothing beats inventing
     // one — a wrong matricule fiscal on a tax document is worse than a blank.
     buyerTaxId: null,
-    buyerAddress: merchant?.address ?? null,
+    buyerAddress:
+      merchant === undefined || rawInput === null
+        ? null
+        : addressLines({ ...merchant, rawInput }).join(", "),
   };
 }
 

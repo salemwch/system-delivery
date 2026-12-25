@@ -1,5 +1,6 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { eq, sql } from "drizzle-orm";
+import { eq, inArray, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 
 import { DatabaseService, TenantContext } from "../../../shared/database/index.js";
 import { NotFoundError } from "../../../shared/errors/index.js";
@@ -116,6 +117,17 @@ export class AddressService {
     });
   }
 
+  /** Several at once, for a page of labels. An id the caller cannot see is absent. */
+  async getManyByIds(ids: readonly string[]): Promise<ReadonlyMap<string, AddressView>> {
+    if (ids.length === 0) {
+      return new Map();
+    }
+    return this.database.withTenant(async (tx) => {
+      const rows = await selectViews(tx, inArray(addresses.id, [...new Set(ids)]));
+      return new Map(rows.map((row) => [row.id, row]));
+    });
+  }
+
   /** Determines coordinates + confidence + source for an input. */
   private async locate(dto: ResolveAddressInput): Promise<Located> {
     // A human-placed pin is authoritative — no geocoder can beat it.
@@ -148,7 +160,7 @@ type ViewRow = Omit<AddressView, "geocodeConfidence"> & { geocodeConfidence: str
 
 async function selectViews(
   tx: Parameters<Parameters<DatabaseService["withTenant"]>[0]>[0],
-  where: ReturnType<typeof eq>,
+  where: SQL,
 ): Promise<AddressView[]> {
   const rows: ViewRow[] = await tx
     .select({
@@ -170,8 +182,7 @@ async function selectViews(
       verifiedAt: addresses.verifiedAt,
     })
     .from(addresses)
-    .where(where)
-    .limit(1);
+    .where(where);
 
   return rows.map((row) => ({
     ...row,

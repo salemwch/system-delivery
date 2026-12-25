@@ -6,6 +6,8 @@
  * every consumer. Composition roots import it from ./money.module.js directly.
  */
 export { formatMinorUnits, parseMinorUnits } from "./money.js";
+export { toMoney } from "./money-response.js";
+export type { MoneyResponse } from "./money-response.js";
 export { CurrencyService } from "./currency.service.js";
 export { currencies } from "./currency.schema.js";
 export type { Currency } from "./currency.schema.js";

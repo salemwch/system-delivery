@@ -1,0 +1,73 @@
+import type { Copy } from "./copy";
+
+/** Every sentence on the users screens. */
+export const USERS = {
+  back: ["كل المستخدمين", "Tous les utilisateurs", "All users"],
+  empty: ["لا يوجد مستخدمون هنا.", "Aucun utilisateur ici.", "No users here."],
+  add: ["إضافة مستخدم", "Ajouter un utilisateur", "Add a user"],
+  addHint: [
+    "للمكتب والمراكز. السائقون يُضافون من صفحة الأسطول، والتجار من صفحة التاجر.",
+    "Pour le bureau et les hubs. Un chauffeur s'ajoute depuis la flotte, un commerçant depuis sa fiche.",
+    "For the office and the hubs. Drivers are added from Fleet, merchants from their own page.",
+  ],
+  name: ["الاسم الكامل", "Nom complet", "Full name"],
+  email: ["البريد الإلكتروني", "Adresse e-mail", "Email address"],
+  phone: ["الهاتف", "Téléphone", "Phone"],
+  language: ["اللغة", "Langue", "Language"],
+  roles: ["الأدوار", "Rôles", "Roles"],
+  allRoles: ["كل الأدوار", "Tous les rôles", "Every role"],
+  allStatuses: ["كل الحالات", "Tous les statuts", "Every status"],
+  show: ["عرض", "Afficher", "Show"],
+  hubs: ["المراكز التي يعمل فيها", "Hubs où il ou elle travaille", "Hubs they work at"],
+  hubsHint: [
+    "بدون اختيار: كل المراكز.",
+    "Aucun choix : tous les hubs.",
+    "None ticked means every hub.",
+  ],
+  everyHub: ["كل المراكز", "Tous les hubs", "Every hub"],
+  lastLogin: ["آخر دخول", "Dernière connexion", "Last sign-in"],
+  never: ["لم يدخل بعد", "Jamais", "Never"],
+  secondFactor: ["التحقق بخطوتين", "Double authentification", "Two-step sign-in"],
+  required: ["مطلوب", "Exigée", "Required"],
+  notRequired: ["غير مطلوب", "Non exigée", "Not required"],
+  edit: ["تعديل", "Modifier", "Edit"],
+  save: ["حفظ", "Enregistrer", "Save"],
+  saved: ["تم الحفظ.", "Enregistré.", "Saved."],
+  changeRoles: ["تغيير الأدوار", "Changer les rôles", "Change roles"],
+  rolesNote: [
+    "تُغلق جلساته المفتوحة ويدخل من جديد بصلاحياته الجديدة.",
+    "Ses sessions se ferment ; la prochaine connexion prend en compte les nouveaux droits.",
+    "Their open sessions end. The next sign-in carries the new rights.",
+  ],
+  access: ["الدخول إلى الحساب", "Accès au compte", "Account access"],
+  resetPassword: ["كلمة مرور جديدة", "Nouveau mot de passe", "New password"],
+  resetPasswordNote: [
+    "تتوقف كلمة المرور الحالية فورًا وتُغلق كل الجلسات.",
+    "Le mot de passe actuel cesse aussitôt de fonctionner et toutes les sessions se ferment.",
+    "The current password stops working at once and every session ends.",
+  ],
+  resetFactor: ["إلغاء هاتف التحقق", "Dissocier son téléphone", "Unlink their phone"],
+  resetFactorNote: [
+    "لمن فقد هاتفه. تأكد من هويته أولًا: سيربط هاتفًا جديدًا عند الدخول القادم.",
+    "Pour un téléphone perdu. Vérifiez d'abord son identité : un nouveau téléphone sera associé à la prochaine connexion.",
+    "For a lost phone. Check who is asking first: the next sign-in links a new one.",
+  ],
+  disable: ["تعطيل الحساب", "Désactiver le compte", "Disable the account"],
+  disableNote: [
+    "لن يستطيع الدخول بعد الآن. يبقى كل ما فعله مسجلًا.",
+    "Plus aucune connexion possible. Tout ce qui a été fait reste enregistré.",
+    "They can no longer sign in. Everything they did stays on record.",
+  ],
+  reason: ["السبب", "Motif", "Reason"],
+  enable: ["إعادة التفعيل", "Réactiver le compte", "Enable the account"],
+  merchantLogin: [
+    "حساب بوابة لتاجر. أدواره لا تتغير.",
+    "Accès portail d'un commerçant. Son rôle ne change pas.",
+    "A merchant's portal login. Its role does not change.",
+  ],
+  driverLogin: [
+    "حساب سائق. يُدار من صفحة الأسطول.",
+    "Accès d'un chauffeur. Il se gère depuis la flotte.",
+    "A driver's login. It is managed from Fleet.",
+  ],
+} as const satisfies Record<string, Copy>;

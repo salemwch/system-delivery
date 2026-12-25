@@ -28,6 +28,8 @@ export interface Session {
   readonly userId: string;
   readonly roles: readonly string[];
   readonly permissions: readonly string[];
+  /** The hubs this person works at. Empty means every hub. */
+  readonly hubScope: readonly string[];
   readonly expiresAt: number;
 }
 
@@ -67,7 +69,8 @@ function isSession(value: unknown): value is Session {
     typeof v["userId"] === "string" &&
     typeof v["expiresAt"] === "number" &&
     Array.isArray(v["roles"]) &&
-    Array.isArray(v["permissions"])
+    Array.isArray(v["permissions"]) &&
+    Array.isArray(v["hubScope"])
   );
 }
 
@@ -107,6 +110,11 @@ export async function writeSession(session: Session): Promise<void> {
 export async function clearSession(): Promise<void> {
   const store = await cookies();
   store.delete(COOKIE_NAME);
+}
+
+/** Whether this person works at a hub. The API decides; this only hides dead buttons. */
+export function worksAt(session: Session, hubId: string | null): boolean {
+  return session.hubScope.length === 0 || (hubId !== null && session.hubScope.includes(hubId));
 }
 
 /** Whether the current session holds a given permission. */

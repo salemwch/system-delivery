@@ -8,9 +8,28 @@ export { PlatformModule } from "./platform.module.js";
 export { OutboxService } from "./application/outbox.service.js";
 export { FeatureService } from "./application/feature.service.js";
 export { TenantService } from "./application/tenant.service.js";
+export { TrackingLinkService } from "./application/tracking-link.service.js";
 export type { TenantProfile } from "./application/tenant.service.js";
 export { AuditService, ensureAuditPartitions } from "./application/audit.service.js";
 export { OperatingConfigService } from "./application/operating-config.service.js";
+export { OperatingSettingsService } from "./application/operating-settings.service.js";
+export type { OperatingSettings } from "./application/operating-settings.service.js";
+export { isInsideWorkingDay } from "./domain/working-calendar.js";
+export {
+  failureReasonSchema,
+  holidaySchema,
+  slaTemplateSchema,
+  workingHoursSchema,
+} from "./domain/operating-dtos.js";
+export { NightlyJobs } from "./application/nightly-jobs.service.js";
+export { RetentionService } from "./application/retention.service.js";
+export {
+  NIGHTLY_CONNECTION,
+  NIGHTLY_LOGGER,
+  NIGHTLY_TASKS,
+  alertFor,
+} from "./domain/nightly-task.js";
+export type { NightlyAlert, NightlyResult, NightlyTask } from "./domain/nightly-task.js";
 export { DeadLetterService } from "./application/dead-letter.service.js";
 export { WORKLOAD_QUEUES, WorkloadService } from "./application/workload.service.js";
 export type { WorkloadCounts, WorkloadQueue } from "./application/workload.service.js";
@@ -39,6 +58,13 @@ export { AUDIT_ACTIONS, isAuditAction } from "./domain/audit-actions.js";
 export { updateTenantProfileSchema } from "./domain/tenant-dtos.js";
 export type { UpdateTenantProfileInput } from "./domain/tenant-dtos.js";
 export type { AuditAction } from "./domain/audit-actions.js";
+export {
+  payloadBigint,
+  payloadDate,
+  payloadString,
+  payloadUuid,
+  payloadUuids,
+} from "./domain/event-payload.js";
 
 export {
   OutboxRelayService,

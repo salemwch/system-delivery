@@ -8,6 +8,7 @@
 export { DispatchModule } from "./dispatch.module.js";
 export { RouteService } from "./application/route.service.js";
 export { AssignmentService } from "./application/assignment.service.js";
+export { DispatchEventHandler } from "./application/dispatch-event.handler.js";
 
 export {
   OPTIMIZATION_PROVIDER,
@@ -22,7 +23,6 @@ export type {
 
 export type {
   DispatchContext,
-  RouteStopView,
   RoutePlan,
   RoutePage,
   CapacityUtilisation,
@@ -31,6 +31,7 @@ export type {
   ManifestStop,
   ManifestStopShipment,
 } from "./application/route.service.js";
+export type { RouteStopView } from "./application/route-stop.service.js";
 export type { ScoredDriver } from "./application/assignment.service.js";
 
 export { routes, routeStops, optimizationJobs } from "./domain/schema.js";

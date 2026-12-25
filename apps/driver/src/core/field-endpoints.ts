@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import type { ApiClient } from "./api";
+import { myCashSchema } from "./cash";
+import type { MyCash } from "./cash";
 import { scanBatchResponseSchema, syncResponseSchema } from "./outbox";
 import type { MediaItem, MediaSlot, OutboxPorts, ScanBatchResponse, SyncResponse } from "./outbox";
 
@@ -171,11 +173,14 @@ const remittanceSchema = z
   .loose();
 export type Remittance = z.infer<typeof remittanceSchema>;
 
+export function myCash(api: ApiClient): Promise<MyCash> {
+  return api.request("GET", "/v1/finance/me/cash", myCashSchema);
+}
+
 /**
- * Declares the cash handed over at the hub. ⚠️ The server takes no
- * idempotency key for this call, so it is NEVER retried automatically: a
- * lost answer is shown as such, and the driver checks with the hub before
- * declaring again (a second call would be a second remittance).
+ * Declares the cash handed over at the hub. When `idempotencyKey` is provided
+ * the call is safe to retry: a replay returns the existing remittance and the
+ * response carries `Idempotency-Replayed: true`.
  */
 export function submitRemittance(
   api: ApiClient,
@@ -184,8 +189,9 @@ export function submitRemittance(
     readonly hubId: string;
     readonly declaredAmountMinor: string;
     readonly currency: string;
-    readonly shipmentIds: readonly string[];
+    /** Why more is handed over than expected; the server asks for it. */
     readonly notes?: string;
+    readonly idempotencyKey?: string;
   },
 ): Promise<Remittance> {
   return api.request("POST", "/v1/finance/remittances", remittanceSchema, body);

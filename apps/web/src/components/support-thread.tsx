@@ -4,6 +4,7 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { replyToTicket } from "@/lib/support-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -112,11 +113,7 @@ export function SupportThread({
 
           <div className="flex items-center gap-3">
             <Submit label={messages.reply} pendingLabel={messages.loading} />
-            {state.error === null || state.error === "validation" ? null : (
-              <p role="alert" className="text-sm font-medium text-red-700">
-                <span className="ltr-isolate font-mono">{state.error}</span>
-              </p>
-            )}
+            <Refusal state={state} locale={locale} inputsExplain />
           </div>
         </form>
       ) : null}

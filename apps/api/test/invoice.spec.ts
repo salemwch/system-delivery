@@ -795,10 +795,10 @@ describe("invoices", () => {
       const issued = await asStaff(tenantId, () => invoices.issue(invoice.id, ACTOR_ID));
       const html = await asStaff(tenantId, () => invoices.renderDocument(issued.invoice.id, "fr"));
 
-      expect(html).toContain("215.200"); // total TTC
-      expect(html).toContain("180.000"); // total HT
-      expect(html).toContain("34.200"); // TVA
-      expect(html).toContain("1.000"); // timbre fiscal
+      expect(html).toContain("215,200"); // total TTC
+      expect(html).toContain("180,000"); // total HT
+      expect(html).toContain("34,200"); // TVA
+      expect(html).toContain("1,000"); // timbre fiscal
       expect(html).not.toContain("215200");
     });
 
@@ -834,7 +834,7 @@ describe("invoices", () => {
       // Latin digits: an invoice number is read back to an accountant and typed
       // into a ledger. Eastern-Arabic numerals there are a transcription error.
       expect(html).toContain(`FA-${YEAR}-00001`);
-      expect(html).toContain("215.200");
+      expect(html).toContain("215,200");
     });
 
     it("escapes free text, so a line description cannot inject script", async () => {

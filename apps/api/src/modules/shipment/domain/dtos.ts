@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { SHIPMENT_STATUSES } from "./shipment-status.js";
+
 /**
  * Validated input contracts for the shipment module (docs/05-api-contracts.md).
  *
@@ -89,9 +91,14 @@ export const createShipmentSchema = z.strictObject({
   externalReference: z.string().trim().min(1).max(200).optional(),
   serviceLevel: serviceLevel.optional(),
 
-  senderName: nonEmpty("senderName"),
-  senderPhone: e164,
-  origin: addressInput,
+  /**
+   * The sender, and where a return goes back to. Left out, all three come from
+   * the merchant's own record: name, contact phone, default pickup address.
+   * Required only when the parcel belongs to no merchant.
+   */
+  senderName: nonEmpty("senderName").optional(),
+  senderPhone: e164.optional(),
+  origin: addressInput.optional(),
 
   recipientName: nonEmpty("recipientName"),
   recipientPhone: e164,
@@ -345,22 +352,10 @@ export type ParcelStateQueryInput = z.infer<typeof parcelStateQuerySchema>;
 export const listShipmentsSchema = z.strictObject({
   limit: z.number().int().min(1).max(200).optional(),
   cursor: z.uuid().optional(),
-  status: z
-    .enum([
-      "CREATED",
-      "ASSIGNED",
-      "PICKED_UP",
-      "AT_HUB",
-      "IN_TRANSIT",
-      "OUT_FOR_DELIVERY",
-      "DELIVERED",
-      "ATTEMPT_FAILED",
-      "RETURN_PENDING",
-      "RETURNED",
-      "CANCELLED",
-    ])
-    .optional(),
+  statuses: z.array(z.enum(SHIPMENT_STATUSES)).min(1).optional(),
   merchantId: z.uuid().optional(),
+  /** Part of a tracking number, a recipient's name or phone, or the merchant's reference. */
+  q: z.string().trim().min(2).max(100).optional(),
 });
 export type ListShipmentsInput = z.infer<typeof listShipmentsSchema>;
 

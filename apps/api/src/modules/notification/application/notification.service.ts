@@ -1,12 +1,12 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { and, eq } from "drizzle-orm";
 
-import { FeatureService } from "../../platform/index.js";
+import { FeatureService, TrackingLinkService, tenants } from "../../platform/index.js";
 import { DatabaseService, asTenantId } from "../../../shared/database/index.js";
-import type { TenantTransaction } from "../../../shared/database/index.js";
+import type { TenantId, TenantTransaction } from "../../../shared/database/index.js";
 import { NOTIFICATION_PROVIDER } from "../../platform/index.js";
 import type { NotificationChannel, NotificationProvider } from "../../platform/index.js";
-import { defaultTemplateBody, renderTemplate } from "../domain/templates.js";
+import { defaultTemplateBody, renderTemplate, toLocale, tokensIn } from "../domain/templates.js";
 import type { Locale } from "../domain/templates.js";
 import { notificationLog, notificationTemplates } from "../domain/schema.js";
 import type { NotificationLogRow } from "../domain/schema.js";
@@ -16,13 +16,16 @@ export interface SendCommand {
   readonly tenantId: string;
   readonly channel: NotificationChannel;
   readonly templateKey: string;
-  readonly locale: Locale;
+  /** The reader's language; the courier's own when nobody recorded one. */
+  readonly locale?: Locale;
   readonly recipient: string;
   readonly params: Readonly<Record<string, unknown>>;
   /** The triggering event, if any — the idempotency key for the send. */
   readonly eventId?: string;
   readonly correlationId?: string;
 }
+
+type LocalisedCommand = SendCommand & { readonly locale: Locale };
 
 /**
  * Notification service (docs/04-context-map.md §3.11) — Layer 3.
@@ -44,10 +47,12 @@ export class NotificationService {
     private readonly database: DatabaseService,
     private readonly features: FeatureService,
     @Inject(NOTIFICATION_PROVIDER) private readonly provider: NotificationProvider,
+    private readonly links: TrackingLinkService,
   ) {}
 
-  async send(command: SendCommand): Promise<NotificationLogRow> {
-    const tenantId = asTenantId(command.tenantId);
+  async send(request: SendCommand): Promise<NotificationLogRow> {
+    const tenantId = asTenantId(request.tenantId);
+    const command = { ...request, locale: request.locale ?? (await this.courierLocale(tenantId)) };
 
     // SMS cost gate (fail-closed). PUSH/EMAIL are not gated by SMS_ENABLED.
     if (command.channel === "SMS" && !(await this.features.isEnabled(tenantId, "SMS_ENABLED"))) {
@@ -65,10 +70,11 @@ export class NotificationService {
       });
     }
 
-    // Insert PENDING first (idempotent on the triggering event). If the row
-    // already exists, this send already happened — return it, send nothing.
+    // Insert PENDING first (idempotent on the triggering event). A row that is
+    // already SENT, or deliberately SKIPPED, means there is nothing to do. One
+    // that FAILED is what this redelivery is for: try it again.
     const pending = await this.record(command, { status: "PENDING", body });
-    if (pending.status !== "PENDING") {
+    if (pending.status !== "PENDING" && pending.status !== "FAILED") {
       return pending;
     }
 
@@ -94,7 +100,15 @@ export class NotificationService {
     }
   }
 
-  private async resolveBody(command: SendCommand): Promise<string | null> {
+  private async courierLocale(tenantId: TenantId): Promise<Locale> {
+    const rows = await this.database.withTenant(
+      (tx) => tx.select({ locale: tenants.defaultLocale }).from(tenants).limit(1),
+      tenantId,
+    );
+    return toLocale(rows[0]?.locale);
+  }
+
+  private async resolveBody(command: LocalisedCommand): Promise<string | null> {
     const tenantId = asTenantId(command.tenantId);
     const template = await this.database.withTenant(async (tx) => {
       const rows = await tx
@@ -113,7 +127,21 @@ export class NotificationService {
     }, tenantId);
 
     const body = template ?? defaultTemplateBody(command.templateKey, command.locale);
-    return body === undefined ? null : renderTemplate(body, command.params);
+    return body === undefined ? null : renderTemplate(body, await this.paramsFor(body, command));
+  }
+
+  /** The event's own values, plus the tracking link when the text asks for it. */
+  private async paramsFor(
+    body: string,
+    command: LocalisedCommand,
+  ): Promise<Readonly<Record<string, unknown>>> {
+    const { trackingNumber } = command.params;
+    if (typeof trackingNumber !== "string" || !tokensIn(body).includes("trackingUrl")) {
+      return command.params;
+    }
+    const tenantId = asTenantId(command.tenantId);
+    const trackingUrl = await this.links.linkFor(tenantId, trackingNumber, command.locale);
+    return { ...command.params, trackingUrl };
   }
 
   /**
@@ -121,7 +149,7 @@ export class NotificationService {
    * (tenant, event, template, channel): a redelivered event does not double-send.
    */
   private async record(
-    command: SendCommand,
+    command: LocalisedCommand,
     extra: { status: string; body?: string; error?: string },
   ): Promise<NotificationLogRow> {
     const tenantId = asTenantId(command.tenantId);
@@ -195,7 +223,7 @@ export class NotificationService {
         .update(notificationLog)
         .set({
           status: outcome.status,
-          ...(outcome.status === "SENT" ? { sentAt: new Date() } : {}),
+          ...(outcome.status === "SENT" ? { sentAt: new Date(), error: null } : {}),
           ...(outcome.providerMessageId === undefined
             ? {}
             : { providerMessageId: outcome.providerMessageId }),

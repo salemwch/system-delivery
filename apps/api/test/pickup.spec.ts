@@ -16,6 +16,7 @@ import { MerchantService } from "../src/modules/directory/application/merchant.s
 import { AddressService } from "../src/modules/directory/application/address.service.js";
 import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
+import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
 import { DatabaseService } from "../src/shared/database/database.service.js";
 import { TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
@@ -28,6 +29,8 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { DriverLogin, TestDatabase } from "./database.harness.js";
+import { workingWindow } from "./working-window.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 interface SeededShipment {
   readonly id: string;
@@ -214,18 +217,12 @@ describe("pickup", () => {
     );
   }
 
-  function window(hoursFromNow = 1, durationHours = 2): { from: Date; to: Date } {
-    const from = new Date(Date.now() + hoursFromNow * 3600_000);
-    const to = new Date(from.getTime() + durationHours * 3600_000);
-    return { from, to };
-  }
-
   function createInput(
     merchantId: string,
     addressId: string,
     overrides: Record<string, unknown> = {},
   ): Record<string, unknown> {
-    const w = window();
+    const w = workingWindow();
     return {
       idempotencyKey: randomUUID(),
       merchantId,
@@ -345,7 +342,7 @@ describe("pickup", () => {
       new AuditService(db),
       new AddressService(db, new ManualGeocodingProvider()),
     );
-    pickups = new PickupService(db, outbox);
+    pickups = new PickupService(db, outbox, new OperatingConfigService(db));
   }, 240_000);
 
   afterEach(async () => {
@@ -880,6 +877,57 @@ describe("pickup", () => {
     });
   });
 
+  // ── Working hours (rule 6) ─────────────────────────────────────────────────
+
+  describe("working hours", () => {
+    async function requestAt(from: string, to: string) {
+      const tenantId = await seedTenant("pk-hours");
+      const merchantId = await seedMerchant(tenantId);
+      const addressId = await seedAddress(tenantId);
+      return asTenant(tenantId, () =>
+        pickups.request(
+          createInput(merchantId, addressId, { requestedWindowFrom: from, requestedWindowTo: to }),
+          ctx,
+        ),
+      );
+    }
+
+    // Tunis is UTC+1: 08:00 there is 07:00Z.
+    it.each([
+      ["a Sunday", "2027-03-07T09:00:00Z", "2027-03-07T11:00:00Z"],
+      ["before opening", "2027-03-08T05:00:00Z", "2027-03-08T09:00:00Z"],
+      ["after closing", "2027-03-08T16:00:00Z", "2027-03-08T18:30:00Z"],
+      ["overnight", "2027-03-08T15:00:00Z", "2027-03-09T09:00:00Z"],
+    ])("refuses %s", async (_when, from, to) => {
+      await expect(requestAt(from, to)).rejects.toMatchObject({
+        code: "PICKUP_OUTSIDE_WORKING_HOURS",
+      });
+    });
+
+    it("accepts the whole working day", async () => {
+      const pickup = await requestAt("2027-03-08T07:00:00Z", "2027-03-08T17:00:00Z");
+      expect(pickup.status).toBe("REQUESTED");
+    });
+  });
+
+  it("refuses parcels of another merchant: the driver is sent to one address", async () => {
+    const tenantId = await seedTenant("pk-foreign");
+    const merchantId = await seedMerchant(tenantId);
+    const other = await seedMerchant(tenantId);
+    const addressId = await seedAddress(tenantId);
+    const mine = await seedShipment(tenantId, merchantId, addressId);
+    const theirs = await seedShipment(tenantId, other, addressId);
+
+    await expect(
+      asTenant(tenantId, () =>
+        pickups.request(
+          createInput(merchantId, addressId, { shipmentIds: [mine.id, theirs.id] }),
+          ctx,
+        ),
+      ),
+    ).rejects.toMatchObject({ code: "SHIPMENT_OF_ANOTHER_MERCHANT" });
+  });
+
   // ── Single barcode scan ────────────────────────────────────────────────────
 
   describe("scan: single", () => {
@@ -1124,7 +1172,7 @@ describe("pickup", () => {
         (tx) => tx<{ id: string }[]>`
           insert into drivers (tenant_id, user_id, employee_code, full_name, phone, status, employment_type)
           values (${tenantId}, ${userId}, ${`D-${randomUUID().slice(0, 6)}`}, 'Driver',
-                  ${`+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`},
+                  ${nextPhone()},
                   ${status}, 'EMPLOYEE')
           returning id`,
       );
@@ -1234,6 +1282,27 @@ describe("pickup", () => {
 
       // Neither refusal half-applied the assignment.
       expect((await asTenant(tenantId, () => pickups.getById(id))).status).toBe("ACCEPTED");
+    });
+
+    it("sends another driver until the first parcel is scanned, and not after", async () => {
+      const tenantId = await seedTenant("pk-col-replace");
+      const merchantId = await seedMerchant(tenantId);
+      const addressId = await seedAddress(tenantId);
+      const ready = await readyPickup(tenantId, merchantId, addressId, 1);
+      const barcode = ready.shipments[0]?.trackingNumber ?? "";
+
+      const next = await assignDriver(tenantId, ready.id);
+      expect((await asTenant(tenantId, () => pickups.getById(ready.id))).assignedDriverId).toBe(
+        next.userId,
+      );
+      await expect(
+        scanOne(tenantId, ready.id, ready.collector.userId, barcode),
+      ).rejects.toBeInstanceOf(ForbiddenError);
+
+      await scanOne(tenantId, ready.id, next.userId, barcode);
+      await expect(assignDriver(tenantId, ready.id)).rejects.toMatchObject({
+        code: "PICKUP_ALREADY_SCANNED",
+      });
     });
 
     it("publishes no driver id when the collector is not a driver", async () => {
@@ -2306,7 +2375,7 @@ describe("pickup", () => {
       const merchantId = await seedMerchant(tenantId);
       const addressId = await seedAddress(tenantId);
 
-      const baseTime = new Date("2026-08-01T08:00:00Z");
+      const baseTime = new Date("2026-08-05T08:00:00Z");
       await requestPickup(tenantId, merchantId, addressId, {
         requestedWindowFrom: new Date(baseTime.getTime()).toISOString(),
         requestedWindowTo: new Date(baseTime.getTime() + 2 * 3600_000).toISOString(),
@@ -2330,7 +2399,7 @@ describe("pickup", () => {
       const merchantId = await seedMerchant(tenantId);
       const addressId = await seedAddress(tenantId);
 
-      const baseTime = new Date("2026-08-02T08:00:00Z");
+      const baseTime = new Date("2026-08-06T08:00:00Z");
       await requestPickup(tenantId, merchantId, addressId, {
         requestedWindowFrom: new Date(baseTime.getTime()).toISOString(),
         requestedWindowTo: new Date(baseTime.getTime() + 1 * 3600_000).toISOString(),

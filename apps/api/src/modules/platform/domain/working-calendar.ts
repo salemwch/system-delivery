@@ -163,6 +163,25 @@ function isOpenOn(calendar: WorkingCalendar, parts: LocalParts): WorkingDay | nu
   return day !== undefined && day.isWorking ? day : null;
 }
 
+/**
+ * Whether a window lies inside one working day: open when it starts, and still
+ * open when it ends.
+ *
+ * One day, not "some working time in between": a collection window from Friday
+ * 16:00 to Monday 09:00 names no moment anybody can be sent.
+ */
+export function isInsideWorkingDay(from: Date, to: Date, calendar: WorkingCalendar): boolean {
+  const start = localPartsOf(from, calendar.timezone);
+  const end = localPartsOf(to, calendar.timezone);
+  const day = isOpenOn(calendar, start);
+  return (
+    day !== null &&
+    start.dateKey === end.dateKey &&
+    start.minutes >= day.opensAtMinutes &&
+    end.minutes <= day.closesAtMinutes
+  );
+}
+
 /** How many days ahead to search before giving up. */
 const MAX_SEARCH_DAYS = 400;
 

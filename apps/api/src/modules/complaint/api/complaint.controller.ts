@@ -15,7 +15,13 @@ import { zodBody } from "../../../shared/http/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { ComplaintService } from "../application/complaint.service.js";
-import type { ComplaintActor } from "../application/complaint.service.js";
+import type {
+  ComplaintActor,
+  ComplaintDetail,
+  ComplaintHandler,
+  ComplaintSla,
+  ComplaintView,
+} from "../application/complaint.service.js";
 import {
   assignComplaintSchema,
   commentComplaintSchema,
@@ -23,7 +29,6 @@ import {
   setSlaPolicySchema,
   transitionComplaintSchema,
 } from "../domain/dtos.js";
-import type { Complaint, ComplaintActivityRow } from "../domain/schema.js";
 
 /**
  * Complaints / réclamations (docs/02-domain-model.md §3.20).
@@ -40,13 +45,18 @@ interface ComplaintResponse {
   readonly status: string;
   readonly severity: string;
   readonly shipmentId: string | null;
+  readonly trackingNumber: string | null;
   readonly merchantId: string | null;
+  readonly merchantName: string | null;
   readonly recipientId: string | null;
+  readonly recipientName: string | null;
   readonly driverId: string | null;
+  readonly driverName: string | null;
   readonly raisedByType: string;
   readonly description: string;
   readonly attachmentKeys: readonly string[];
   readonly assignedToUserId: string | null;
+  readonly assignedToName: string | null;
   readonly slaDueAt: string | null;
   /** Whether the promise has already been missed. Computed, not stored. */
   readonly slaBreached: boolean;
@@ -63,8 +73,11 @@ interface ActivityResponse {
   readonly fromStatus: string | null;
   readonly toStatus: string | null;
   readonly note: string | null;
+  /** Who the case was handed to, on an ASSIGNED entry. */
+  readonly assignedToName: string | null;
   readonly actorType: string;
   readonly actorId: string | null;
+  readonly actorName: string | null;
   readonly createdAt: string;
 }
 
@@ -94,6 +107,20 @@ export class ComplaintController {
       data: page.items.map(toResponse),
       page: { nextCursor: page.nextCursor, hasMore: page.nextCursor !== null },
     };
+  }
+
+  /** Who a case can be handed to. Names only: the caller may not read user accounts. */
+  @Get("handlers")
+  @RequirePermissions("complaint:assign")
+  async handlers(): Promise<{ readonly data: readonly ComplaintHandler[] }> {
+    return { data: await this.complaints.handlers() };
+  }
+
+  /** The hours promised for each kind of complaint. */
+  @Get("sla-policies")
+  @RequirePermissions("complaint:read")
+  async slaPolicies(): Promise<{ readonly data: readonly ComplaintSla[] }> {
+    return { data: await this.complaints.slaPolicies() };
   }
 
   @Get(":id")
@@ -181,7 +208,7 @@ function actorOf(principal: Principal): ComplaintActor {
   };
 }
 
-function toResponse(complaint: Complaint): ComplaintResponse {
+function toResponse(complaint: ComplaintView): ComplaintResponse {
   const closed = complaint.status === "RESOLVED" || complaint.status === "REJECTED";
   return {
     id: complaint.id,
@@ -190,13 +217,18 @@ function toResponse(complaint: Complaint): ComplaintResponse {
     status: complaint.status,
     severity: complaint.severity,
     shipmentId: complaint.shipmentId,
+    trackingNumber: complaint.trackingNumber,
     merchantId: complaint.merchantId,
+    merchantName: complaint.merchantName,
     recipientId: complaint.recipientId,
+    recipientName: complaint.recipientName,
     driverId: complaint.driverId,
+    driverName: complaint.driverName,
     raisedByType: complaint.raisedByType,
     description: complaint.description,
     attachmentKeys: complaint.attachmentKeys,
     assignedToUserId: complaint.assignedToUserId,
+    assignedToName: complaint.assignedToName,
     slaDueAt: complaint.slaDueAt?.toISOString() ?? null,
     // A closed complaint is judged against when it was closed, not against now —
     // otherwise every historical case drifts into "breached" as time passes.
@@ -213,15 +245,17 @@ function toResponse(complaint: Complaint): ComplaintResponse {
   };
 }
 
-function toActivityResponse(row: ComplaintActivityRow): ActivityResponse {
+function toActivityResponse(row: ComplaintDetail["activity"][number]): ActivityResponse {
   return {
     id: row.id,
     kind: row.kind,
     fromStatus: row.fromStatus,
     toStatus: row.toStatus,
     note: row.note,
+    assignedToName: row.assignedToName,
     actorType: row.actorType,
     actorId: row.actorId,
+    actorName: row.actorName,
     createdAt: row.createdAt.toISOString(),
   };
 }

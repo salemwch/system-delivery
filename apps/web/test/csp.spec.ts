@@ -62,6 +62,17 @@ describe("contentSecurityPolicy", () => {
     expect(policy).not.toContain("localhost");
   });
 
+  it("lets the map reach the configured tile provider and nobody else", () => {
+    vi.stubEnv("MAP_STYLE_URL", "https://tiles.example.com/styles/streets.json?key=abc");
+    const connect = (policy: string): string | undefined =>
+      policy.split("; ").find((directive) => directive.startsWith("connect-src"));
+    // The host alone: the key in the address is nobody else's business.
+    expect(connect(production())).toBe("connect-src 'self' https://tiles.example.com");
+
+    vi.stubEnv("MAP_STYLE_URL", "");
+    expect(connect(production())).toBe("connect-src 'self'");
+  });
+
   it("denies everything not explicitly granted", () => {
     const policy = production();
     expect(policy).toContain("default-src 'none'");

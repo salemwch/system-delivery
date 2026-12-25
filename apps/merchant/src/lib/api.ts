@@ -1,6 +1,10 @@
+import { headers } from "next/headers";
+import { notFound, redirect } from "next/navigation";
+
 import { apiBaseUrl, tenantSlug } from "./config";
 import { readSession, writeSession } from "./session";
 import type { Session } from "./session";
+import { LOCALE_HEADER, PATHNAME_HEADER } from "./session-cookie";
 
 /**
  * The server-side API client.
@@ -10,6 +14,8 @@ import type { Session } from "./session";
  * encrypted session cookie. That is what makes an XSS in this portal a defacement
  * rather than an account takeover.
  */
+
+const REFRESH_ROUTE = "session/refresh";
 
 /** A request must not hang a merchant's page open indefinitely. */
 const REQUEST_TIMEOUT_MS = 10_000;
@@ -33,14 +39,6 @@ export class ApiError extends Error {
   ) {
     super(message);
     this.name = "ApiError";
-  }
-}
-
-/** Raised when there is no usable session — the caller should redirect to login. */
-class NotAuthenticatedError extends Error {
-  constructor() {
-    super("not authenticated");
-    this.name = "NotAuthenticatedError";
   }
 }
 
@@ -111,6 +109,18 @@ export async function courierName(): Promise<string> {
   return typeof name === "string" ? name : "";
 }
 
+/** A missing row is a 404 page. So is someone else's: the API cannot tell them apart (I24). */
+export async function orNotFound<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof ApiError && [400, 403, 404].includes(error.status)) {
+      notFound();
+    }
+    throw error;
+  }
+}
+
 /**
  * Calls the API as the signed-in merchant, refreshing the access token first if
  * it is about to expire.
@@ -120,29 +130,146 @@ export async function apiFetch<T>(path: string, options: RequestOptions = {}): P
   return callWith<T>(session.accessToken, path, options);
 }
 
-/** The live session, refreshed if needed. Throws when there is none. */
+/**
+ * Fetches a non-JSON body — currently the printable delivery dockets.
+ *
+ * Separate from {@link apiFetch} because that one parses JSON and would throw
+ * on the HTML these endpoints return. The session handling is identical, so a
+ * document request cannot skip the auth path.
+ */
+export async function apiFetchText(path: string): Promise<string> {
+  const session = await currentSession();
+  const response = await fetch(`${apiBaseUrl()}${path}`, {
+    headers: {
+      accept: "text/html",
+      authorization: `Bearer ${session.accessToken}`,
+    },
+    signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
+    cache: "no-store",
+  });
+  if (!response.ok) {
+    throw await toApiError(response);
+  }
+  return response.text();
+}
+
+/**
+ * The live session, or a redirect. NEVER refreshes here.
+ *
+ * ─────────────────────────────────────────────────────────────────────────────
+ * WHY REFRESHING IN THIS FUNCTION DESTROYED SESSIONS
+ *
+ * It used to call `refresh()` and then `writeSession()`. Both halves are wrong
+ * in a Server Component:
+ *
+ *   1. `cookies().set()` THROWS during a render — Next allows it only in a
+ *      Server Action or a Route Handler. So the rotated token was never stored.
+ *   2. The API rotates refresh tokens and treats a second use of one as theft:
+ *      `auth.service` revokes the ENTIRE token family with
+ *      `revokeReason: 'REUSE_DETECTED'`.
+ *
+ * Together: a page render consumed the refresh token, failed to persist the new
+ * one, and left the old — already spent — token in the cookie. The next request
+ * presented it again, the API called that reuse, and every session for that
+ * user was revoked. From then on `refresh()` returned null forever and the app
+ * served a 500 on every page. Not a transient error: a self-inflicted lockout
+ * that survives a restart.
+ *
+ * So rotation lives in ONE place that is allowed to write cookies — the
+ * `session/refresh` Route Handler — and this function only ever redirects to
+ * it. A render never spends a token it cannot save.
+ * ─────────────────────────────────────────────────────────────────────────────
+ */
 async function currentSession(): Promise<Session> {
   const session = await readSession();
   if (session === null) {
-    throw new NotAuthenticatedError();
+    // `return`, not a bare call: TypeScript does not treat the statements after
+    // an awaited `Promise<never>` as unreachable, so `session` would stay
+    // nullable below. Returning it both narrows and states the intent.
+    return redirectToLogin();
   }
   if (session.expiresAt - REFRESH_SKEW_MS > Date.now()) {
     return session;
   }
 
-  const refreshed = await refresh(session);
-  if (refreshed === null) {
-    throw new NotAuthenticatedError();
+  // Expired. A Server Action MAY write cookies, so it can rotate in place and
+  // carry on — which matters: redirecting out of an action throws away whatever
+  // the user just submitted. A form filled in for two minutes came back blank
+  // with no error, looking to the user like the button did nothing.
+  //
+  // A render cannot write cookies, so it hands off to the route handler.
+  if (await canPersistCookies(session)) {
+    const refreshed = await refresh(session);
+    if (refreshed === null) {
+      return redirectToLogin();
+    }
+    await writeSession(refreshed);
+    return refreshed;
   }
-  await writeSession(refreshed);
-  return refreshed;
+  return redirectToRefresh();
 }
 
-async function refresh(session: Session): Promise<Session | null> {
+/**
+ * Whether this context may write cookies — true in a Server Action or Route
+ * Handler, false during a render.
+ *
+ * Probed by re-writing the session that is ALREADY there. Deliberately a no-op
+ * write: the alternative is to refresh first and discover on failure that the
+ * rotated token cannot be stored, which is precisely the sequence that burns a
+ * single-use token and gets the whole family revoked.
+ *
+ * Next exposes no flag for this, and there is no way to ask without trying.
+ */
+async function canPersistCookies(session: Session): Promise<boolean> {
+  try {
+    await writeSession(session);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+/**
+ * Who is really asking. The API records an address with each sign-in and each
+ * audited change, and would otherwise record this server's own.
+ */
+async function visitor(): Promise<Record<string, string>> {
+  const chain = (await headers()).get("x-forwarded-for");
+  return chain === null ? {} : { "x-forwarded-for": chain };
+}
+
+/** The locale and path the proxy recorded for this request. */
+async function requestContext(): Promise<{ locale: string; path: string }> {
+  const requestHeaders = await headers();
+  const locale = requestHeaders.get(LOCALE_HEADER) ?? "fr";
+  return { locale, path: requestHeaders.get(PATHNAME_HEADER) ?? `/${locale}` };
+}
+
+async function redirectToLogin(): Promise<never> {
+  const { locale } = await requestContext();
+  redirect(`/${locale}/login`);
+}
+
+async function redirectToRefresh(): Promise<never> {
+  const { locale, path } = await requestContext();
+  redirect(`/${locale}/${REFRESH_ROUTE}?next=${encodeURIComponent(path)}`);
+}
+
+/**
+ * Exchanges the refresh token for a new session.
+ *
+ * ⚠️ Call ONLY from a context that can persist the result. The API rotates the
+ * token, so a caller that cannot store the replacement burns the session.
+ */
+export async function refresh(session: Session): Promise<Session | null> {
   try {
     const response = await fetch(`${apiBaseUrl()}/v1/auth/refresh`, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        ...(await visitor()),
+      },
       body: JSON.stringify({
         tenantId: session.tenantId,
         refreshToken: session.refreshToken,
@@ -167,6 +294,7 @@ async function callWith<T>(accessToken: string, path: string, options: RequestOp
   const headers: Record<string, string> = {
     accept: "application/json",
     authorization: `Bearer ${accessToken}`,
+    ...(await visitor()),
   };
   if (options.body !== undefined) {
     headers["content-type"] = "application/json";
@@ -186,7 +314,7 @@ async function callWith<T>(accessToken: string, path: string, options: RequestOp
   });
 
   if (response.status === 401) {
-    throw new NotAuthenticatedError();
+    return redirectToRefresh();
   }
   if (!response.ok) {
     throw await toApiError(response);
@@ -241,7 +369,11 @@ export async function login(email: string, password: string): Promise<Session> {
   const id = await tenantId();
   const response = await fetch(`${apiBaseUrl()}/v1/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     body: JSON.stringify({ tenantId: id, email, password }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: "no-store",

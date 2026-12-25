@@ -1,7 +1,7 @@
 import { createHash } from "node:crypto";
 
 import { Inject, Injectable } from "@nestjs/common";
-import { and, count, eq, ne } from "drizzle-orm";
+import { and, asc, count, eq, ne } from "drizzle-orm";
 
 import {
   DatabaseService,
@@ -11,11 +11,11 @@ import {
 } from "../../../shared/database/index.js";
 import type { TenantTransaction } from "../../../shared/database/index.js";
 import {
-  BusinessRuleError,
   ConflictError,
   DomainError,
   NotFoundError,
   UnauthenticatedError,
+  idempotencyKeyReused,
 } from "../../../shared/errors/index.js";
 import { parseWithZod, requestFingerprint } from "../../../shared/http/index.js";
 import {
@@ -28,7 +28,7 @@ import { MAX_POD_MEDIA_BYTES, presignMediaSchema } from "../domain/dtos.js";
 import type { PodMediaPurpose } from "../domain/dtos.js";
 import { inspectImage } from "../domain/media-inspection.js";
 import type { MediaContentType } from "../domain/media-inspection.js";
-import { podArtifacts, shipments } from "../domain/schema.js";
+import { pod, podArtifacts, shipments } from "../domain/schema.js";
 import type { PodArtifact } from "../domain/schema.js";
 
 type PodArtifactStatus = "PENDING_UPLOAD" | "PENDING_SCAN" | "AVAILABLE" | "REJECTED";
@@ -45,6 +45,20 @@ export interface PodArtifactView {
   readonly sha256: string | null;
   readonly createdAt: Date;
   readonly verifiedAt: Date | null;
+}
+
+/** What was recorded at the door, and the state of each picture that goes with it. */
+export interface ProofView {
+  readonly podType: string;
+  readonly recipientName: string;
+  readonly recipientRelationship: string | null;
+  readonly capturedAt: Date;
+  readonly distanceFromDestinationM: number | null;
+  readonly media: readonly {
+    readonly id: string;
+    readonly purpose: string;
+    readonly status: string;
+  }[];
 }
 
 export interface PresignOutcome {
@@ -184,7 +198,7 @@ export class PodMediaService {
       });
     } catch (error) {
       if (isUniqueViolation(error, KEY_CONSTRAINT)) {
-        throw keyReused();
+        throw idempotencyKeyReused();
       }
       throw error;
     }
@@ -272,6 +286,52 @@ export class PodMediaService {
     };
   }
 
+  /**
+   * The proof recorded for a parcel, or null while it has not been delivered.
+   *
+   * Pictures are the ones the proof cites. A slot opened and never used in it is
+   * not evidence, and one still uploading is listed so a missing picture reads
+   * as late rather than lost.
+   */
+  async proofOf(shipmentId: string): Promise<ProofView | null> {
+    return this.database.withTenant(async (tx) => {
+      const visible = await tx
+        .select({ id: shipments.id })
+        .from(shipments)
+        .where(eq(shipments.id, shipmentId));
+      if (visible.length === 0) {
+        throw new NotFoundError("Shipment");
+      }
+      const [proof] = await tx.select().from(pod).where(eq(pod.shipmentId, shipmentId));
+      if (proof === undefined) {
+        return null;
+      }
+      const cited = [proof.signatureObjectKey, ...proof.photoObjectKeys].filter(
+        (key) => key !== null,
+      );
+      const media = await tx
+        .select({
+          id: podArtifacts.id,
+          purpose: podArtifacts.purpose,
+          status: podArtifacts.status,
+          objectKey: podArtifacts.objectKey,
+        })
+        .from(podArtifacts)
+        .where(eq(podArtifacts.shipmentId, shipmentId))
+        .orderBy(asc(podArtifacts.createdAt), asc(podArtifacts.id));
+      return {
+        podType: proof.podType,
+        recipientName: proof.recipientName,
+        recipientRelationship: proof.recipientRelationship,
+        capturedAt: proof.capturedAt,
+        distanceFromDestinationM: proof.distanceFromDestinationM,
+        media: media
+          .filter((item) => cited.includes(item.objectKey))
+          .map(({ id, purpose, status }) => ({ id, purpose, status })),
+      };
+    });
+  }
+
   private async verify(
     artifact: PodArtifact,
   ): Promise<
@@ -331,7 +391,7 @@ async function replayOf(
     return undefined;
   }
   if (prior.uploadedByUserId !== actorId || prior.requestHash !== requestHash) {
-    throw keyReused();
+    throw idempotencyKeyReused();
   }
   return prior;
 }
@@ -366,14 +426,6 @@ function requireActor(): { readonly userId: string; readonly driverId: string | 
     throw new UnauthenticatedError();
   }
   return { userId: state.actorId, driverId: state.driverId ?? null };
-}
-
-function keyReused(): BusinessRuleError {
-  // Deliberately says nothing about the earlier use (docs/05 §1.2).
-  return new BusinessRuleError(
-    "IDEMPOTENCY_KEY_REUSED",
-    "This idempotency key was already used for a different request.",
-  );
 }
 
 function notUploaded(): ConflictError {

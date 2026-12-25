@@ -13,6 +13,7 @@ import {
   createTestDatabase,
   deleteTenants,
   withTenantContext,
+  seedHub as seedHubRow,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
 
@@ -60,29 +61,7 @@ describe("expenses", () => {
     return row.id;
   }
 
-  /** A hub with its address — `hubs.address_id` is NOT NULL. */
-  async function seedHub(tenantId: string): Promise<string> {
-    const rows = await withTenantContext(
-      database.migrator,
-      tenantId,
-      (tx) => tx<{ id: string }[]>`
-        with a as (
-          insert into addresses (tenant_id, raw_input, country_code, location)
-          values (${tenantId}, 'Zone industrielle, Tunis', 'TN',
-                  ST_SetSRID(ST_MakePoint(10.18, 36.80), 4326)::geography)
-          returning id
-        )
-        insert into hubs (tenant_id, code, name, type, address_id, location, timezone)
-        select ${tenantId}, ${`H-${Math.random().toString(36).slice(2, 8)}`}, 'Hub Tunis',
-               'SORTING_CENTER', a.id,
-               ST_SetSRID(ST_MakePoint(10.18, 36.80), 4326)::geography, 'Africa/Tunis'
-          from a
-        returning id`,
-    );
-    const row = rows[0];
-    if (row === undefined) throw new Error("failed to seed hub");
-    return row.id;
-  }
+  const seedHub = (tenantId: string): Promise<string> => seedHubRow(database.migrator, tenantId);
 
   /** The cached balance of one account type, or null when it does not exist. */
   async function balanceOf(

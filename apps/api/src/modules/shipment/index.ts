@@ -18,7 +18,9 @@ export { ShipmentService } from "./application/shipment.service.js";
 export { ShipmentEventService } from "./application/shipment-event.service.js";
 export { LabelService } from "./application/label.service.js";
 export type { ShipmentLabel } from "./application/label.service.js";
+export { CodStatusEventHandler } from "./application/cod-status-event.handler.js";
 export { PickupScanEventHandler } from "./application/pickup-scan-event.handler.js";
+export { ProjectionCheckService } from "./application/projection-check.service.js";
 
 export type {
   CommandContext,

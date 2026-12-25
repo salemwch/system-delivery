@@ -7,9 +7,11 @@ import type { ConsumerLogger } from "../src/modules/platform/application/event-s
 import { ValkeyStreamEventPublisher } from "../src/modules/platform/infrastructure/valkey-stream.publisher.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { FeatureService } from "../src/modules/platform/application/feature.service.js";
+import { TrackingLinkService } from "../src/modules/platform/application/tracking-link.service.js";
 import type { ConsumedEvent, EventHandler } from "../src/modules/platform/index.js";
 import type { PublishableEvent } from "../src/modules/platform/domain/event-publisher.js";
 import { NotificationService } from "../src/modules/notification/application/notification.service.js";
+import { estimateSegments } from "../src/modules/notification/domain/templates.js";
 import { NotificationEventHandler } from "../src/modules/notification/application/notification-event.handler.js";
 import type {
   DeliveryReceipt,
@@ -23,9 +25,11 @@ import {
   createTenant,
   createTestDatabase,
   deleteTenants,
+  enableFeatures,
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { stubConfig } from "./config.stub.js";
 import { createTestValkey } from "./valkey.harness.js";
 import type { TestValkey } from "./valkey.harness.js";
 
@@ -42,6 +46,7 @@ describe("notification", () => {
   let valkey: TestValkey;
   let db: DatabaseService;
   let features: FeatureService;
+  let links: TrackingLinkService;
   let createdTenants: string[] = [];
 
   /** A provider that records what it was asked to send and can be made to fail. */
@@ -87,14 +92,8 @@ describe("notification", () => {
     return id;
   }
 
-  async function enableSms(tenantId: string): Promise<void> {
-    await withTenantContext(
-      database.migrator,
-      tenantId,
-      (tx) =>
-        tx`insert into tenant_features (tenant_id, feature_key, enabled, source)
-           values (${tenantId}, 'SMS_ENABLED', true, 'PLAN')`,
-    );
+  function enableSms(tenantId: string): Promise<void> {
+    return enableFeatures(database.migrator, tenantId, ["SMS_ENABLED"]);
   }
 
   async function notificationLogRows(
@@ -181,6 +180,7 @@ describe("notification", () => {
     valkey = await createTestValkey();
     db = new DatabaseService(database.app);
     features = new FeatureService(db, new AuditService(db));
+    links = new TrackingLinkService(db, features, stubConfig());
   }, 240_000);
 
   afterEach(async () => {
@@ -200,7 +200,7 @@ describe("notification", () => {
       const tenantId = await seedTenant("notif-send");
       await enableSms(tenantId);
       const provider = new RecordingProvider();
-      const service = new NotificationService(db, features, provider);
+      const service = new NotificationService(db, features, provider, links);
 
       const event = consumedFrom(outForDeliveryEvent(tenantId));
       const row = await asTenant(tenantId, () =>
@@ -220,10 +220,46 @@ describe("notification", () => {
       expect(provider.sent).toHaveLength(1);
     });
 
+    it("sends the recipient a link that opens their parcel, in two SMS at most", async () => {
+      const tenantId = await seedTenant("notif-link");
+      await enableSms(tenantId);
+      const service = new NotificationService(db, features, new RecordingProvider(), links);
+      const send = async (locale: "ar" | "fr"): Promise<string> => {
+        const row = await asTenant(tenantId, () =>
+          service.send({
+            tenantId,
+            channel: "SMS",
+            templateKey: "shipment.out_for_delivery",
+            locale,
+            recipient: "+21620987654",
+            params: { trackingNumber: "SD-8K3M-92XQ" },
+            eventId: randomUUID(),
+          }),
+        );
+        return row.body ?? "";
+      };
+
+      // Without the tracking page: the same sentence, no dead link and no hole.
+      expect(await send("fr")).toBe(
+        "Votre colis SD-8K3M-92XQ est en cours de livraison aujourd'hui.",
+      );
+
+      await enableFeatures(database.migrator, tenantId, ["TRACKING_PAGE_ENABLED"]);
+      const [french, arabic] = [await send("fr"), await send("ar")];
+      const url = new URL(french.split(" ").at(-1) ?? "");
+      expect(url.pathname).toMatch(/^\/fr\/[^/]+\/SD-8K3M-92XQ$/u);
+      const token = url.searchParams.get("token") ?? "";
+      expect(links.opens(token, asTenantId(tenantId), "SD-8K3M-92XQ")).toBe(true);
+      expect(links.opens(token, asTenantId(tenantId), "SD-0000-0000")).toBe(false);
+      expect(links.opens(token, asTenantId(randomUUID()), "SD-8K3M-92XQ")).toBe(false);
+      expect(arabic).toContain("/ar/");
+      expect(Math.max(estimateSegments(french), estimateSegments(arabic))).toBeLessThanOrEqual(2);
+    });
+
     it("skips (fail-closed) and never calls the provider when SMS is disabled", async () => {
       const tenantId = await seedTenant("notif-gate");
       const provider = new RecordingProvider();
-      const service = new NotificationService(db, features, provider);
+      const service = new NotificationService(db, features, provider, links);
 
       const row = await asTenant(tenantId, () =>
         service.send({
@@ -245,7 +281,7 @@ describe("notification", () => {
       const tenantId = await seedTenant("notif-idem");
       await enableSms(tenantId);
       const provider = new RecordingProvider();
-      const service = new NotificationService(db, features, provider);
+      const service = new NotificationService(db, features, provider, links);
       const eventId = randomUUID();
       const command = {
         tenantId,
@@ -269,7 +305,7 @@ describe("notification", () => {
       await enableSms(tenantId);
       const provider = new RecordingProvider();
       provider.shouldFail = true;
-      const service = new NotificationService(db, features, provider);
+      const service = new NotificationService(db, features, provider, links);
 
       await expect(
         asTenant(tenantId, () =>
@@ -288,6 +324,31 @@ describe("notification", () => {
       const rows = await notificationLogRows(tenantId);
       expect(rows[0]?.status).toBe("FAILED");
     });
+
+    it("sends on the redelivery what failed the first time, once", async () => {
+      const tenantId = await seedTenant("notif-retry");
+      await enableSms(tenantId);
+      const provider = new RecordingProvider();
+      const service = new NotificationService(db, features, provider, links);
+      const message = {
+        tenantId,
+        channel: "SMS" as const,
+        templateKey: "shipment.out_for_delivery",
+        recipient: "+21620987654",
+        params: {},
+        eventId: randomUUID(),
+      };
+      const send = (): Promise<unknown> => asTenant(tenantId, () => service.send(message));
+
+      provider.shouldFail = true;
+      await expect(send()).rejects.toThrow();
+      provider.shouldFail = false;
+      await send();
+      await send();
+
+      expect(provider.sent).toHaveLength(1);
+      expect(await notificationLogRows(tenantId)).toMatchObject([{ status: "SENT" }]);
+    });
   });
 
   // ── NotificationEventHandler ───────────────────────────────────────────────
@@ -297,7 +358,9 @@ describe("notification", () => {
       const tenantId = await seedTenant("notif-handler");
       await enableSms(tenantId);
       const provider = new RecordingProvider();
-      const handler = new NotificationEventHandler(new NotificationService(db, features, provider));
+      const handler = new NotificationEventHandler(
+        new NotificationService(db, features, provider, links),
+      );
 
       expect(handler.handles("shipment.out_for_delivery")).toBe(true);
       expect(handler.handles("shipment.created")).toBe(false);
@@ -311,7 +374,9 @@ describe("notification", () => {
       const tenantId = await seedTenant("notif-norecipient");
       await enableSms(tenantId);
       const provider = new RecordingProvider();
-      const handler = new NotificationEventHandler(new NotificationService(db, features, provider));
+      const handler = new NotificationEventHandler(
+        new NotificationService(db, features, provider, links),
+      );
 
       const event = consumedFrom(
         outForDeliveryEvent(tenantId, { payload: { trackingNumber: "X" } }),
@@ -331,7 +396,7 @@ describe("notification", () => {
         await enableSms(tenantId);
         const provider = new RecordingProvider();
         const handler = new NotificationEventHandler(
-          new NotificationService(db, features, provider),
+          new NotificationService(db, features, provider, links),
         );
 
         expect(handler.handles(eventType)).toBe(true);
@@ -377,7 +442,9 @@ describe("notification", () => {
       await enableSms(tenantId);
       const streamKey = `test-stream-${randomUUID()}`;
       const provider = new RecordingProvider();
-      const handler = new NotificationEventHandler(new NotificationService(db, features, provider));
+      const handler = new NotificationEventHandler(
+        new NotificationService(db, features, provider, links),
+      );
       const consumer = makeConsumer(streamKey, handler);
 
       // Create the group BEFORE publishing, so it sees the message (groups start
@@ -396,7 +463,9 @@ describe("notification", () => {
       await enableSms(tenantId);
       const streamKey = `test-stream-${randomUUID()}`;
       const provider = new RecordingProvider();
-      const handler = new NotificationEventHandler(new NotificationService(db, features, provider));
+      const handler = new NotificationEventHandler(
+        new NotificationService(db, features, provider, links),
+      );
       const consumer = makeConsumer(streamKey, handler);
       const event = outForDeliveryEvent(tenantId);
 

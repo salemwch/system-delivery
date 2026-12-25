@@ -1,28 +1,24 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import postgres from "postgres";
 import type { Sql } from "postgres";
-import { Redis } from "ioredis";
 import type { PinoLogger } from "nestjs-pino";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { AddressService } from "../src/modules/directory/application/address.service.js";
 import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
-import { DriverService } from "../src/modules/fleet/application/driver.service.js";
+import type { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import { ShiftService } from "../src/modules/fleet/application/shift.service.js";
 import type { ShiftContext } from "../src/modules/fleet/application/shift.service.js";
 import { VehicleService } from "../src/modules/fleet/application/vehicle.service.js";
-import { GeofenceService } from "../src/modules/network/application/geofence.service.js";
 import { HubService } from "../src/modules/network/application/hub.service.js";
-import { TokenService } from "../src/modules/identity/application/token.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
-import { RealtimeGateway } from "../src/modules/tracking/realtime/realtime.gateway.js";
+import { RealtimePublisher } from "../src/modules/tracking/realtime/realtime.publisher.js";
 import { GeofenceMonitor } from "../src/modules/tracking/telemetry/geofence-monitor.js";
 import { PresenceService } from "../src/modules/tracking/telemetry/presence.service.js";
 import { TelemetryService } from "../src/modules/tracking/telemetry/telemetry.service.js";
 import { TelemetryWriter } from "../src/modules/tracking/telemetry/telemetry-writer.js";
 import { POSITION_SOURCES } from "../src/modules/tracking/domain/dtos.js";
-import { FieldCipher } from "../src/shared/crypto/field-cipher.js";
 import { DatabaseService } from "../src/shared/database/database.service.js";
 import { TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
 import {
@@ -32,6 +28,10 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { driverService } from "./fleet.harness.js";
+import { nextCode, nextPhone } from "./unique.stub.js";
+import { createTestValkey } from "./valkey.harness.js";
+import type { TestValkey } from "./valkey.harness.js";
 
 /** A config stub — the real AppConfigService demands a fully valid environment. */
 function testConfig(overrides: Record<string, unknown> = {}) {
@@ -42,18 +42,6 @@ function testConfig(overrides: Record<string, unknown> = {}) {
     TELEMETRY_MAX_ACCURACY_M: 200,
     TELEMETRY_PRESENCE_TTL_S: 90,
     ...overrides,
-  };
-  return { get: (key: string) => values[key] } as never;
-}
-
-/** Token config for the realtime gateway telemetry publishes through. */
-function tokenConfig() {
-  const values: Record<string, unknown> = {
-    JWT_ACCESS_SECRET: randomBytes(32).toString("hex"),
-    JWT_ACCESS_TTL_SECONDS: 900,
-    DRIVER_ACCESS_TTL_SECONDS: 3_600,
-    JWT_ISSUER: "delivery-platform",
-    JWT_AUDIENCE: "delivery-platform",
   };
   return { get: (key: string) => values[key] } as never;
 }
@@ -73,8 +61,7 @@ describe("tracking", () => {
   let database: TestDatabase;
   let db: DatabaseService;
   let telemetrySql: Sql;
-  let valkey: Redis;
-  let realtimeSubscriber: Redis;
+  let valkey: TestValkey;
 
   let telemetry: TelemetryService;
   let writer: TelemetryWriter;
@@ -83,7 +70,6 @@ describe("tracking", () => {
   let shifts: ShiftService;
   let vehicles: VehicleService;
   let driversSvc: DriverService;
-  let geofencesSvc: GeofenceService;
 
   let createdTenants: string[] = [];
 
@@ -128,7 +114,7 @@ describe("tracking", () => {
 
     return asTenant(tenantId, async () => {
       const vehicle = await vehicles.create({
-        plateNumber: `TUN-${Math.floor(Math.random() * 9000) + 1000}`,
+        plateNumber: nextCode("TUN"),
         type: "VAN",
         capacityWeightGrams: 500_000,
         capacityVolumeCm3: 4_000_000,
@@ -137,7 +123,7 @@ describe("tracking", () => {
       const driver = await driversSvc.create({
         employeeCode: `D-${Math.random().toString(36).slice(2, 8)}`,
         fullName: "Ali Ben Salah",
-        phone: `+2162${Math.floor(Math.random() * 9_000_000) + 1_000_000}`,
+        phone: nextPhone(),
         employmentType: "EMPLOYEE",
         userId,
       });
@@ -169,7 +155,7 @@ describe("tracking", () => {
       const driver = await driversSvc.create({
         employeeCode: `D-${Math.random().toString(36).slice(2, 8)}`,
         fullName: "Sami Trabelsi",
-        phone: `+2162${Math.floor(Math.random() * 9_000_000) + 1_000_000}`,
+        phone: nextPhone(),
         employmentType: "EMPLOYEE",
         userId,
       });
@@ -241,38 +227,26 @@ describe("tracking", () => {
     database = await createTestDatabase();
     db = new DatabaseService(database.app);
     telemetrySql = postgres(database.appUrl, { max: 2, prepare: false, onnotice: () => undefined });
-    valkey = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379");
+    valkey = await createTestValkey();
 
     const outbox = new OutboxService();
     const addresses = new AddressService(db, new ManualGeocodingProvider());
     const hubs = new HubService(db, outbox, addresses);
-    const cipher = new FieldCipher(randomBytes(32));
 
     vehicles = new VehicleService(db, outbox, hubs);
-    driversSvc = new DriverService(db, outbox, hubs, cipher);
+    driversSvc = driverService(db, hubs);
     shifts = new ShiftService(db, outbox);
-    geofencesSvc = new GeofenceService(db, addresses);
 
     writer = new TelemetryWriter(telemetrySql, testConfig(), testLogger());
-    presence = new PresenceService(valkey, testConfig());
-    monitor = new GeofenceMonitor(db, geofencesSvc, outbox, valkey);
-    realtimeSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
-      maxRetriesPerRequest: null,
-    });
-    const realtime = new RealtimeGateway(
-      new TokenService(tokenConfig()),
-      db,
-      valkey,
-      realtimeSubscriber,
-      testLogger(),
-    );
+    presence = new PresenceService(valkey.client, testConfig());
+    monitor = new GeofenceMonitor(db, outbox, valkey.client);
     telemetry = new TelemetryService(
       writer,
       presence,
       monitor,
       shifts,
-      realtime,
-      valkey,
+      new RealtimePublisher(valkey.client, testLogger()),
+      valkey.client,
       testConfig(),
     );
   }, 240_000);
@@ -284,9 +258,9 @@ describe("tracking", () => {
     await writer.flush();
     await deleteTenants(database.migrator, createdTenants);
     for (const tenantId of createdTenants) {
-      const keys = await valkey.keys(`tenant:${tenantId}:*`);
+      const keys = await valkey.client.keys(`tenant:${tenantId}:*`);
       if (keys.length > 0) {
-        await valkey.del(...keys);
+        await valkey.client.del(...keys);
       }
     }
     createdTenants = [];
@@ -294,8 +268,7 @@ describe("tracking", () => {
 
   afterAll(async () => {
     await telemetrySql.end({ timeout: 5 });
-    await realtimeSubscriber.quit();
-    await valkey.quit();
+    await valkey.close();
     await database.close();
   });
 
@@ -929,7 +902,7 @@ describe("tracking", () => {
       expect(await presence.lastKnown(tenantId, randomUUID())).toBeNull();
 
       const driverId = randomUUID();
-      await valkey.set(`tenant:${tenantId}:driver:${driverId}:pos`, "{not json");
+      await valkey.client.set(`tenant:${tenantId}:driver:${driverId}:pos`, "{not json");
       // A malformed cache entry must degrade to "offline", never crash the board.
       expect(await presence.lastKnown(tenantId, driverId)).toBeNull();
     });

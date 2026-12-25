@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { setFeature } from "@/lib/tenant-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -38,11 +39,7 @@ export function FeatureToggle({
       <input type="hidden" name="key" value={featureKey} />
       <input type="hidden" name="enabled" value={enabled ? "false" : "true"} />
       <Submit enabled={enabled} onLabel={messages.enable} offLabel={messages.disable} />
-      {state.error === null ? null : (
-        <p role="alert" className="max-w-xs text-end text-xs font-medium text-red-700">
-          <span className="ltr-isolate font-mono">{state.error}</span>
-        </p>
-      )}
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }

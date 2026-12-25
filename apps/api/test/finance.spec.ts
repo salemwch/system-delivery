@@ -3,32 +3,27 @@ import { randomUUID } from "node:crypto";
 import { and, eq, sql } from "drizzle-orm";
 import { afterAll, beforeAll, describe, expect, it } from "vitest";
 
-import { CurrencyService } from "../src/shared/money/index.js";
-import { LedgerService } from "../src/modules/finance/application/ledger.service.js";
-import type { AccountRef } from "../src/modules/finance/application/ledger.service.js";
-import { LedgerEventHandler } from "../src/modules/finance/application/ledger-event.handler.js";
-import { RemittanceService } from "../src/modules/finance/application/remittance.service.js";
-import { SettlementService } from "../src/modules/finance/application/settlement.service.js";
+import { CurrencyService, formatMinorUnits, parseMinorUnits } from "../src/shared/money/index.js";
+import type { AccountRef } from "../src/modules/finance/index.js";
+import type { LedgerService } from "../src/modules/finance/application/ledger.service.js";
+import type { RemittanceContext } from "../src/modules/finance/application/remittance.service.js";
 import { PaymentNoteService } from "../src/modules/finance/application/payment-note.service.js";
-import { ReconciliationService } from "../src/modules/finance/application/reconciliation.service.js";
-import { AuditService } from "../src/modules/platform/application/audit.service.js";
-import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
-import { TenantService } from "../src/modules/platform/application/tenant.service.js";
 import { ledgerAccounts, ledgerEntries } from "../src/modules/finance/domain/schema.js";
-import { formatMinorUnits, parseMinorUnits } from "../src/shared/money/index.js";
-import { OutboxService } from "../src/modules/platform/index.js";
-import type { ConsumedEvent } from "../src/modules/platform/index.js";
-import { DatabaseService } from "../src/shared/database/database.service.js";
+import type { DatabaseService } from "../src/shared/database/database.service.js";
 import { ForbiddenError } from "../src/shared/errors/index.js";
-import { TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
+import { asTenantId } from "../src/shared/database/tenant-context.js";
 import {
   createTenant,
   createTestDatabase,
   deleteTenants,
   seedDriverLogin,
+  seedHub as seedHubRow,
+  seedMerchantRow,
   withTenantContext,
 } from "./database.harness.js";
 import type { DriverLogin, TestDatabase } from "./database.harness.js";
+import { codCollectedEvent, financeServices, staffContext, tunisToday } from "./finance.harness.js";
+import type { FinanceServices } from "./finance.harness.js";
 
 /**
  * Finance module — the double-entry ledger — against a real PostgreSQL with the
@@ -42,6 +37,7 @@ describe("finance", () => {
   let db: DatabaseService;
   let currency: CurrencyService;
   let ledger: LedgerService;
+  let fin: FinanceServices;
   let createdTenants: string[] = [];
 
   const driverAccount = (driverId: string): AccountRef => ({
@@ -61,40 +57,16 @@ describe("finance", () => {
     return id;
   }
 
-  function codCollectedEvent(
-    tenantId: string,
-    fields: { driverId?: string; merchantId?: string; amountMinor?: string; currency?: string },
-  ): ConsumedEvent {
-    return {
-      streamId: "0-1",
-      seq: 1n,
-      eventId: randomUUID(),
-      tenantId,
-      eventType: "cod.collected",
-      eventVersion: 1,
-      aggregateType: "shipment",
-      aggregateId: randomUUID(),
-      occurredAt: new Date(),
-      correlationId: null,
-      causationId: null,
-      deliveryCount: 1,
-      traceparent: null,
-      tracestate: null,
-      payload: {
-        shipmentId: randomUUID(),
-        ...(fields.driverId === undefined ? {} : { driverId: fields.driverId }),
-        ...(fields.merchantId === undefined ? {} : { merchantId: fields.merchantId }),
-        amountMinor: fields.amountMinor ?? "12500",
-        currency: fields.currency ?? "TND",
-      },
-    };
-  }
+  const seedHub = (tenantId: string): Promise<string> => seedHubRow(database.migrator, tenantId);
+  const seedMerchant = (tenantId: string, name?: string): Promise<string> =>
+    seedMerchantRow(database.migrator, tenantId, name);
+  const seedDriver = async (tenantId: string): Promise<string> =>
+    (await seedDriverLogin(database.migrator, tenantId)).driverId;
 
   beforeAll(async () => {
     database = await createTestDatabase();
-    db = new DatabaseService(database.app);
-    currency = new CurrencyService(db);
-    ledger = new LedgerService(db);
+    fin = financeServices(database);
+    ({ db, currency, ledger } = fin);
   }, 240_000);
 
   afterAll(async () => {
@@ -132,7 +104,7 @@ describe("finance", () => {
     });
 
     it("round-trips through the currency's real exponent", async () => {
-      expect(await currency.toDecimal(12500n, "TND")).toBe("12.500");
+      expect(formatMinorUnits(12500n, await currency.exponentOf("TND"))).toBe("12.500");
       expect(await currency.toMinor("12.5", "TND")).toBe(12500n);
     });
 
@@ -319,7 +291,7 @@ describe("finance", () => {
       const tenantId = await seedTenant("ledger-consume");
       const driverId = randomUUID();
       const merchantId = randomUUID();
-      const handler = new LedgerEventHandler(db, ledger);
+      const { handler } = fin;
 
       await handler.handle(
         codCollectedEvent(tenantId, {
@@ -342,7 +314,7 @@ describe("finance", () => {
       const tenantId = await seedTenant("ledger-idem");
       const driverId = randomUUID();
       const merchantId = randomUUID();
-      const handler = new LedgerEventHandler(db, ledger);
+      const { handler } = fin;
       const event = codCollectedEvent(tenantId, {
         driverId,
         merchantId,
@@ -372,7 +344,7 @@ describe("finance", () => {
     it("credits a tenant-level payable when the shipment has no merchant", async () => {
       const tenantId = await seedTenant("ledger-nomerchant");
       const driverId = randomUUID();
-      const handler = new LedgerEventHandler(db, ledger);
+      const { handler } = fin;
 
       await handler.handle(codCollectedEvent(tenantId, { driverId, amountMinor: "3000" }));
 
@@ -390,42 +362,33 @@ describe("finance", () => {
 
     it("throws on a malformed money event so it retries and dead-letters", async () => {
       const tenantId = await seedTenant("ledger-malformed");
-      const handler = new LedgerEventHandler(db, ledger);
+      const { handler } = fin;
       // No driverId → cannot post → must fail loudly, never silently drop cash.
       await expect(
         handler.handle(codCollectedEvent(tenantId, { amountMinor: "1000" })),
-      ).rejects.toThrow();
+      ).rejects.toThrow(/driverId/u);
+      // No parcel → cash nobody could ever hand over or pay out.
+      await expect(
+        handler.handle(codCollectedEvent(tenantId, { driverId: randomUUID(), shipmentId: null })),
+      ).rejects.toThrow(/shipmentId/u);
     });
   });
 
   // ── Remittance (increment 2): the driver → hub cash handoff ──────────────────
   describe("RemittanceService", () => {
     // Staff (not a driver): may record a remittance on a driver's behalf.
-    const ctx = { actorUserId: randomUUID(), actorIsDriver: false };
+    const ctx = staffContext();
+    const asTenant = <T>(tenantId: string, fn: () => Promise<T>): Promise<T> =>
+      fin.asTenant(tenantId, fn);
+    const service = () => fin.remittances;
 
-    function service(): RemittanceService {
-      return new RemittanceService(db, ledger, currency, new OutboxService());
-    }
-
-    async function asTenant<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-      return TenantContext.run({ tenantId: asTenantId(tenantId), actorType: "system" }, fn);
-    }
-
-    /** Give a driver a DRIVER_CASH balance by posting a COD collection. */
+    /** Cash a driver collected for some merchant. */
     async function collect(tenantId: string, driverId: string, amount: bigint): Promise<void> {
-      await db.withTenant(
-        (tx) =>
-          ledger.postTransaction(tx, {
-            tenantId,
-            entryType: "COD_COLLECTED",
-            currency: "TND",
-            lines: [
-              { account: driverAccount(driverId), direction: "DEBIT", amountMinor: amount },
-              { account: merchantAccount(randomUUID()), direction: "CREDIT", amountMinor: amount },
-            ],
-          }),
-        asTenantId(tenantId),
-      );
+      await fin.collect(tenantId, {
+        driverId,
+        merchantId: randomUUID(),
+        amountMinor: amount.toString(),
+      });
     }
 
     async function varianceEventCount(tenantId: string): Promise<number> {
@@ -441,12 +404,17 @@ describe("finance", () => {
 
     it("submits with the system-computed expected amount from the ledger", async () => {
       const tenantId = await seedTenant("rem-submit");
-      const driverId = randomUUID();
+      const driverId = await seedDriver(tenantId);
       await collect(tenantId, driverId, 30000n);
 
-      const remittance = await asTenant(tenantId, () =>
+      const { remittance } = await asTenant(tenantId, async () =>
         service().submit(
-          { driverId, hubId: randomUUID(), declaredAmountMinor: "30000", currency: "TND" },
+          {
+            driverId,
+            hubId: await seedHub(tenantId),
+            declaredAmountMinor: "30000",
+            currency: "TND",
+          },
           ctx,
         ),
       );
@@ -457,14 +425,99 @@ describe("finance", () => {
       expect(remittance.code).toMatch(/^RM-\d{8}-[0-9A-F]{6}$/);
     });
 
+    describe("idempotency key", () => {
+      async function submittedRows(
+        tenantId: string,
+      ): Promise<{ remittances: number; events: number }> {
+        const rows = await withTenantContext(
+          database.migrator,
+          tenantId,
+          (tx) => tx<{ remittances: number; events: number }[]>`
+            select (select count(*)::int from cod_remittances) as remittances,
+                   (select count(*)::int from outbox
+                     where event_type = 'cod.remittance_submitted') as events`,
+        );
+        return rows[0] ?? { remittances: -1, events: -1 };
+      }
+
+      it("replays the same request: one remittance, one event, marked replayed", async () => {
+        const tenantId = await seedTenant("rem-idem-replay");
+        const driverId = await seedDriver(tenantId);
+        await collect(tenantId, driverId, 12000n);
+        const request = {
+          driverId,
+          hubId: await seedHub(tenantId),
+          declaredAmountMinor: "12000",
+          currency: "TND",
+          idempotencyKey: randomUUID(),
+        };
+
+        const first = await asTenant(tenantId, () => service().submit(request, ctx));
+        const second = await asTenant(tenantId, () => service().submit(request, ctx));
+
+        expect(first.replayed).toBe(false);
+        expect(second.replayed).toBe(true);
+        expect(second.remittance.id).toBe(first.remittance.id);
+        expect(await submittedRows(tenantId)).toEqual({ remittances: 1, events: 1 });
+      });
+
+      it("refuses the key on a different request rather than replaying it", async () => {
+        const tenantId = await seedTenant("rem-idem-reuse");
+        const driverId = await seedDriver(tenantId);
+        await collect(tenantId, driverId, 12000n);
+        const request = {
+          driverId,
+          hubId: await seedHub(tenantId),
+          declaredAmountMinor: "12000",
+          currency: "TND",
+          idempotencyKey: randomUUID(),
+        };
+        await asTenant(tenantId, () => service().submit(request, ctx));
+
+        const reused = { code: "IDEMPOTENCY_KEY_REUSED" };
+        await expect(
+          asTenant(tenantId, () =>
+            service().submit({ ...request, declaredAmountMinor: "11000" }, ctx),
+          ),
+        ).rejects.toMatchObject(reused);
+        await expect(
+          asTenant(tenantId, async () =>
+            service().submit({ ...request, hubId: await seedHub(tenantId) }, ctx),
+          ),
+        ).rejects.toMatchObject(reused);
+        expect(await submittedRows(tenantId)).toEqual({ remittances: 1, events: 1 });
+      });
+
+      it("answers two identical requests racing each other with one remittance", async () => {
+        const tenantId = await seedTenant("rem-idem-race");
+        const driverId = await seedDriver(tenantId);
+        await collect(tenantId, driverId, 12000n);
+        const request = {
+          driverId,
+          hubId: await seedHub(tenantId),
+          declaredAmountMinor: "12000",
+          currency: "TND",
+          idempotencyKey: randomUUID(),
+        };
+
+        const results = await Promise.all(
+          [0, 1, 2].map(() => asTenant(tenantId, () => service().submit(request, ctx))),
+        );
+
+        expect(new Set(results.map((r) => r.remittance.id)).size).toBe(1);
+        expect(results.filter((r) => !r.replayed)).toHaveLength(1);
+        expect(await submittedRows(tenantId)).toEqual({ remittances: 1, events: 1 });
+      });
+    });
+
     it("confirms an exact remittance: DEBIT hub_cash / CREDIT driver_cash, zero variance", async () => {
       const tenantId = await seedTenant("rem-exact");
-      const driverId = randomUUID();
-      const hubId = randomUUID();
+      const driverId = await seedDriver(tenantId);
+      const hubId = await seedHub(tenantId);
       await collect(tenantId, driverId, 30000n);
       const svc = service();
 
-      const submitted = await asTenant(tenantId, () =>
+      const { remittance: submitted } = await asTenant(tenantId, () =>
         svc.submit({ driverId, hubId, declaredAmountMinor: "30000", currency: "TND" }, ctx),
       );
       const confirmed = await asTenant(tenantId, () =>
@@ -490,12 +543,12 @@ describe("finance", () => {
 
     it("rejects a variance with no reason, and records one with a reason", async () => {
       const tenantId = await seedTenant("rem-variance");
-      const driverId = randomUUID();
-      const hubId = randomUUID();
+      const driverId = await seedDriver(tenantId);
+      const hubId = await seedHub(tenantId);
       await collect(tenantId, driverId, 30000n);
       const svc = service();
 
-      const submitted = await asTenant(tenantId, () =>
+      const { remittance: submitted } = await asTenant(tenantId, () =>
         svc.submit({ driverId, hubId, declaredAmountMinor: "30000", currency: "TND" }, ctx),
       );
 
@@ -530,12 +583,17 @@ describe("finance", () => {
 
     it("cannot confirm the same remittance twice", async () => {
       const tenantId = await seedTenant("rem-double");
-      const driverId = randomUUID();
+      const driverId = await seedDriver(tenantId);
       await collect(tenantId, driverId, 10000n);
       const svc = service();
-      const submitted = await asTenant(tenantId, () =>
+      const { remittance: submitted } = await asTenant(tenantId, async () =>
         svc.submit(
-          { driverId, hubId: randomUUID(), declaredAmountMinor: "10000", currency: "TND" },
+          {
+            driverId,
+            hubId: await seedHub(tenantId),
+            declaredAmountMinor: "10000",
+            currency: "TND",
+          },
           ctx,
         ),
       );
@@ -550,12 +608,17 @@ describe("finance", () => {
 
     it("disputes then resolves", async () => {
       const tenantId = await seedTenant("rem-dispute");
-      const driverId = randomUUID();
+      const driverId = await seedDriver(tenantId);
       await collect(tenantId, driverId, 8000n);
       const svc = service();
-      const submitted = await asTenant(tenantId, () =>
+      const { remittance: submitted } = await asTenant(tenantId, async () =>
         svc.submit(
-          { driverId, hubId: randomUUID(), declaredAmountMinor: "8000", currency: "TND" },
+          {
+            driverId,
+            hubId: await seedHub(tenantId),
+            declaredAmountMinor: "8000",
+            currency: "TND",
+          },
           ctx,
         ),
       );
@@ -565,15 +628,25 @@ describe("finance", () => {
       );
       expect(disputed.status).toBe("DISPUTED");
 
-      const resolved = await asTenant(tenantId, () => svc.resolve(submitted.id, ctx));
+      const resolved = await asTenant(tenantId, () =>
+        svc.resolve(
+          submitted.id,
+          { countedAmountMinor: "7000", resolution: "1.000 missing, driver agrees" },
+          ctx,
+        ),
+      );
       expect(resolved.status).toBe("RESOLVED");
+      expect(resolved.varianceMinor).toBe(-1000n);
+      expect(resolved.resolvedByUserId).toBe(ctx.actorUserId);
+      // The counted cash reaches the ledger; closing a dispute used to post nothing.
+      expect(resolved.driverBalanceAfterMinor).toBe(1000n);
     });
 
     // ── A driver remits only their own cash (found in the 9318622 RC review) ──
 
     describe("driver identity", () => {
-      function asDriver(login: DriverLogin): { actorUserId: string; actorIsDriver: boolean } {
-        return { actorUserId: login.userId, actorIsDriver: true };
+      function asDriver(login: DriverLogin): RemittanceContext {
+        return staffContext({ actorUserId: login.userId, actorIsDriver: true });
       }
 
       async function remittanceCount(tenantId: string): Promise<number> {
@@ -590,11 +663,11 @@ describe("finance", () => {
         const a = await seedDriverLogin(database.migrator, tenantId);
         await collect(tenantId, a.driverId, 5000n);
 
-        const filed = await asTenant(tenantId, () =>
+        const { remittance: filed } = await asTenant(tenantId, async () =>
           service().submit(
             {
               driverId: a.driverId,
-              hubId: randomUUID(),
+              hubId: await seedHub(tenantId),
               declaredAmountMinor: "5000",
               currency: "TND",
             },
@@ -610,11 +683,11 @@ describe("finance", () => {
         const b = await seedDriverLogin(database.migrator, tenantId);
         await collect(tenantId, b.driverId, 9000n);
 
-        const refusal = await asTenant(tenantId, () =>
+        const refusal = await asTenant(tenantId, async () =>
           service().submit(
             {
               driverId: b.driverId,
-              hubId: randomUUID(),
+              hubId: await seedHub(tenantId),
               declaredAmountMinor: "9000",
               currency: "TND",
             },
@@ -634,15 +707,15 @@ describe("finance", () => {
         const tenantId = await seedTenant("rem-unlinked");
         const b = await seedDriverLogin(database.migrator, tenantId);
         await expect(
-          asTenant(tenantId, () =>
+          asTenant(tenantId, async () =>
             service().submit(
               {
                 driverId: b.driverId,
-                hubId: randomUUID(),
+                hubId: await seedHub(tenantId),
                 declaredAmountMinor: "1",
                 currency: "TND",
               },
-              { actorUserId: randomUUID(), actorIsDriver: true },
+              staffContext({ actorIsDriver: true }),
             ),
           ),
         ).rejects.toBeInstanceOf(ForbiddenError);
@@ -652,37 +725,27 @@ describe("finance", () => {
 
   // ── Settlement (increment 3): merchant payout ────────────────────────────────
   describe("SettlementService", () => {
-    const drafter = { actorUserId: randomUUID(), role: "FINANCE" };
-    const approver = { actorUserId: randomUUID(), role: "OWNER" };
+    const drafter = { actorUserId: randomUUID(), roles: ["FINANCE"] };
+    const approver = { actorUserId: randomUUID(), roles: ["OWNER"] };
+    const asTenant = <T>(tenantId: string, fn: () => Promise<T>): Promise<T> =>
+      fin.asTenant(tenantId, fn);
+    const service = () => fin.settlements;
+    const today = tunisToday;
 
-    function service(): SettlementService {
-      return new SettlementService(db, ledger, currency, new OutboxService());
-    }
-    async function asTenant<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-      return TenantContext.run({ tenantId: asTenantId(tenantId), actorType: "system" }, fn);
-    }
-    const today = (): string => new Date().toISOString().slice(0, 10);
-
-    /** Post a COD collection for a merchant so it accrues to MERCHANT_PAYABLE. */
+    /** A merchant's COD, collected and counted at a hub: ready to be paid out. */
     async function collectForMerchant(
       tenantId: string,
       merchantId: string,
       amount: bigint,
     ): Promise<void> {
-      const handler = new LedgerEventHandler(db, ledger);
-      await handler.handle(
-        codCollectedEvent(tenantId, {
-          driverId: randomUUID(),
-          merchantId,
-          amountMinor: amount.toString(),
-          currency: "TND",
-        }),
-      );
+      const driverId = await seedDriver(tenantId);
+      await fin.collect(tenantId, { driverId, merchantId, amountMinor: amount.toString() });
+      await fin.handOverAll(tenantId, driverId, await seedHub(tenantId));
     }
 
     it("drafts from the merchant's collected COD in the period", async () => {
       const tenantId = await seedTenant("settle-draft");
-      const merchantId = randomUUID();
+      const merchantId = await seedMerchant(tenantId);
       await collectForMerchant(tenantId, merchantId, 10000n);
       await collectForMerchant(tenantId, merchantId, 5000n);
 
@@ -708,7 +771,7 @@ describe("finance", () => {
 
     it("enforces separation of duties: the drafter cannot approve, and only FINANCE/OWNER can", async () => {
       const tenantId = await seedTenant("settle-sod");
-      const merchantId = randomUUID();
+      const merchantId = await seedMerchant(tenantId);
       await collectForMerchant(tenantId, merchantId, 9000n);
       const svc = service();
       const draft = await asTenant(tenantId, () =>
@@ -725,7 +788,7 @@ describe("finance", () => {
       // A dispatcher (wrong role) → refused.
       await expect(
         asTenant(tenantId, () =>
-          svc.approve(draft.id, { actorUserId: randomUUID(), role: "DISPATCHER" }),
+          svc.approve(draft.id, { actorUserId: randomUUID(), roles: ["DISPATCHER"] }),
         ),
       ).rejects.toThrow(/FINANCE|OWNER/i);
 
@@ -736,7 +799,7 @@ describe("finance", () => {
 
     it("posts the ledger on payment: merchant_payable cleared, bank out, fees to revenue", async () => {
       const tenantId = await seedTenant("settle-paid");
-      const merchantId = randomUUID();
+      const merchantId = await seedMerchant(tenantId);
       await collectForMerchant(tenantId, merchantId, 15000n);
       const svc = service();
       const draft = await asTenant(tenantId, () =>
@@ -791,7 +854,7 @@ describe("finance", () => {
 
     it("never settles a shipment twice, and cancel frees them again", async () => {
       const tenantId = await seedTenant("settle-once");
-      const merchantId = randomUUID();
+      const merchantId = await seedMerchant(tenantId);
       await collectForMerchant(tenantId, merchantId, 4000n);
       const svc = service();
       const period = { periodFrom: today(), periodTo: today(), currency: "TND" as const };
@@ -807,7 +870,7 @@ describe("finance", () => {
       ).rejects.toThrow(/unsettled|nothing to settle/i);
 
       // Cancelling frees it for a fresh draft.
-      await asTenant(tenantId, () => svc.cancel(first.id, drafter));
+      await asTenant(tenantId, () => svc.cancel(first.id));
       const redraft = await asTenant(tenantId, () =>
         svc.createDraft({ merchantId, ...period }, drafter),
       );
@@ -817,130 +880,71 @@ describe("finance", () => {
 
   // ── Reconciliation reads (increment 3) ───────────────────────────────────────
   describe("ReconciliationService", () => {
-    async function asTenant<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-      return TenantContext.run({ tenantId: asTenantId(tenantId), actorType: "system" }, fn);
-    }
-    const today = (): string => new Date().toISOString().slice(0, 10);
-
     it("cash-in-field sums the drivers' current cash", async () => {
       const tenantId = await seedTenant("recon-cif");
-      const handler = new LedgerEventHandler(db, ledger);
-      const driverA = randomUUID();
-      const driverB = randomUUID();
-      await handler.handle(
-        codCollectedEvent(tenantId, {
-          driverId: driverA,
-          merchantId: randomUUID(),
-          amountMinor: "10000",
-        }),
-      );
-      await handler.handle(
-        codCollectedEvent(tenantId, {
-          driverId: driverB,
-          merchantId: randomUUID(),
-          amountMinor: "5000",
-        }),
-      );
+      const [driverA, driverB] = [await seedDriver(tenantId), await seedDriver(tenantId)];
+      const merchantId = randomUUID();
+      await fin.collect(tenantId, { driverId: driverA, merchantId, amountMinor: "10000" });
+      await fin.collect(tenantId, { driverId: driverB, merchantId, amountMinor: "5000" });
 
-      const recon = new ReconciliationService(db);
-      const cif = await asTenant(tenantId, () => recon.cashInField("TND"));
-      expect(cif.totalMinor).toBe(15000n);
-      expect(cif.drivers).toHaveLength(2);
+      const cash = await fin.asTenant(tenantId, () => fin.reconciliation.cashInField());
+      expect(cash.currency).toBe("TND"); // the tenant's own, when none is asked for
+      expect(cash.totalMinor).toBe(15000n);
+      expect(cash.owedToMerchantsMinor).toBe(15000n);
+      expect(cash.drivers.map((d) => [d.driverId, d.balanceMinor])).toEqual([
+        [driverA, 10000n],
+        [driverB, 5000n],
+      ]);
+      expect(cash.drivers.every((d) => d.fullName === "Test Driver" && !d.overdue)).toBe(true);
     });
 
     it("reports the day's collected / remitted / variance", async () => {
       const tenantId = await seedTenant("recon-daily");
-      const handler = new LedgerEventHandler(db, ledger);
-      const driverId = randomUUID();
-      await handler.handle(
-        codCollectedEvent(tenantId, { driverId, merchantId: randomUUID(), amountMinor: "20000" }),
-      );
+      const driverId = await seedDriver(tenantId);
+      await fin.collect(tenantId, {
+        driverId,
+        merchantId: randomUUID(),
+        amountMinor: "20000",
+      });
+      const open = await fin.asTenant(tenantId, () => fin.reconciliation.dailyReconciliation());
+      expect(open).toMatchObject({ outstandingMinor: 20000n, reconciled: false });
 
-      const remit = new RemittanceService(db, ledger, currency, new OutboxService());
-      const submitted = await asTenant(tenantId, () =>
-        remit.submit(
-          { driverId, hubId: randomUUID(), declaredAmountMinor: "20000", currency: "TND" },
-          { actorUserId: randomUUID(), actorIsDriver: false },
-        ),
-      );
-      await asTenant(tenantId, () =>
-        remit.confirm(
-          submitted.id,
-          { countedAmountMinor: "20000" },
-          { actorUserId: randomUUID(), actorIsDriver: false },
-        ),
-      );
+      await fin.handOverAll(tenantId, driverId, await seedHub(tenantId));
 
-      const recon = new ReconciliationService(db);
-      const day = await asTenant(tenantId, () => recon.dailyReconciliation(today(), "TND"));
-      expect(day.collectedMinor).toBe(20000n);
-      expect(day.remittedMinor).toBe(20000n);
-      expect(day.varianceMinor).toBe(0n);
-      expect(day.outstandingMinor).toBe(0n);
+      const day = await fin.asTenant(tenantId, () =>
+        fin.reconciliation.dailyReconciliation({ date: tunisToday(), currency: "TND" }),
+      );
+      expect(day).toMatchObject({
+        collectedMinor: 20000n,
+        remittedMinor: 20000n,
+        varianceMinor: 0n,
+        outstandingMinor: 0n,
+        reconciled: true,
+      });
     });
   });
 
   // ── Payment note (increment H): the receipt a merchant signs for their money ──
   describe("PaymentNoteService", () => {
-    const drafter = { actorUserId: randomUUID(), role: "FINANCE" };
-    const approver = { actorUserId: randomUUID(), role: "OWNER" };
+    const drafter = { actorUserId: randomUUID(), roles: ["FINANCE"] };
+    const approver = { actorUserId: randomUUID(), roles: ["OWNER"] };
+    const asTenant = <T>(tenantId: string, fn: () => Promise<T>): Promise<T> =>
+      fin.asTenant(tenantId, fn);
+    const service = () => new PaymentNoteService(db, fin.tenants, currency);
+    const today = tunisToday;
 
-    function service(): PaymentNoteService {
-      return new PaymentNoteService(
-        db,
-        new TenantService(
-          db,
-          new OutboxService(),
-          new OperatingConfigService(db),
-          new AuditService(db),
-        ),
-        currency,
-      );
-    }
-    async function asTenant<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
-      return TenantContext.run({ tenantId: asTenantId(tenantId), actorType: "system" }, fn);
-    }
-    const today = (): string => new Date().toISOString().slice(0, 10);
-
-    /**
-     * A real merchant row.
-     *
-     * ⚠️ The settlement suite above invents a UUID, which is fine there because
-     * `settlements.merchant_id` carries no key. The receipt PRINTS the merchant's
-     * name, so it must resolve a row that exists — and reading that name is the
-     * exact code path this suite is here to cover.
-     */
-    async function seedMerchant(tenantId: string, name: string): Promise<string> {
-      const rows = await withTenantContext(
-        database.migrator,
-        tenantId,
-        (tx) => tx<{ id: string }[]>`
-          insert into merchants (tenant_id, name, status)
-          values (${tenantId}, ${name}, 'ACTIVE')
-          returning id
-        `,
-      );
-      const row = rows[0];
-      if (row === undefined) {
-        throw new Error("merchant seed failed");
-      }
-      return row.id;
+    async function collected(tenantId: string, merchantId: string, amount: string): Promise<void> {
+      const driverId = await seedDriver(tenantId);
+      await fin.collect(tenantId, { driverId, merchantId, amountMinor: amount });
+      await fin.handOverAll(tenantId, driverId, await seedHub(tenantId));
     }
 
     async function approvedSettlement(
       tenantId: string,
       merchantId: string,
     ): Promise<{ id: string; code: string }> {
-      const handler = new LedgerEventHandler(db, ledger);
-      await handler.handle(
-        codCollectedEvent(tenantId, {
-          driverId: randomUUID(),
-          merchantId,
-          amountMinor: "30000",
-          currency: "TND",
-        }),
-      );
-      const settlements = new SettlementService(db, ledger, currency, new OutboxService());
+      await collected(tenantId, merchantId, "30000");
+      const { settlements } = fin;
       const draft = await asTenant(tenantId, () =>
         settlements.createDraft(
           {
@@ -966,28 +970,20 @@ describe("finance", () => {
 
       expect(rendered.filename).toBe(`bon-de-paiement-${settlement.code}.html`);
       expect(rendered.html).toContain("Boutique El Manar");
-      // The arithmetic, line by line: gross 30.000 − fees 2.500 = net 27.500.
+      // The arithmetic, line by line: gross 30,000 − fees 2,500 = net 27,500.
       // ⚠️ 30000 minor units is THIRTY dinars, not three hundred: TND carries
       // three decimals, so this also proves the exponent came from `currencies`
       // and not from a hardcoded ×100.
-      expect(rendered.html).toContain("30.000");
-      expect(rendered.html).toContain("2.500");
-      expect(rendered.html).toContain("27.500");
+      expect(rendered.html).toContain("30,000");
+      expect(rendered.html).toContain("2,500");
+      expect(rendered.html).toContain("27,500");
     });
 
     it("refuses a DRAFT settlement, whose figures can still change", async () => {
       const tenantId = await seedTenant("note-draft");
       const merchantId = await seedMerchant(tenantId, "Draft Merchant");
-      const handler = new LedgerEventHandler(db, ledger);
-      await handler.handle(
-        codCollectedEvent(tenantId, {
-          driverId: randomUUID(),
-          merchantId,
-          amountMinor: "10000",
-          currency: "TND",
-        }),
-      );
-      const settlements = new SettlementService(db, ledger, currency, new OutboxService());
+      await collected(tenantId, merchantId, "10000");
+      const { settlements } = fin;
       const draft = await asTenant(tenantId, () =>
         settlements.createDraft(
           { merchantId, periodFrom: today(), periodTo: today(), currency: "TND" },

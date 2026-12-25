@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
@@ -16,12 +17,6 @@ import { toE164 } from "./phone";
  * deliberately NOT `merchant:create`: entering an account the courier already
  * agreed to and accepting a stranger are different authorities.
  */
-
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
-}
 
 const approveSchema = z.object({
   applicationId: z.uuid(),

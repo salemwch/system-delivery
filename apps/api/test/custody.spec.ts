@@ -46,6 +46,15 @@ interface SeededShipment {
   readonly trackingNumber: string;
 }
 
+/** Who has the parcel. */
+interface Holder {
+  readonly type: "HUB" | "DRIVER";
+  readonly id: string;
+}
+
+const inHub = (hub: { readonly id: string }): Holder => ({ type: "HUB", id: hub.id });
+const withDriver = (id: string = randomUUID()): Holder => ({ type: "DRIVER", id });
+
 describe("custody", () => {
   let database: TestDatabase;
   let db: DatabaseService;
@@ -56,7 +65,7 @@ describe("custody", () => {
   let createdTenants: string[] = [];
 
   const actorId = randomUUID();
-  const ctx = { actorId };
+  const ctx = { actorId, hubScope: [] };
 
   async function asTenant<T>(tenantId: string, fn: () => Promise<T>): Promise<T> {
     return TenantContext.run({ tenantId: asTenantId(tenantId), actorType: "system" }, fn);
@@ -128,7 +137,8 @@ describe("custody", () => {
   async function seedShipment(
     tenantId: string,
     merchantId: string,
-    status = "AT_HUB",
+    holder: Holder,
+    status = holder.type === "HUB" ? "AT_HUB" : "OUT_FOR_DELIVERY",
   ): Promise<SeededShipment> {
     const trackingNumber = `SD-CUST-${Math.random().toString(36).slice(2, 10).toUpperCase()}`;
     const addressId = await asTenant(tenantId, async () => {
@@ -149,11 +159,13 @@ describe("custody", () => {
         insert into shipments (
           tenant_id, tracking_number, merchant_id, status,
           sender_name, sender_phone, origin_address_id,
-          recipient_name, recipient_phone, destination_address_id, currency
+          recipient_name, recipient_phone, destination_address_id, currency,
+          current_custody_type, current_custody_id
         ) values (
           ${tenantId}, ${trackingNumber}, ${merchantId}, ${status},
           'Sender SA', '+21620000001', ${addressId},
-          'Recipient SA', '+21620000002', ${addressId}, 'TND'
+          'Recipient SA', '+21620000002', ${addressId}, 'TND',
+          ${holder.type}, ${holder.id}
         )
         returning id
       `,
@@ -167,11 +179,12 @@ describe("custody", () => {
     tenantId: string,
     merchantId: string,
     count: number,
-    status = "AT_HUB",
+    holder: Holder,
+    status?: string,
   ): Promise<SeededShipment[]> {
     const out: SeededShipment[] = [];
     for (let i = 0; i < count; i += 1) {
-      out.push(await seedShipment(tenantId, merchantId, status));
+      out.push(await seedShipment(tenantId, merchantId, holder, status));
     }
     return out;
   }
@@ -216,7 +229,7 @@ describe("custody", () => {
     to: { id: string },
     count = 3,
   ): Promise<{ id: string; shipments: SeededShipment[] }> {
-    const shipments = await seedShipments(tenantId, merchantId, count);
+    const shipments = await seedShipments(tenantId, merchantId, count, inHub(from));
     const manifest = await asTenant(tenantId, () =>
       manifestsSvc.open(
         { idempotencyKey: randomUUID(), type: "LINEHAUL", fromHubId: from.id, toHubId: to.id },
@@ -225,7 +238,7 @@ describe("custody", () => {
     );
     for (const s of shipments) {
       await asTenant(tenantId, () =>
-        manifestsSvc.addItem(manifest.id, { idempotencyKey: randomUUID(), shipmentId: s.id }),
+        manifestsSvc.addItem(manifest.id, { idempotencyKey: randomUUID(), shipmentId: s.id }, ctx),
       );
     }
     await asTenant(tenantId, () =>
@@ -245,7 +258,7 @@ describe("custody", () => {
       new AuditService(db),
       new AddressService(db, new ManualGeocodingProvider()),
     );
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const features = new FeatureService(db, new AuditService(db));
     hubsSvc = new HubService(db, outbox, addresses);
     const events = new ShipmentEventService(outbox);
@@ -612,7 +625,7 @@ describe("custody", () => {
       const merchantId = await seedMerchant(tenantId);
       const from = await seedHub(tenantId, "TUN-01");
       const to = await seedHub(tenantId, "SFA-02");
-      const shipments = await seedShipments(tenantId, merchantId, 2);
+      const shipments = await seedShipments(tenantId, merchantId, 2, inHub(from));
 
       const manifest = await asTenant(tenantId, () =>
         manifestsSvc.open(
@@ -622,15 +635,19 @@ describe("custody", () => {
       );
       for (const s of shipments) {
         const item = await asTenant(tenantId, () =>
-          manifestsSvc.addItem(manifest.id, { idempotencyKey: randomUUID(), shipmentId: s.id }),
+          manifestsSvc.addItem(
+            manifest.id,
+            { idempotencyKey: randomUUID(), shipmentId: s.id },
+            ctx,
+          ),
         );
         expect(item.scanStatus).toBe("EXPECTED");
         expect(item.trackingNumber).toBe(s.trackingNumber);
       }
 
-      const reloaded = await asTenant(tenantId, () => manifestsSvc.getById(manifest.id));
+      const reloaded = await asTenant(tenantId, () => manifestsSvc.getById(manifest.id, ctx));
       expect(reloaded.itemCount).toBe(2);
-      const items = await asTenant(tenantId, () => manifestsSvc.getItems(manifest.id));
+      const items = await asTenant(tenantId, () => manifestsSvc.getItems(manifest.id, ctx));
       expect(items).toHaveLength(2);
       expect(items.every((i) => i.scanStatus === "EXPECTED")).toBe(true);
     });
@@ -640,7 +657,7 @@ describe("custody", () => {
       const merchantId = await seedMerchant(tenantId);
       const from = await seedHub(tenantId, "TUN-01");
       const to = await seedHub(tenantId, "SFA-02");
-      const shipment = await seedShipment(tenantId, merchantId);
+      const shipment = await seedShipment(tenantId, merchantId, inHub(from));
 
       const manifest = await asTenant(tenantId, () =>
         manifestsSvc.open(
@@ -649,18 +666,26 @@ describe("custody", () => {
         ),
       );
       await asTenant(tenantId, () =>
-        manifestsSvc.addItem(manifest.id, {
-          idempotencyKey: randomUUID(),
-          shipmentId: shipment.id,
-        }),
+        manifestsSvc.addItem(
+          manifest.id,
+          {
+            idempotencyKey: randomUUID(),
+            shipmentId: shipment.id,
+          },
+          ctx,
+        ),
       );
 
       await expect(
         asTenant(tenantId, () =>
-          manifestsSvc.addItem(manifest.id, {
-            idempotencyKey: randomUUID(),
-            shipmentId: shipment.id,
-          }),
+          manifestsSvc.addItem(
+            manifest.id,
+            {
+              idempotencyKey: randomUUID(),
+              shipmentId: shipment.id,
+            },
+            ctx,
+          ),
         ),
       ).rejects.toBeInstanceOf(ConflictError);
     });
@@ -671,7 +696,7 @@ describe("custody", () => {
       const from = await seedHub(tenantId, "TUN-01");
       const to = await seedHub(tenantId, "SFA-02");
       // DELIVERED is terminal — it cannot be loaded onto anything.
-      const delivered = await seedShipment(tenantId, merchantId, "DELIVERED");
+      const delivered = await seedShipment(tenantId, merchantId, withDriver(), "DELIVERED");
 
       const manifest = await asTenant(tenantId, () =>
         manifestsSvc.open(
@@ -682,10 +707,14 @@ describe("custody", () => {
 
       await expect(
         asTenant(tenantId, () =>
-          manifestsSvc.addItem(manifest.id, {
-            idempotencyKey: randomUUID(),
-            shipmentId: delivered.id,
-          }),
+          manifestsSvc.addItem(
+            manifest.id,
+            {
+              idempotencyKey: randomUUID(),
+              shipmentId: delivered.id,
+            },
+            ctx,
+          ),
         ),
       ).rejects.toMatchObject({ code: "SHIPMENT_NOT_ELIGIBLE_FOR_MANIFEST" });
     });
@@ -696,11 +725,11 @@ describe("custody", () => {
       const from = await seedHub(tenantId, "TUN-01");
       const to = await seedHub(tenantId, "SFA-02");
       const { id } = await sealedManifest(tenantId, merchantId, from, to, 1);
-      const late = await seedShipment(tenantId, merchantId);
+      const late = await seedShipment(tenantId, merchantId, inHub(from));
 
       await expect(
         asTenant(tenantId, () =>
-          manifestsSvc.addItem(id, { idempotencyKey: randomUUID(), shipmentId: late.id }),
+          manifestsSvc.addItem(id, { idempotencyKey: randomUUID(), shipmentId: late.id }, ctx),
         ),
       ).rejects.toMatchObject({ code: "MANIFEST_NOT_OPEN" });
     });
@@ -711,7 +740,7 @@ describe("custody", () => {
       const from = await seedHub(tenantId, "TUN-01");
       const to = await seedHub(tenantId, "SFA-02");
       const { id } = await sealedManifest(tenantId, merchantId, from, to, 1);
-      const late = await seedShipment(tenantId, merchantId);
+      const late = await seedShipment(tenantId, merchantId, inHub(from));
 
       // Bypassing the service entirely: the invariant must hold in the database,
       // not merely in the code path we happen to remember to use.
@@ -805,7 +834,7 @@ describe("custody", () => {
       const hub = await seedHub(tenantId, "TUN-01");
       const driverId = randomUUID();
       // A driver's undelivered parcels: OUT_FOR_DELIVERY, not at any hub.
-      const shipment = await seedShipment(tenantId, merchantId, "OUT_FOR_DELIVERY");
+      const shipment = await seedShipment(tenantId, merchantId, withDriver(driverId));
 
       const manifest = await asTenant(tenantId, () =>
         manifestsSvc.open(
@@ -819,10 +848,14 @@ describe("custody", () => {
         ),
       );
       await asTenant(tenantId, () =>
-        manifestsSvc.addItem(manifest.id, {
-          idempotencyKey: randomUUID(),
-          shipmentId: shipment.id,
-        }),
+        manifestsSvc.addItem(
+          manifest.id,
+          {
+            idempotencyKey: randomUUID(),
+            shipmentId: shipment.id,
+          },
+          ctx,
+        ),
       );
       await asTenant(tenantId, () =>
         manifestsSvc.seal(manifest.id, { idempotencyKey: randomUUID() }, ctx),
@@ -891,7 +924,7 @@ describe("custody", () => {
       const tenantId = await seedTenant("cu-dispatch-lastmile");
       const merchantId = await seedMerchant(tenantId);
       const hub = await seedHub(tenantId, "TUN-01");
-      const shipment = await seedShipment(tenantId, merchantId);
+      const shipment = await seedShipment(tenantId, merchantId, inHub(hub));
 
       const manifest = await asTenant(tenantId, () =>
         manifestsSvc.open(
@@ -905,10 +938,14 @@ describe("custody", () => {
         ),
       );
       await asTenant(tenantId, () =>
-        manifestsSvc.addItem(manifest.id, {
-          idempotencyKey: randomUUID(),
-          shipmentId: shipment.id,
-        }),
+        manifestsSvc.addItem(
+          manifest.id,
+          {
+            idempotencyKey: randomUUID(),
+            shipmentId: shipment.id,
+          },
+          ctx,
+        ),
       );
       await asTenant(tenantId, () =>
         manifestsSvc.seal(manifest.id, { idempotencyKey: randomUUID() }, ctx),
@@ -989,7 +1026,7 @@ describe("custody", () => {
         ),
       );
 
-      const items = await asTenant(tenantId, () => manifestsSvc.getItems(id));
+      const items = await asTenant(tenantId, () => manifestsSvc.getItems(id, ctx));
       expect(items[0]?.scannedAt?.getTime()).toBe(deviceTime.getTime());
       expect(items[0]?.recordedAt?.getTime()).toBeGreaterThan(deviceTime.getTime());
     });
@@ -1049,7 +1086,7 @@ describe("custody", () => {
           manifestsSvc.receiveScan(
             id,
             { idempotencyKey: randomUUID(), trackingNumber: tracking },
-            { actorId: randomUUID() },
+            { actorId: randomUUID(), hubScope: [] },
           ),
         ),
       ).rejects.toBeInstanceOf(ConflictError);
@@ -1061,7 +1098,7 @@ describe("custody", () => {
       const from = await seedHub(tenantId, "TUN-01");
       const to = await seedHub(tenantId, "SFA-02");
       const { id } = await sealedManifest(tenantId, merchantId, from, to, 1);
-      const stray = await seedShipment(tenantId, merchantId);
+      const stray = await seedShipment(tenantId, merchantId, inHub(from));
 
       await expect(
         asTenant(tenantId, () =>
@@ -1075,7 +1112,7 @@ describe("custody", () => {
 
       // The throw must NOT have rolled back the discrepancy: the parcel is
       // physically here and nothing else would remember it.
-      const report = await asTenant(tenantId, () => manifestsSvc.getDiscrepancies(id));
+      const report = await asTenant(tenantId, () => manifestsSvc.getDiscrepancies(id, ctx));
       expect(report.unexpected).toHaveLength(1);
       expect(report.unexpected[0]?.trackingNumber).toBe(stray.trackingNumber);
       expect(report.unexpected[0]?.shipmentId).toBe(stray.id);
@@ -1098,7 +1135,7 @@ describe("custody", () => {
         ),
       ).rejects.toMatchObject({ code: "BARCODE_NOT_ON_MANIFEST" });
 
-      const report = await asTenant(tenantId, () => manifestsSvc.getDiscrepancies(id));
+      const report = await asTenant(tenantId, () => manifestsSvc.getDiscrepancies(id, ctx));
       expect(report.unexpected[0]?.trackingNumber).toBe("SD-GHOST-999");
       expect(report.unexpected[0]?.shipmentId).toBeNull();
     });
@@ -1189,7 +1226,7 @@ describe("custody", () => {
       expect(result.results[1]?.action).toBe("ESCALATE_TO_DISPATCHER");
 
       // The stray was recorded, not silently dropped.
-      const report = await asTenant(tenantId, () => manifestsSvc.getDiscrepancies(id));
+      const report = await asTenant(tenantId, () => manifestsSvc.getDiscrepancies(id, ctx));
       expect(report.unexpected).toHaveLength(1);
     });
 
@@ -1205,7 +1242,7 @@ describe("custody", () => {
         manifestsSvc.receiveScan(
           id,
           { idempotencyKey: randomUUID(), trackingNumber: contested },
-          { actorId: randomUUID() },
+          { actorId: randomUUID(), hubScope: [] },
         ),
       );
 
@@ -1320,7 +1357,7 @@ describe("custody", () => {
         new Set(shipments.slice(1).map((s) => s.id)),
       );
 
-      const manifest = await asTenant(tenantId, () => manifestsSvc.getById(id));
+      const manifest = await asTenant(tenantId, () => manifestsSvc.getById(id, ctx));
       expect(manifest.status).toBe("RECEIVED");
       expect(manifest.discrepancyCount).toBe(2);
       expect(await outboxEventTypes(tenantId)).toContain("manifest.discrepancy_raised");
@@ -1414,7 +1451,7 @@ describe("custody", () => {
         ),
       ).rejects.toMatchObject({ code: "MANIFEST_INVALID_TRANSITION" });
 
-      const report = await asTenant(tenantId, () => manifestsSvc.getDiscrepancies(id));
+      const report = await asTenant(tenantId, () => manifestsSvc.getDiscrepancies(id, ctx));
       expect(report.missing).toHaveLength(2);
     });
 
@@ -1469,7 +1506,7 @@ describe("custody", () => {
       const tenantId = await seedTenant("cu-inbound");
       const merchantId = await seedMerchant(tenantId);
       const hub = await seedHub(tenantId, "TUN-01");
-      const parcel = await seedShipment(tenantId, merchantId, "PICKED_UP");
+      const parcel = await seedShipment(tenantId, merchantId, withDriver(), "PICKED_UP");
 
       const result = await asTenant(tenantId, () =>
         hubScans.scan(
@@ -1490,7 +1527,7 @@ describe("custody", () => {
       const tenantId = await seedTenant("cu-inbound-replay");
       const merchantId = await seedMerchant(tenantId);
       const hub = await seedHub(tenantId, "TUN-01");
-      const parcel = await seedShipment(tenantId, merchantId, "PICKED_UP");
+      const parcel = await seedShipment(tenantId, merchantId, withDriver(), "PICKED_UP");
 
       await asTenant(tenantId, () =>
         hubScans.scan(
@@ -1535,7 +1572,7 @@ describe("custody", () => {
       const tenantId = await seedTenant("cu-inbound-terminal");
       const merchantId = await seedMerchant(tenantId);
       const hub = await seedHub(tenantId, "TUN-01");
-      const delivered = await seedShipment(tenantId, merchantId, "DELIVERED");
+      const delivered = await seedShipment(tenantId, merchantId, withDriver(), "DELIVERED");
 
       const result = await asTenant(tenantId, () =>
         hubScans.scan(
@@ -1552,7 +1589,7 @@ describe("custody", () => {
       const tenantId = await seedTenant("cu-inbound-batch");
       const merchantId = await seedMerchant(tenantId);
       const hub = await seedHub(tenantId, "TUN-01");
-      const parcels = await seedShipments(tenantId, merchantId, 3, "PICKED_UP");
+      const parcels = await seedShipments(tenantId, merchantId, 3, withDriver(), "PICKED_UP");
 
       const result = await asTenant(tenantId, () =>
         hubScans.scanBatch(
@@ -1606,7 +1643,7 @@ describe("custody", () => {
       const merchantId = await seedMerchant(tenantId);
       const origin = await seedHub(tenantId, "TUN-01");
       const destination = await seedHub(tenantId, "SFA-02");
-      const parcel = await seedShipment(tenantId, merchantId, "PICKED_UP");
+      const parcel = await seedShipment(tenantId, merchantId, withDriver(), "PICKED_UP");
 
       // 1. The driver hands it in at the origin hub.
       await asTenant(tenantId, () =>
@@ -1631,10 +1668,14 @@ describe("custody", () => {
         ),
       );
       await asTenant(tenantId, () =>
-        manifestsSvc.addItem(manifest.id, {
-          idempotencyKey: randomUUID(),
-          shipmentId: parcel.id,
-        }),
+        manifestsSvc.addItem(
+          manifest.id,
+          {
+            idempotencyKey: randomUUID(),
+            shipmentId: parcel.id,
+          },
+          ctx,
+        ),
       );
       await asTenant(tenantId, () =>
         manifestsSvc.seal(manifest.id, { idempotencyKey: randomUUID() }, ctx),
@@ -1691,10 +1732,10 @@ describe("custody", () => {
         ),
       );
 
-      expect((await asTenant(tenantId, () => manifestsSvc.getById(manifest.id))).id).toBe(
+      expect((await asTenant(tenantId, () => manifestsSvc.getById(manifest.id, ctx))).id).toBe(
         manifest.id,
       );
-      expect((await asTenant(tenantId, () => manifestsSvc.getByCode(manifest.code))).id).toBe(
+      expect((await asTenant(tenantId, () => manifestsSvc.getByCode(manifest.code, ctx))).id).toBe(
         manifest.id,
       );
     });
@@ -1702,16 +1743,16 @@ describe("custody", () => {
     it("throws NotFoundError for unknown ids and codes", async () => {
       const tenantId = await seedTenant("cu-read-miss");
       await expect(
-        asTenant(tenantId, () => manifestsSvc.getById(randomUUID())),
+        asTenant(tenantId, () => manifestsSvc.getById(randomUUID(), ctx)),
       ).rejects.toBeInstanceOf(NotFoundError);
       await expect(
-        asTenant(tenantId, () => manifestsSvc.getByCode("MF-NOPE-20260101-001")),
+        asTenant(tenantId, () => manifestsSvc.getByCode("MF-NOPE-20260101-001", ctx)),
       ).rejects.toBeInstanceOf(NotFoundError);
       await expect(
-        asTenant(tenantId, () => manifestsSvc.getItems(randomUUID())),
+        asTenant(tenantId, () => manifestsSvc.getItems(randomUUID(), ctx)),
       ).rejects.toBeInstanceOf(NotFoundError);
       await expect(
-        asTenant(tenantId, () => manifestsSvc.getDiscrepancies(randomUUID())),
+        asTenant(tenantId, () => manifestsSvc.getDiscrepancies(randomUUID(), ctx)),
       ).rejects.toBeInstanceOf(NotFoundError);
     });
 
@@ -1732,22 +1773,24 @@ describe("custody", () => {
         manifestsSvc.open({ idempotencyKey: randomUUID(), type: "TRANSFER", fromHubId: b.id }, ctx),
       );
 
-      const page1 = await asTenant(tenantId, () => manifestsSvc.list({ limit: 2 }));
+      const page1 = await asTenant(tenantId, () => manifestsSvc.list({ limit: 2 }, ctx));
       expect(page1.items).toHaveLength(2);
       expect(page1.nextCursor).not.toBeNull();
 
       const page2 = await asTenant(tenantId, () =>
-        manifestsSvc.list({ limit: 2, cursor: page1.nextCursor ?? "" }),
+        manifestsSvc.list({ limit: 2, cursor: page1.nextCursor ?? "" }, ctx),
       );
       expect(page2.items).toHaveLength(2);
 
-      const linehauls = await asTenant(tenantId, () => manifestsSvc.list({ type: "LINEHAUL" }));
+      const linehauls = await asTenant(tenantId, () =>
+        manifestsSvc.list({ type: "LINEHAUL" }, ctx),
+      );
       expect(linehauls.items).toHaveLength(3);
 
-      const fromB = await asTenant(tenantId, () => manifestsSvc.list({ fromHubId: b.id }));
+      const fromB = await asTenant(tenantId, () => manifestsSvc.list({ fromHubId: b.id }, ctx));
       expect(fromB.items).toHaveLength(1);
 
-      const open = await asTenant(tenantId, () => manifestsSvc.list({ status: "OPEN" }));
+      const open = await asTenant(tenantId, () => manifestsSvc.list({ status: "OPEN" }, ctx));
       expect(open.items).toHaveLength(4);
     });
   });
@@ -1768,13 +1811,13 @@ describe("custody", () => {
       );
 
       await expect(
-        asTenant(tenantB, () => manifestsSvc.getById(manifest.id)),
+        asTenant(tenantB, () => manifestsSvc.getById(manifest.id, ctx)),
       ).rejects.toBeInstanceOf(NotFoundError);
       await expect(
-        asTenant(tenantB, () => manifestsSvc.getByCode(manifest.code)),
+        asTenant(tenantB, () => manifestsSvc.getByCode(manifest.code, ctx)),
       ).rejects.toBeInstanceOf(NotFoundError);
       await expect(
-        asTenant(tenantB, () => manifestsSvc.getItems(manifest.id)),
+        asTenant(tenantB, () => manifestsSvc.getItems(manifest.id, ctx)),
       ).rejects.toBeInstanceOf(NotFoundError);
     });
 
@@ -1790,14 +1833,18 @@ describe("custody", () => {
           ctx,
         ),
       );
-      const theirParcel = await seedShipment(tenantB, merchantB);
+      const theirParcel = await seedShipment(tenantB, merchantB, inHub(from));
 
       await expect(
         asTenant(tenantB, () =>
-          manifestsSvc.addItem(manifest.id, {
-            idempotencyKey: randomUUID(),
-            shipmentId: theirParcel.id,
-          }),
+          manifestsSvc.addItem(
+            manifest.id,
+            {
+              idempotencyKey: randomUUID(),
+              shipmentId: theirParcel.id,
+            },
+            ctx,
+          ),
         ),
       ).rejects.toBeInstanceOf(NotFoundError);
     });
@@ -1841,8 +1888,8 @@ describe("custody", () => {
         ),
       );
 
-      expect((await asTenant(tenantA, () => manifestsSvc.list({}))).items).toHaveLength(1);
-      expect((await asTenant(tenantB, () => manifestsSvc.list({}))).items).toHaveLength(1);
+      expect((await asTenant(tenantA, () => manifestsSvc.list({}, ctx))).items).toHaveLength(1);
+      expect((await asTenant(tenantB, () => manifestsSvc.list({}, ctx))).items).toHaveLength(1);
     });
   });
 });

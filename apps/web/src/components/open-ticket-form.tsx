@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { openTicket } from "@/lib/support-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -54,7 +56,11 @@ export function OpenTicketForm({
   return (
     <form action={action} className="space-y-4 rounded-xl border border-slate-200 bg-white p-4">
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={messages.merchants} name="merchantId" error={state.fieldErrors["merchantId"]}>
+        <Field
+          label={messages.merchants}
+          name="merchantId"
+          error={fieldErrorMessage(state.fieldErrors["merchantId"], locale)}
+        >
           <select
             id="merchantId"
             name="merchantId"
@@ -73,7 +79,11 @@ export function OpenTicketForm({
           </select>
         </Field>
 
-        <Field label={messages.category} name="category" error={state.fieldErrors["category"]}>
+        <Field
+          label={messages.category}
+          name="category"
+          error={fieldErrorMessage(state.fieldErrors["category"], locale)}
+        >
           <select id="category" name="category" defaultValue="OTHER" className={INPUT_CLASS}>
             {CATEGORIES.map((category) => (
               <option key={category} value={category}>
@@ -84,11 +94,19 @@ export function OpenTicketForm({
         </Field>
       </div>
 
-      <Field label={messages.subject} name="subject" error={state.fieldErrors["subject"]}>
+      <Field
+        label={messages.subject}
+        name="subject"
+        error={fieldErrorMessage(state.fieldErrors["subject"], locale)}
+      >
         <input id="subject" name="subject" required maxLength={200} className={INPUT_CLASS} />
       </Field>
 
-      <Field label={messages.reply} name="body" error={state.fieldErrors["body"]}>
+      <Field
+        label={messages.reply}
+        name="body"
+        error={fieldErrorMessage(state.fieldErrors["body"], locale)}
+      >
         <textarea
           id="body"
           name="body"
@@ -110,11 +128,7 @@ export function OpenTicketForm({
         >
           {messages.cancel}
         </button>
-        {state.error === null || state.error === "validation" ? null : (
-          <p role="alert" className="text-sm font-medium text-red-700">
-            <span className="ltr-isolate font-mono">{state.error}</span>
-          </p>
-        )}
+        <Refusal state={state} locale={locale} inputsExplain />
       </div>
     </form>
   );

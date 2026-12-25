@@ -1,21 +1,25 @@
+import { randomUUID } from "node:crypto";
+
 import Link from "next/link";
 
+import { ActionForm } from "@/components/action-form";
 import { AccountManagerForm } from "@/components/account-manager-form";
 import type { CommercialOption } from "@/components/account-manager-form";
 import { PickupAddressForm } from "@/components/pickup-address-form";
-import { PortalLoginForm } from "@/components/portal-login-form";
-import { RequestPickupForm } from "@/components/request-pickup-form";
+import { Remarks } from "@/components/remarks";
 import { timezone } from "@/lib/config";
+import { createPortalLogin } from "@/lib/merchant-actions";
+import { requestPickup } from "@/lib/pickup-actions";
+import { PICKUPS } from "@/lib/pickup-copy";
 import { nextWorkingWindow } from "@/lib/pickup-window";
-import { PageHeader, StatCard, StatusBadge } from "@/components/ui";
+import { BackLink, PageHeader, StatCard, StatusBadge } from "@/components/ui";
+import { translate } from "@/lib/copy";
 import { formatMoney, formatRate } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
 import { hasPermission, requireSession } from "@/lib/session";
-import { NotePanel } from "@/components/note-panel";
-import { formatDateTime } from "@/lib/format";
-import { fetchCommercials, fetchMerchant, fetchMerchantStats, fetchNotesFor } from "@/lib/queries";
+import { fetchCommercials, fetchMerchant, fetchMerchantStats, fetchWeekend } from "@/lib/queries";
 import type { MerchantDetail, MerchantStats } from "@/lib/queries";
 
 /**
@@ -37,24 +41,21 @@ export default async function MerchantDetailPage({
   const { locale: raw, id } = await params;
   const locale = toLocale(raw);
   const messages = MESSAGES[locale];
+  const pickup = translate(PICKUPS, locale);
   const query = await searchParams;
 
   const session = await requireSession(locale);
   const canAssign = hasPermission(session, P.MERCHANT_ASSIGN_MANAGER);
-  const canReadNotes = hasPermission(session, P.NOTE_READ);
-  const canWriteNotes = hasPermission(session, P.NOTE_MANAGE);
 
-  const [merchant, stats, commercials, notes] = await Promise.all([
+  const [merchant, stats, commercials, weekend] = await Promise.all([
     fetchMerchant(id),
     fetchMerchantStats(id),
     // Only an OWNER can reassign, so only an OWNER pays for the user lookup.
     canAssign ? fetchCommercials() : Promise.resolve({ data: [], cursor: null }),
-    // Likewise: a COMMERCIAL holds neither note permission, so their page makes
-    // one fewer request rather than fetching something they may not see.
-    canReadNotes ? fetchNotesFor("MERCHANT", id) : Promise.resolve([]),
+    fetchWeekend(),
   ]);
 
-  const defaultWindow = nextWorkingWindow(timezone());
+  const defaultWindow = nextWorkingWindow(timezone(), weekend);
 
   const options: CommercialOption[] = commercials.data.map((c) => ({
     id: c.id,
@@ -63,9 +64,7 @@ export default async function MerchantDetailPage({
 
   return (
     <div className="space-y-6">
-      <Link href={`/${locale}/merchants`} className="text-sm text-brand hover:underline">
-        ← {messages.merchants}
-      </Link>
+      <BackLink href={`/${locale}/merchants`} label={messages.merchants} />
 
       {query.created === "1" ? (
         <p className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900">
@@ -83,7 +82,7 @@ export default async function MerchantDetailPage({
               {messages.importShipments}
             </Link>
           ) : null}
-          <StatusBadge status={merchant.status} locale={locale} />
+          <StatusBadge kind="account" status={merchant.status} locale={locale} />
         </div>
       </PageHeader>
 
@@ -101,16 +100,52 @@ export default async function MerchantDetailPage({
       */}
       {hasPermission(session, P.PICKUP_CREATE) && merchant.defaultPickupAddressId !== null ? (
         <section className="space-y-3">
-          <h2 className="text-lg font-semibold">{messages.requestPickup}</h2>
-          <RequestPickupForm
-            merchantId={merchant.id}
-            pickupAddressId={merchant.defaultPickupAddressId}
-            contactName={merchant.contactName ?? merchant.name}
-            contactPhone={merchant.contactPhone ?? ""}
-            defaultFrom={defaultWindow.from}
-            defaultTo={defaultWindow.to}
-            locale={locale}
-          />
+          <h2 className="text-lg font-semibold">{pickup.request}</h2>
+          <div className="max-w-3xl">
+            <ActionForm
+              action={requestPickup}
+              locale={locale}
+              submit={pickup.request}
+              columns={2}
+              hidden={{
+                requestKey: randomUUID(),
+                merchantId: merchant.id,
+                pickupAddressId: merchant.defaultPickupAddressId,
+              }}
+              inputs={[
+                {
+                  name: "from",
+                  label: pickup.from,
+                  kind: "datetime-local",
+                  required: true,
+                  defaultValue: defaultWindow.from,
+                },
+                {
+                  name: "to",
+                  label: pickup.to,
+                  kind: "datetime-local",
+                  required: true,
+                  defaultValue: defaultWindow.to,
+                },
+                {
+                  name: "contactName",
+                  label: pickup.contactName,
+                  required: true,
+                  maxLength: 200,
+                  defaultValue: merchant.contactName ?? merchant.name,
+                },
+                {
+                  name: "contactPhone",
+                  label: pickup.contactPhone,
+                  kind: "tel",
+                  required: true,
+                  hint: messages.phoneHint,
+                  defaultValue: merchant.contactPhone ?? undefined,
+                },
+                { name: "notes", label: pickup.notes, kind: "textarea", maxLength: 2000 },
+              ]}
+            />
+          </div>
         </section>
       ) : null}
 
@@ -128,7 +163,30 @@ export default async function MerchantDetailPage({
       {hasPermission(session, P.MERCHANT_ONBOARD) ? (
         <section className="space-y-3">
           <h2 className="text-lg font-semibold">{messages.portalLogin}</h2>
-          <PortalLoginForm merchantId={merchant.id} locale={locale} />
+          <div className="max-w-xl">
+            <ActionForm
+              action={createPortalLogin}
+              locale={locale}
+              submit={messages.createPortalLogin}
+              hidden={{ merchantId: merchant.id }}
+              inputs={[
+                { name: "fullName", label: messages.fullName, required: true, maxLength: 200 },
+                {
+                  name: "email",
+                  label: messages.email,
+                  kind: "email",
+                  required: true,
+                  maxLength: 254,
+                },
+                {
+                  name: "phone",
+                  label: messages.phone,
+                  kind: "tel",
+                  hint: messages.phoneHint,
+                },
+              ]}
+            />
+          </div>
         </section>
       ) : null}
 
@@ -144,22 +202,7 @@ export default async function MerchantDetailPage({
         </section>
       ) : null}
 
-      {canReadNotes ? (
-        <NotePanel
-          locale={locale}
-          subjectType="MERCHANT"
-          subjectId={id}
-          canWrite={canWriteNotes}
-          notes={notes.map((note) => ({
-            id: note.id,
-            body: note.body,
-            authorName: note.authorName,
-            pinned: note.pinned,
-            resolvedAt: note.resolvedAt,
-            writtenAt: formatDateTime(note.createdAt, locale, timezone()),
-          }))}
-        />
-      ) : null}
+      <Remarks subjectType="MERCHANT" subjectId={id} session={session} locale={locale} />
     </div>
   );
 }
@@ -193,20 +236,19 @@ function Identity({ merchant, locale }: { merchant: MerchantDetail; locale: Loca
 
 function Performance({ stats, locale }: { stats: MerchantStats; locale: Locale }) {
   const messages = MESSAGES[locale];
-  // The API returns COD in minor units as a decimal STRING — a bigint that
-  // would lose precision as a JavaScript number. Parsed as BigInt, never Number.
-  const collected = BigInt(stats.deliveredCodMinor);
-
   return (
     <>
       <div className="grid gap-4 sm:grid-cols-2 lg:grid-cols-4">
         <StatCard label={messages.totalShipments} value={String(stats.totalShipments)} />
         <StatCard label={messages.deliveryRate} value={formatRate(stats.deliveryRate, locale)} />
-        <StatCard
-          label={messages.codCollected}
-          value={`${formatMoney(collected, stats.currencyExponent, locale)} ${stats.currency}`}
-          tone="money"
-        />
+        {stats.deliveredCodMinor === null ? null : (
+          <StatCard
+            label={messages.codCollected}
+            // A decimal string of minor units: BigInt, never Number, or it rounds.
+            value={`${formatMoney(BigInt(stats.deliveredCodMinor), stats.currencyExponent, locale)} ${stats.currency}`}
+            tone="money"
+          />
+        )}
         <StatCard label={messages.avgAttempts} value={stats.avgAttemptsPerDelivery.toFixed(2)} />
       </div>
 
@@ -214,7 +256,7 @@ function Performance({ stats, locale }: { stats: MerchantStats; locale: Locale }
         <ul className="flex flex-wrap gap-2">
           {stats.byStatus.map((s) => (
             <li key={s.status} className="flex items-center gap-2">
-              <StatusBadge status={s.status} locale={locale} />
+              <StatusBadge kind="shipment" status={s.status} locale={locale} />
               <span className="text-sm tabular-nums text-slate-600">{s.count}</span>
             </li>
           ))}

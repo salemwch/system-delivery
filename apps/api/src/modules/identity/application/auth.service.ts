@@ -72,6 +72,13 @@ export interface LoginRequest {
   readonly mfaCode?: string;
 }
 
+/**
+ * What a phone code opens, whatever else the person is. An OWNER who also drives
+ * needs their password and second factor to act as the OWNER: a code sent by SMS
+ * must never stand in for both.
+ */
+const OTP_ROLES: readonly Role[] = ["DRIVER"];
+
 /** Lockout policy: exponential backoff, capped. Permanent lockout is itself a DoS. */
 const MAX_FAILED_ATTEMPTS = 5;
 const LOCKOUT_BASE_SECONDS = 30;
@@ -384,7 +391,9 @@ export class AuthService {
         return { ok: false, reason: "ACCOUNT_DISABLED" };
       }
 
-      const roles = await this.rolesOf(tx, user.id);
+      const held = await this.rolesOf(tx, user.id);
+      const byPhone = stored.actorType === "driver";
+      const roles = byPhone ? held.filter((role) => OTP_ROLES.includes(role)) : held;
 
       await tx
         .update(refreshTokens)
@@ -394,7 +403,7 @@ export class AuthService {
       const principal: Principal = {
         userId: user.id,
         tenantId,
-        actorType: stored.actorType === "driver" ? "driver" : "user",
+        actorType: byPhone ? "driver" : "user",
         roles,
         permissions: permissionsForRoles(roles),
         hubScope: user.hubScope,
@@ -677,7 +686,16 @@ export class AuthService {
       .innerJoin(userRoles, eq(userRoles.userId, users.id))
       // Unique per tenant (`users_tenant_phone_uq`), and RLS supplies the
       // tenant, so at most one account matches.
-      .where(and(eq(users.phone, phone), eq(userRoles.role, "DRIVER")))
+      .where(
+        and(
+          eq(users.phone, phone),
+          eq(userRoles.role, "DRIVER"),
+          // Suspended or gone (docs/02 §3.3 rule 7). The driver record belongs
+          // to `fleet`, a layer above, so it is read as RLS-filtered SQL.
+          sql`not exists (select 1 from drivers d
+                          where d.user_id = ${users.id} and d.status <> 'ACTIVE')`,
+        ),
+      )
       .limit(1);
 
     const row = rows[0];
@@ -742,7 +760,7 @@ export class AuthService {
         return { ok: false, reason: "ACCOUNT_DISABLED" };
       }
 
-      const roles = await this.rolesOf(tx, user.id);
+      const roles = OTP_ROLES;
 
       await tx
         .update(users)

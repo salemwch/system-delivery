@@ -20,10 +20,13 @@ export interface DashboardStats {
   readonly deliveryRate: number;
   readonly codCollectedMinor: string;
   readonly codPendingMinor: string;
+  /** Collected from recipients and not paid to the merchant yet. */
+  readonly codOwedMinor: string;
+  readonly codSettledMinor: string;
   readonly currency: string;
 }
 
-export interface ShipmentSummary {
+interface ShipmentSummary {
   readonly id: string;
   readonly trackingNumber: string;
   readonly status: string;
@@ -38,9 +41,42 @@ export interface ShipmentSummary {
   readonly updatedAt: string;
 }
 
-export interface ShipmentPage {
-  readonly data: readonly ShipmentSummary[];
+export interface ShipmentDetail extends ShipmentSummary {
+  /** The page the recipient follows it on. Null while the courier has it switched off. */
+  readonly trackingUrl: string | null;
+}
+
+export interface Page<T> {
+  readonly data: readonly T[];
   readonly page: { readonly nextCursor: string | null; readonly hasMore: boolean };
+}
+
+export type ShipmentPage = Page<ShipmentSummary>;
+
+export interface Payment {
+  readonly id: string;
+  readonly code: string;
+  readonly status: string;
+  readonly periodFrom: string;
+  readonly periodTo: string;
+  readonly grossCodAmountMinor: string;
+  readonly deliveryFeesMinor: string;
+  readonly adjustmentsMinor: string;
+  readonly netPayableMinor: string;
+  readonly currency: string;
+  readonly currencyExponent: number;
+  readonly shipmentCount: number;
+  readonly paymentMethod: string | null;
+  readonly paymentReference: string | null;
+  readonly paidAt: string | null;
+}
+
+export interface PaymentLine {
+  readonly shipmentId: string;
+  readonly trackingNumber: string;
+  readonly amountMinor: string;
+  readonly collectedAt: string | null;
+  readonly recovered: boolean;
 }
 
 export interface ShipmentEvent {
@@ -51,13 +87,12 @@ export interface ShipmentEvent {
 }
 
 export interface AddressBookEntry {
-  readonly recipientName: string;
-  readonly recipientPhone: string;
-  readonly addressId: string;
-  readonly rawInput: string;
-  readonly city: string | null;
-  readonly shipmentCount: number;
-  readonly lastUsedAt: string;
+  readonly phone: string;
+  readonly fullName: string;
+  readonly lastDestination: { readonly street: string; readonly city: string | null } | null;
+  readonly totalShipments: number;
+  readonly returned: number;
+  readonly lastShipmentAt: string;
 }
 
 /**
@@ -92,12 +127,39 @@ export async function fetchShipments(params: {
   return apiFetch<ShipmentPage>(`/v1/shipments?${query.toString()}`);
 }
 
-export async function fetchShipment(id: string): Promise<ShipmentSummary> {
-  return apiFetch<ShipmentSummary>(`/v1/shipments/${encodeURIComponent(id)}`);
+export async function fetchShipment(id: string): Promise<ShipmentDetail> {
+  return apiFetch<ShipmentDetail>(`/v1/shipments/${encodeURIComponent(id)}`);
 }
 
 export async function fetchShipmentEvents(id: string): Promise<readonly ShipmentEvent[]> {
   return apiFetch<readonly ShipmentEvent[]>(`/v1/shipments/${encodeURIComponent(id)}/events`);
+}
+
+/**
+ * The courier's payments to this merchant (RLS narrows them, invariant I24).
+ *
+ * Asked for one status at a time. A DRAFT is never requested: the courier is
+ * still preparing it and may change or cancel it.
+ */
+export async function fetchPayments(
+  status: "APPROVED" | "PAID",
+  cursor?: string,
+): Promise<Page<Payment>> {
+  const query = new URLSearchParams({ status, limit: "20" });
+  if (cursor !== undefined && cursor !== "") query.set("cursor", cursor);
+  return apiFetch<Page<Payment>>(`/v1/finance/settlements?${query.toString()}`);
+}
+
+export async function fetchPayment(id: string): Promise<Payment> {
+  return apiFetch<Payment>(`/v1/finance/settlements/${encodeURIComponent(id)}`);
+}
+
+export async function fetchPaymentLines(id: string, cursor?: string): Promise<Page<PaymentLine>> {
+  const query = new URLSearchParams({ limit: "50" });
+  if (cursor !== undefined && cursor !== "") query.set("cursor", cursor);
+  return apiFetch<Page<PaymentLine>>(
+    `/v1/finance/settlements/${encodeURIComponent(id)}/shipments?${query.toString()}`,
+  );
 }
 
 /**

@@ -1,5 +1,6 @@
 import { z } from "zod";
 
+import { queryFlag } from "../../../shared/http/index.js";
 import {
   COMPLAINT_RAISERS,
   COMPLAINT_SEVERITIES,
@@ -109,6 +110,7 @@ export const assignComplaintSchema = z.strictObject({
 
 export const commentComplaintSchema = z.strictObject({
   note: nonEmpty("note", 2000),
+  idempotencyKey: z.uuid(),
 });
 
 export const listComplaintsQuerySchema = z.strictObject({
@@ -119,7 +121,7 @@ export const listComplaintsQuerySchema = z.strictObject({
   merchantId: z.uuid().optional(),
   assignedToUserId: z.uuid().optional(),
   /** Only complaints past their SLA. The dashboard's default filter. */
-  overdueOnly: z.coerce.boolean().optional(),
+  overdueOnly: queryFlag.optional(),
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.uuid().optional(),
 });

@@ -6,7 +6,7 @@ import {
   IssueInvoiceButton,
   MarkPaidButton,
 } from "@/components/invoice-commands";
-import { DataTable, PageHeader, StatusBadge } from "@/components/ui";
+import { BackLink, DataTable, PageHeader, StatusBadge } from "@/components/ui";
 import { timezone } from "@/lib/config";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
@@ -46,15 +46,11 @@ export default async function InvoiceDetailPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4">
-        <Link href={base} className="text-sm text-brand hover:underline">
-          ← {messages.invoices}
-        </Link>
-      </div>
+      <BackLink href={base} label={messages.invoices} />
 
       <PageHeader title={title}>
         <div className="flex items-center gap-3">
-          <StatusBadge status={invoice.status} locale={locale} />
+          <StatusBadge kind="invoice" status={invoice.status} locale={locale} />
           {/*
             The printable document, served by the API as HTML the browser turns
             into a PDF. `target="_blank"` because it replaces the whole page —

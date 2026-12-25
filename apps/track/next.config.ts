@@ -1,3 +1,5 @@
+import path from "node:path";
+
 import type { NextConfig } from "next";
 
 /**
@@ -13,6 +15,13 @@ const config: NextConfig = {
   reactStrictMode: true,
   // The version is a free disclosure to anyone fingerprinting the deployment.
   poweredByHeader: false,
+  // The repository has its own CLAUDE.md; `next dev` would write a second one here.
+  agentRules: false,
+  // The image ships only the files the server really loads. Not on Windows, where
+  // making the links this needs takes administrator rights; images are built on
+  // Linux.
+  ...(process.platform === "win32" ? {} : { output: "standalone" as const }),
+  outputFileTracingRoot: path.join(import.meta.dirname, "../.."),
 
   /**
    * ⚠️ Content-Security-Policy is NOT here — `src/proxy.ts` builds it per

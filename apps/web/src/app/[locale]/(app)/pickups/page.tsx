@@ -1,164 +1,123 @@
 import Link from "next/link";
+import { notFound } from "next/navigation";
 
-import { AcceptPickupButton } from "@/components/accept-pickup-button";
-import { ClaimPickupButton } from "@/components/claim-pickup-button";
-import { DataTable, PageHeader, StatusBadge } from "@/components/ui";
+import {
+  DataTable,
+  EmptyState,
+  FilterSelect,
+  LINK_BUTTON_CLASS,
+  NextPage,
+  PageHeader,
+  StatusBadge,
+} from "@/components/ui";
+import { timezone } from "@/lib/config";
+import { translate } from "@/lib/copy";
+import { filled } from "@/lib/form-data";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
-import { timezone } from "@/lib/config";
+import { optionsOf } from "@/lib/labels";
 import { P } from "@/lib/permissions";
+import { PICKUPS } from "@/lib/pickup-copy";
+import { fetchPickups } from "@/lib/pickup-queries";
 import { hasPermission, requireSession } from "@/lib/session";
-import { fetchPickups } from "@/lib/queries";
 
 /**
- * Collection runs.
+ * Collections, newest first.
  *
- * A COMMERCIAL sees only their own portfolio's runs — RLS narrows
- * `pickup_requests` by `merchants.account_manager_id` (invariant I25), so this
- * page carries no portfolio filter of its own.
- *
- * The Claim column appears only for a caller holding `pickup:claim`, and only
- * on ACCEPTED rows: `ACCEPTED → ASSIGNED` is the sole transition into an
- * assigned run, so a button on any other status would be an offer the API
- * would refuse.
+ * A COMMERCIAL sees only their own portfolio's: the database narrows them
+ * (invariant I25), so this page carries no portfolio filter of its own.
  */
 export default async function PickupsPage({
   params,
   searchParams,
 }: {
   params: Promise<{ locale: string }>;
-  searchParams: Promise<{ cursor?: string; created?: string }>;
+  searchParams: Promise<{ cursor?: string; status?: string }>;
 }) {
   const { locale: raw } = await params;
   const locale = toLocale(raw);
+  const t = translate(PICKUPS, locale);
   const messages = MESSAGES[locale];
   const tz = timezone();
+  const session = await requireSession(locale);
+  if (!hasPermission(session, P.PICKUP_READ)) {
+    notFound();
+  }
   const query = await searchParams;
-
-  const [session, result] = await Promise.all([requireSession(locale), fetchPickups(query.cursor)]);
-  const canClaim = hasPermission(session, P.PICKUP_CLAIM);
-  const canAccept = hasPermission(session, P.PICKUP_ACCEPT);
+  const base = `/${locale}/pickups`;
+  const filters = filled("status", query.status);
+  const pickups = await fetchPickups(query.cursor, filters);
 
   return (
     <div className="space-y-4">
       <PageHeader title={messages.pickups} />
 
-      {/* The request lands as REQUESTED and cannot be claimed until accepted,
-          so the banner says what to do next rather than just "done". */}
-      {query.created === undefined ? null : (
-        <p className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900">
-          {messages.pickupCreated}
-        </p>
+      <form className="flex max-w-md items-end gap-3">
+        <FilterSelect
+          name="status"
+          label={messages.status}
+          all={t.allStatuses}
+          value={query.status}
+          options={optionsOf("pickup", locale)}
+        />
+        <button type="submit" className={LINK_BUTTON_CLASS}>
+          {t.show}
+        </button>
+      </form>
+
+      {pickups.data.length === 0 ? (
+        <EmptyState>{t.empty}</EmptyState>
+      ) : (
+        <DataTable
+          headers={[
+            t.code,
+            messages.status,
+            t.merchant,
+            t.window,
+            t.collector,
+            t.parcels,
+            t.contact,
+          ]}
+        >
+          {pickups.data.map((pickup) => (
+            <tr key={pickup.id} className="hover:bg-slate-50">
+              <td className="px-4 py-3">
+                <Link
+                  href={`${base}/${pickup.id}`}
+                  className="ltr-isolate font-mono text-sm text-brand hover:underline"
+                >
+                  {pickup.code}
+                </Link>
+              </td>
+              <td className="px-4 py-3">
+                <StatusBadge kind="pickup" status={pickup.status} locale={locale} />
+              </td>
+              <td className="px-4 py-3 text-sm">
+                <bdi>{pickup.merchantName ?? "—"}</bdi>
+              </td>
+              <td className="px-4 py-3 text-sm text-slate-600">
+                {formatDateTime(pickup.requestedWindowFrom, locale, tz)}
+              </td>
+              <td className="px-4 py-3 text-sm">
+                {pickup.assignedDriverId === session.userId ? (
+                  <span className="font-medium text-emerald-700">{t.you}</span>
+                ) : (
+                  <bdi>{pickup.collectorName ?? "—"}</bdi>
+                )}
+              </td>
+              <td className="px-4 py-3 text-sm tabular-nums">
+                {pickup.actualParcelCount ?? pickup.estimatedParcelCount}
+              </td>
+              <td className="px-4 py-3 text-sm">
+                <bdi>{pickup.contactName}</bdi>{" "}
+                <span className="ltr-isolate text-slate-500">{pickup.contactPhone}</span>
+              </td>
+            </tr>
+          ))}
+        </DataTable>
       )}
 
-      <DataTable
-        headers={[
-          messages.reference,
-          messages.merchants,
-          messages.contact,
-          messages.status,
-          messages.parcels,
-          messages.pickupWindow,
-          ...(canClaim || canAccept ? [messages.actions] : []),
-        ]}
-      >
-        {result.data.map((p) => (
-          <tr key={p.id} className="hover:bg-slate-50">
-            <td className="px-4 py-3">
-              <span className="ltr-isolate font-mono text-sm">{p.code}</span>
-            </td>
-            <td className="px-4 py-3 text-sm">
-              {p.merchantName === null ? (
-                <span className="text-slate-400">—</span>
-              ) : (
-                <Link
-                  href={`/${locale}/merchants/${p.merchantId}`}
-                  className="font-medium text-brand hover:underline"
-                >
-                  {p.merchantName}
-                </Link>
-              )}
-            </td>
-            <td className="px-4 py-3 text-sm">
-              <span className="font-medium">{p.contactName}</span>
-              <span className="ms-2 ltr-isolate text-slate-500">{p.contactPhone}</span>
-            </td>
-            <td className="px-4 py-3">
-              <StatusBadge status={p.status} locale={locale} />
-            </td>
-            <td className="px-4 py-3 text-sm tabular-nums">
-              {/* Estimated until the run is scanned, then what was actually
-                  collected — the variance is the whole point of the column. */}
-              {p.actualParcelCount ?? p.estimatedParcelCount}
-            </td>
-            <td className="px-4 py-3 text-sm text-slate-500">
-              {formatDateTime(p.requestedWindowFrom, locale, tz)}
-            </td>
-            {canClaim || canAccept ? (
-              <td className="px-4 py-3">
-                <ClaimCell
-                  pickupId={p.id}
-                  status={p.status}
-                  assignedTo={p.assignedDriverId}
-                  currentUserId={session.userId}
-                  canAccept={canAccept}
-                  locale={locale}
-                />
-              </td>
-            ) : null}
-          </tr>
-        ))}
-      </DataTable>
-
-      {result.cursor !== null ? (
-        <div className="flex justify-center">
-          <Link
-            href={`/${locale}/pickups?cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {locale === "ar" ? "المزيد" : locale === "fr" ? "Voir plus" : "Load more"}
-          </Link>
-        </div>
-      ) : null}
+      <NextPage cursor={pickups.cursor} base={base} query={filters} locale={locale} />
     </div>
   );
-}
-
-/**
- * One of three things: the claim button, a note that it is already yours, or
- * nothing at all.
- *
- * Kept out of the row body so the three cases are visible together — the
- * failure mode this guards against is offering "claim" on a run somebody else
- * is already driving to.
- */
-function ClaimCell({
-  pickupId,
-  status,
-  assignedTo,
-  currentUserId,
-  canAccept,
-  locale,
-}: {
-  pickupId: string;
-  status: string;
-  assignedTo: string | null;
-  currentUserId: string;
-  canAccept: boolean;
-  locale: ReturnType<typeof toLocale>;
-}) {
-  // REQUESTED → ACCEPTED → ASSIGNED. Each button appears on exactly the status
-  // its transition starts from; anywhere else the API would refuse it.
-  if (status === "REQUESTED") {
-    return canAccept ? <AcceptPickupButton pickupId={pickupId} locale={locale} /> : null;
-  }
-  if (status === "ACCEPTED") {
-    return <ClaimPickupButton pickupId={pickupId} locale={locale} />;
-  }
-  if (assignedTo === currentUserId) {
-    return (
-      <span className="text-xs font-medium text-emerald-700">{MESSAGES[locale].assignedToYou}</span>
-    );
-  }
-  return <span className="text-slate-400">—</span>;
 }

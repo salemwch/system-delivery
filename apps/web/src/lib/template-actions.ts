@@ -6,7 +6,7 @@ import { z } from "zod";
 import { ApiError, apiFetch } from "./api";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
-import { toLocale } from "./i18n";
+import { LOCALES, toLocale } from "./i18n";
 
 /**
  * Editing the copy every customer of the tenant reads.
@@ -16,7 +16,6 @@ import { toLocale } from "./i18n";
  * dispatcher-level authority.
  */
 
-const LOCALES = ["ar", "fr", "en"] as const;
 const CHANNELS = ["SMS", "PUSH", "EMAIL"] as const;
 
 const templateSchema = z.object({

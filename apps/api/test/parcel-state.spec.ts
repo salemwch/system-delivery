@@ -11,6 +11,7 @@ import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure
 import {
   AuditService,
   OperatingConfigService,
+  TenantService,
   OutboxService,
 } from "../src/modules/platform/index.js";
 import { ParcelStateService } from "../src/modules/shipment/application/parcel-state.service.js";
@@ -24,6 +25,7 @@ import { TenantContext, asTenantId } from "../src/shared/database/tenant-context
 import { ValidationError } from "../src/shared/errors/index.js";
 import { createTenant, createTestDatabase, deleteTenants } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * État Colis (Entreprise) — every merchant's parcels, by status, over a period.
@@ -135,7 +137,7 @@ describe("parcel state report", () => {
               coordinates: { lat: 36.8, lng: 10.18 },
             },
             recipientName: "Sonia Gharbi",
-            recipientPhone: `+2162098${Math.floor(1000 + Math.random() * 8999)}`,
+            recipientPhone: nextPhone(),
             destination: {
               rawInput: "Rue de la Liberté, Ariana",
               countryCode: "TN",
@@ -168,12 +170,17 @@ describe("parcel state report", () => {
         new ShipmentEventService(outbox),
         outbox,
         merchants,
-        new RecipientService(db),
+        new RecipientService(db, new AuditService(db)),
         addresses,
         new OperatingConfigService(db),
         new AuditService(db),
       );
-      parcelState = new ParcelStateService(db, merchants, new CurrencyService(db));
+      parcelState = new ParcelStateService(
+        db,
+        merchants,
+        new CurrencyService(db),
+        new TenantService(db, outbox, new OperatingConfigService(db), audit),
+      );
     }, 240_000);
 
     afterAll(async () => {
@@ -321,7 +328,7 @@ describe("parcel state report", () => {
     it("exports the same numbers as the screen, with money as decimals", async () => {
       await seedShipment(tenantId, alpha, { codAmountMinor: 45_000 });
 
-      const csv = await asStaff(tenantId, () => parcelState.csv(period()));
+      const csv = await asStaff(tenantId, () => parcelState.csv(period(), true));
 
       expect(csv).toContain("merchant_id,merchant,period_from");
       expect(csv).toContain("Alpha");
@@ -331,11 +338,21 @@ describe("parcel state report", () => {
       expect(csv).not.toContain(",45000,");
     });
 
+    it("leaves the amounts out of a file for somebody who may not read them", async () => {
+      await seedShipment(tenantId, alpha, { codAmountMinor: 45_000 });
+
+      const csv = await asStaff(tenantId, () => parcelState.csv(period(), false));
+
+      expect(csv).toContain("Alpha");
+      expect(csv).not.toContain("cod_");
+      expect(csv).not.toContain("45.000");
+    });
+
     it("⚠️ neutralises a malicious merchant name in the exported file", async () => {
       const evil = await seedMerchant(tenantId, '=HYPERLINK("https://evil.tn")');
       await seedShipment(tenantId, evil);
 
-      const csv = await asStaff(tenantId, () => parcelState.csv(period()));
+      const csv = await asStaff(tenantId, () => parcelState.csv(period(), true));
 
       // The apostrophe is what stops Excel evaluating it. Quoting alone does
       // not: Excel strips the quotes and then evaluates what is inside.

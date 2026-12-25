@@ -1,0 +1,66 @@
+#cloud-config
+# First boot of a droplet: Docker, one unprivileged account for releases, and
+# security updates. No secret belongs here: user data can be read back from
+# inside the machine. Settings arrive with a release.
+
+package_update: true
+package_upgrade: true
+packages: [ca-certificates, curl, unattended-upgrades]
+
+users:
+  - name: deploy
+    # May talk to Docker, which is as good as root. Hence keys only, and the
+    # firewall opens SSH for the length of a release and no longer.
+    shell: /bin/bash
+    lock_passwd: true
+    ssh_authorized_keys: ${jsonencode(deploy_ssh_public_keys)}
+
+write_files:
+  - path: /etc/ssh/sshd_config.d/00-delivery.conf
+    content: |
+      PermitRootLogin no
+      PasswordAuthentication no
+      KbdInteractiveAuthentication no
+      AllowUsers deploy
+  - path: /etc/docker/daemon.json
+    content: |
+      {
+        "live-restore": true,
+        "log-driver": "json-file",
+        "log-opts": { "max-size": "20m", "max-file": "5" }
+      }
+  - path: /etc/apt/apt.conf.d/52-delivery-upgrades
+    content: |
+      Unattended-Upgrade::Automatic-Reboot "true";
+      Unattended-Upgrade::Automatic-Reboot-Time "${reboot_time}";
+  - path: /usr/local/sbin/install-docker
+    permissions: "0700"
+    content: |
+      #!/bin/bash
+      # https://docs.docker.com/engine/install/ubuntu/, at pinned versions.
+      set -euo pipefail
+      install -m 0755 -d /etc/apt/keyrings
+      curl -fsSL https://download.docker.com/linux/ubuntu/gpg -o /etc/apt/keyrings/docker.asc
+      chmod a+r /etc/apt/keyrings/docker.asc
+      gpg --show-keys --with-colons /etc/apt/keyrings/docker.asc |
+        grep -q '^fpr:.*:9DC858229FC7DD38854AE2D88D81803C0EBFCD88:$'
+      cat >/etc/apt/sources.list.d/docker.sources <<'SOURCES'
+      Types: deb
+      URIs: https://download.docker.com/linux/ubuntu
+      Suites: noble
+      Components: stable
+      Signed-By: /etc/apt/keyrings/docker.asc
+      SOURCES
+      apt-get update
+      DEBIAN_FRONTEND=noninteractive apt-get install -y \
+        docker-ce=${docker_version} docker-ce-cli=${docker_version} \
+        containerd.io=${containerd_version} \
+        docker-compose-plugin=${compose_version}
+      apt-mark hold docker-ce docker-ce-cli containerd.io docker-compose-plugin
+
+runcmd:
+  - systemctl restart ssh
+  - /usr/local/sbin/install-docker
+  - usermod -aG docker deploy
+  - install -d -o deploy -g deploy -m 0700 /etc/delivery
+  - install -d -o deploy -g deploy -m 0750 /opt/delivery

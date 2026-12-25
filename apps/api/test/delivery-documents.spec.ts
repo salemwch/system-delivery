@@ -142,7 +142,7 @@ describe("delivery documents", () => {
       new AuditService(db),
       new AddressService(db, new ManualGeocodingProvider()),
     );
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const events = new ShipmentEventService(outbox);
     const operatingConfig = new OperatingConfigService(db);
     shipments = new ShipmentService(
@@ -180,7 +180,7 @@ describe("delivery documents", () => {
       // ⚠️ 45500 minor units of TND is 45.500, not 455.00 and not 45.50. This is
       // the number a driver collects cash against, and the reason the currency
       // exponent is read from the `currencies` table rather than hardcoded.
-      expect(doc.html).toContain("45.500");
+      expect(doc.html).toContain("45,500");
       expect(doc.html).not.toContain("455.00");
       expect(doc.html).toContain("TND");
     });

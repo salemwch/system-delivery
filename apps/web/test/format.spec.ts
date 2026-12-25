@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 
-import { formatDateTime, formatMoney, formatRate } from "../src/lib/format";
+import { offlineSeconds } from "../src/lib/dates";
+import { formatDateTime, formatDuration, formatMoney, formatRate } from "../src/lib/format";
 
 describe("formatMoney", () => {
   it("formats TND (exponent 3)", () => {
@@ -66,5 +67,23 @@ describe("formatDateTime", () => {
     const iso = "2026-08-01T12:00:00Z";
     const result = formatDateTime(iso, "ar", "Africa/Tunis");
     expect(result).toMatch(/\d/u);
+  });
+});
+
+describe("formatDuration", () => {
+  it("reads as people say it, under an hour and over", () => {
+    expect(formatDuration(1_500)).toBe("25 min");
+    expect(formatDuration(3_600)).toBe("1 h 00");
+    expect(formatDuration(21_840)).toBe("6 h 04");
+    expect(formatDuration(null)).toBe("—");
+  });
+});
+
+describe("offlineSeconds", () => {
+  it("counts only a delay worth telling", () => {
+    expect(offlineSeconds("2026-12-25T10:00:00Z", "2026-12-25T10:25:00Z")).toBe(1_500);
+    expect(offlineSeconds("2026-12-25T10:00:00Z", "2026-12-25T10:00:30Z")).toBeNull();
+    // A phone whose clock runs ahead is not offline.
+    expect(offlineSeconds("2026-12-25T10:05:00Z", "2026-12-25T10:00:00Z")).toBeNull();
   });
 });

@@ -60,7 +60,8 @@ describe("promised window", () => {
   it("renders a range in the courier's own zone", () => {
     // 13:10 UTC is 14:10 in Tunis. Rendered in the SERVER's zone this would show
     // 13:10 to a recipient whose driver arrives at 14:10.
-    expect(formatWindow(from, to, "fr", "Africa/Tunis")).toBe("14:10 – 14:40");
+    // `\s`: French sets a thin space on each side of the dash.
+    expect(formatWindow(from, to, "fr", "Africa/Tunis")).toMatch(/^30 juil\., 14:10\s–\s14:40$/u);
   });
 
   it("returns null when there is no promise, rather than an empty range", () => {
@@ -69,13 +70,16 @@ describe("promised window", () => {
     expect(formatWindow(null, null, "fr", "Africa/Tunis")).toBeNull();
   });
 
-  it("renders a single time when only the end is known", () => {
-    expect(formatWindow(null, to, "fr", "Africa/Tunis")).toBe("14:40");
+  it("names the day of a deadline, in every language", () => {
+    // A bare "14:40" reads as this afternoon.
+    expect(formatWindow(null, to, "fr", "Africa/Tunis")).toBe("Avant le 30 juil., 14:40");
+    expect(formatWindow(null, to, "ar", "Africa/Tunis")).toBe("قبل 30 جويلية، 14:40");
+    expect(formatWindow(null, to, "en", "Africa/Tunis")).toBe("Before 30 Jul, 14:40");
   });
 
   it("uses Latin digits even in Arabic", () => {
     // A time read back to a call centre must not be in Eastern-Arabic numerals.
-    expect(formatWindow(from, to, "ar", "Africa/Tunis")).toMatch(/^\d{2}:\d{2}/u);
+    expect(formatWindow(from, to, "ar", "Africa/Tunis")).toContain("14:10");
   });
 });
 

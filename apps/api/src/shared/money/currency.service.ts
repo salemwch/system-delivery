@@ -3,7 +3,7 @@ import { Injectable } from "@nestjs/common";
 import { DatabaseService } from "../database/index.js";
 import { NotFoundError } from "../errors/index.js";
 import { currencies } from "./currency.schema.js";
-import { formatMinorUnits, parseMinorUnits } from "./money.js";
+import { parseMinorUnits } from "./money.js";
 
 /**
  * Reads the ISO 4217 minor-unit exponent from the `currencies` table and does the
@@ -39,11 +39,6 @@ export class CurrencyService {
       throw new NotFoundError(`Currency ${code}`);
     }
     return exponent;
-  }
-
-  /** Stored integer → decimal string, e.g. (12500n, "TND") → "12.500". */
-  async toDecimal(amountMinor: bigint, code: string): Promise<string> {
-    return formatMinorUnits(amountMinor, await this.exponentOf(code));
   }
 
   /** Decimal string → stored integer, e.g. ("12.5", "TND") → 12500n. */

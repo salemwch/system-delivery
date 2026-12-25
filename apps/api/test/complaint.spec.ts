@@ -8,6 +8,7 @@ import { AddressService } from "../src/modules/directory/application/address.ser
 import { MerchantService } from "../src/modules/directory/application/merchant.service.js";
 import { RecipientService } from "../src/modules/directory/application/recipient.service.js";
 import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
+import { CodCollectionService } from "../src/modules/finance/application/cod-collection.service.js";
 import { LedgerService } from "../src/modules/finance/application/ledger.service.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
@@ -22,8 +23,10 @@ import {
   createTestDatabase,
   deleteTenants,
   withTenantContext,
+  seedStaffUser,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * Complaints / réclamations (docs/02-domain-model.md §3.20).
@@ -41,6 +44,7 @@ describe("complaints", () => {
   let shipments: ShipmentService;
   let merchants: MerchantService;
   let ledger: LedgerService;
+  let collections: CodCollectionService;
   let createdTenants: string[] = [];
 
   const STAFF = randomUUID();
@@ -83,7 +87,7 @@ describe("complaints", () => {
       (tx) => tx<{ id: string }[]>`
         insert into drivers (tenant_id, employee_code, full_name, phone, status, employment_type)
         values (${tenantId}, ${`D-${randomUUID().slice(0, 6)}`}, 'Test Driver',
-                ${`+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`},
+                ${nextPhone()},
                 'ACTIVE', 'EMPLOYEE')
         returning id
       `,
@@ -122,39 +126,26 @@ describe("complaints", () => {
     return created.id;
   }
 
-  /** Posts the COD_COLLECTED transaction a delivery would produce. */
+  /** Records the collection a delivery would produce, and its ledger posting. */
   async function collectCod(
     tenantId: string,
     shipmentId: string,
     merchantId: string,
     amountMinor: bigint,
   ): Promise<void> {
-    const driverId = randomUUID();
-    await db.withTenant(async (tx) => {
-      await ledger.postTransaction(tx, {
-        tenantId,
-        entryType: "COD_COLLECTED",
-        currency: "TND",
-        shipmentId,
-        description: "COD collected on delivery",
-        lines: [
-          {
-            account: { ownerType: "DRIVER", ownerId: driverId, accountType: "DRIVER_CASH" },
-            direction: "DEBIT",
-            amountMinor,
-          },
-          {
-            account: {
-              ownerType: "MERCHANT",
-              ownerId: merchantId,
-              accountType: "MERCHANT_PAYABLE",
-            },
-            direction: "CREDIT",
-            amountMinor,
-          },
-        ],
-      });
-    }, asTenantId(tenantId));
+    await db.withTenant(
+      (tx) =>
+        collections.record(tx, {
+          tenantId,
+          shipmentId,
+          driverId: randomUUID(),
+          merchantId,
+          amountMinor,
+          currency: "TND",
+          collectedAt: new Date(),
+        }),
+      asTenantId(tenantId),
+    );
   }
 
   async function raise(
@@ -185,7 +176,7 @@ describe("complaints", () => {
       new AuditService(db),
       new AddressService(db, new ManualGeocodingProvider()),
     );
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const events = new ShipmentEventService(outbox);
     const operatingConfig = new OperatingConfigService(db);
     shipments = new ShipmentService(
@@ -199,7 +190,8 @@ describe("complaints", () => {
       new AuditService(db),
     );
     ledger = new LedgerService(db);
-    complaints = new ComplaintService(db, outbox, audit, ledger, shipments);
+    collections = new CodCollectionService(ledger);
+    complaints = new ComplaintService(db, outbox, audit, collections, shipments);
   }, 240_000);
 
   afterEach(async () => {
@@ -210,6 +202,18 @@ describe("complaints", () => {
   afterAll(async () => {
     await database.close();
   });
+
+  /** Someone with one role, for who may be handed a case. */
+  async function seedHandler(tenantId: string, role: string): Promise<string> {
+    const userId = await seedStaffUser(database.migrator, tenantId);
+    await withTenantContext(
+      database.migrator,
+      tenantId,
+      (tx) =>
+        tx`insert into user_roles (tenant_id, user_id, role) values (${tenantId}, ${userId}, ${role})`,
+    );
+    return userId;
+  }
 
   // ── Raising ────────────────────────────────────────────────────────────────
 
@@ -798,7 +802,9 @@ describe("complaints", () => {
 
       const detail = await asStaff(tenantId, () => complaints.getById(complaintId));
       const reversal = detail.activity.find((a) => a.kind === "REVERSAL_POSTED");
-      expect(reversal?.note).toContain("COD reversed");
+      expect(reversal).toBeDefined();
+      // The retry key is the request's, not something anybody said.
+      expect(detail.activity.filter((a) => a.kind === "COMMENT")).toEqual([]);
     });
 
     it("audits the reversal as a ledger adjustment", async () => {
@@ -884,7 +890,7 @@ describe("complaints", () => {
       expect(bySeverity.items).toHaveLength(1);
 
       // Nothing is overdue yet.
-      const overdue = await asStaff(tenantId, () => complaints.list({ overdueOnly: true }));
+      const overdue = await asStaff(tenantId, () => complaints.list({ overdueOnly: "true" }));
       expect(overdue.items).toHaveLength(0);
 
       await withTenantContext(
@@ -893,23 +899,52 @@ describe("complaints", () => {
         (tx) =>
           tx`update complaints set sla_due_at = now() - interval '1 hour' where id = ${late.id}`,
       );
-      const nowOverdue = await asStaff(tenantId, () => complaints.list({ overdueOnly: true }));
+      const nowOverdue = await asStaff(tenantId, () => complaints.list({ overdueOnly: "true" }));
       expect(nowOverdue.items.map((c) => c.id)).toEqual([late.id]);
+
+      // "false" is a non-empty string, and used to filter exactly as "true" did.
+      const all = await asStaff(tenantId, () => complaints.list({ overdueOnly: "false" }));
+      expect(all.items).toHaveLength(2);
     });
 
     it("assigns and records it", async () => {
       const tenantId = await seedTenant("cx");
       const merchantId = await seedMerchant(tenantId, "Boutique");
       const { id } = await raise(tenantId, { merchantId });
-      const assignee = randomUUID();
+      const assignee = await seedHandler(tenantId, "FINANCE");
 
       const assigned = await asStaff(tenantId, () =>
         complaints.assign(id, { assignedToUserId: assignee }),
       );
-      expect(assigned.assignedToUserId).toBe(assignee);
+      expect(assigned).toMatchObject({
+        assignedToUserId: assignee,
+        assignedToName: "Test Staff",
+        merchantName: "Boutique",
+      });
+      // The same click twice is one hand-over.
+      await asStaff(tenantId, () => complaints.assign(id, { assignedToUserId: assignee }));
 
       const detail = await asStaff(tenantId, () => complaints.getById(id));
-      expect(detail.activity.some((a) => a.kind === "ASSIGNED")).toBe(true);
+      expect(detail.activity.filter((a) => a.kind === "ASSIGNED")).toEqual([
+        expect.objectContaining({ assignedToName: "Test Staff", note: null }),
+      ]);
+    });
+
+    it("hands a case only to somebody who can close it", async () => {
+      const tenantId = await seedTenant("cx");
+      const merchantId = await seedMerchant(tenantId, "Boutique");
+      const { id } = await raise(tenantId, { merchantId });
+      const finance = await seedHandler(tenantId, "FINANCE");
+      const counter = await seedHandler(tenantId, "HUB_OPERATOR");
+
+      const handlers = await asStaff(tenantId, () => complaints.handlers());
+      expect(handlers.map((handler) => handler.id)).toEqual([finance]);
+
+      for (const nobody of [counter, randomUUID()]) {
+        await expect(
+          asStaff(tenantId, () => complaints.assign(id, { assignedToUserId: nobody })),
+        ).rejects.toMatchObject({ code: "COMPLAINT_ASSIGNEE_CANNOT_RESOLVE" });
+      }
     });
 
     it("refuses to reassign a closed complaint", async () => {
@@ -935,12 +970,15 @@ describe("complaints", () => {
       const merchantId = await seedMerchant(tenantId, "Boutique");
       const { id } = await raise(tenantId, { merchantId });
 
-      await asStaff(tenantId, () => complaints.comment(id, { note: "Called the buyer" }));
+      const comment = { note: "Called the buyer", idempotencyKey: randomUUID() };
+      await asStaff(tenantId, () => complaints.comment(id, comment));
+      await asStaff(tenantId, () => complaints.comment(id, comment));
 
       const detail = await asStaff(tenantId, () => complaints.getById(id));
-      expect(
-        detail.activity.some((a) => a.kind === "COMMENT" && a.note === "Called the buyer"),
-      ).toBe(true);
+      // Sent twice by a slow connection, said once.
+      expect(detail.activity.filter((a) => a.kind === "COMMENT").map((a) => a.note)).toEqual([
+        "Called the buyer",
+      ]);
       expect(detail.complaint.description).toBe("Parcel arrived crushed");
     });
 

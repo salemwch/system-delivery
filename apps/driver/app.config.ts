@@ -13,12 +13,14 @@ import type { ConfigContext, ExpoConfig } from "expo/config";
  * the two flags below. The permission strings are what Play review and the
  * driver read, so they say exactly when and why.
  */
+/** A build-time variable, or "" when unset. Expo types `process.env` as `any`. */
+function buildEnv(name: string): string {
+  const value: unknown = process.env[name];
+  return typeof value === "string" ? value : "";
+}
+
 /** Set per EAS environment (eas.json); the emulator's host loopback otherwise. */
-const configuredApiUrl: unknown = process.env["EXPO_PUBLIC_API_URL"];
-const apiUrl =
-  typeof configuredApiUrl === "string" && configuredApiUrl !== ""
-    ? configuredApiUrl
-    : "http://10.0.2.2:3000";
+const apiUrl = buildEnv("EXPO_PUBLIC_API_URL") || "http://10.0.2.2:3000";
 
 export default ({ config }: ConfigContext): ExpoConfig => ({
   ...config,
@@ -41,15 +43,15 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
     // REQUEST_IGNORE_BATTERY_OPTIMIZATIONS is deliberately NOT requested: Play
     // restricts it. The app opens the battery-optimisation settings list
     // instead (no permission needed) and the driver exempts it there.
-    permissions: [],
+    permissions: ["android.permission.RECEIVE_BOOT_COMPLETED"],
     // Defaults from Expo's template the app never needs. Every permission is a
     // question in Play review and a reason for a driver to distrust the app.
     blockedPermissions: [
-      "android.permission.RECORD_AUDIO",
       "android.permission.SYSTEM_ALERT_WINDOW",
       "android.permission.READ_EXTERNAL_STORAGE",
       "android.permission.WRITE_EXTERNAL_STORAGE",
     ],
+    googleServicesFile: "./google-services.json",
   },
   plugins: [
     "expo-router",
@@ -78,6 +80,14 @@ export default ({ config }: ConfigContext): ExpoConfig => ({
           "Your location is shared with dispatch only while your shift is open, so your route and arrivals can be tracked.",
       },
     ],
+    [
+      "expo-notifications",
+      {
+        color: "#1a73e8",
+        defaultChannel: "delivery",
+      },
+    ],
+    ["react-native-maps", { googleMapsApiKey: buildEnv("EXPO_PUBLIC_GOOGLE_MAPS_API_KEY") }],
   ],
   // Over-the-air updates are OFF until EAS Update and its signing are set up:
   // an unsigned update channel would be a way to ship code to every driver.

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
@@ -16,12 +17,6 @@ import { toLocale } from "./i18n";
  * that Tuesday's entry still says what it said on Tuesday, and an edit form
  * would quietly destroy that whatever the trigger does.
  */
-
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
-}
 
 const SUBJECT_TYPES = ["SHIPMENT", "MERCHANT", "DRIVER"] as const;
 

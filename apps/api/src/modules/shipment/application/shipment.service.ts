@@ -1,11 +1,13 @@
 import { Injectable } from "@nestjs/common";
-import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, like, lt, or, sql } from "drizzle-orm";
 
 import { AddressService, MerchantService, RecipientService } from "../../directory/index.js";
+import type { Merchant } from "../../directory/index.js";
 import { AuditService, OperatingConfigService, OutboxService } from "../../platform/index.js";
 import {
   DatabaseService,
   TenantContext,
+  containsPattern,
   generateUuidV7,
   isUniqueViolation,
 } from "../../../shared/database/index.js";
@@ -15,6 +17,7 @@ import {
   ConflictError,
   ForbiddenError,
   NotFoundError,
+  idempotencyKeyReused,
 } from "../../../shared/errors/index.js";
 import { parseWithZod, requestFingerprint, resolveDeviceTime } from "../../../shared/http/index.js";
 import {
@@ -32,6 +35,7 @@ import {
 import type {
   ConfirmDeliveryInput,
   CreateShipmentInput,
+  RecordEventInput,
   RecordPickupScanInput,
 } from "../domain/dtos.js";
 import { haversineMetres } from "../domain/geo.js";
@@ -84,7 +88,29 @@ export interface ShipmentEventView {
   readonly routeId: string | null;
   readonly legId: string | null;
   readonly reasonCode: string | null;
+  /** The tenant's own wording for `reasonCode`, by locale. Null for a reason typed by hand. */
+  readonly reasonLabels: Readonly<Record<string, string>> | null;
+  readonly hubName: string | null;
+  readonly driverName: string | null;
   readonly idempotencyKey: string;
+}
+
+/** One stretch of a parcel's journey, and the route it is planned on, if any. */
+export interface ShipmentLegView {
+  readonly id: string;
+  readonly legNumber: number;
+  readonly legType: string;
+  readonly status: string;
+  readonly fromHubName: string | null;
+  readonly toHubName: string | null;
+  readonly stopSequence: number | null;
+  readonly stopStatus: string | null;
+  readonly routeId: string | null;
+  readonly routeCode: string | null;
+  readonly routeStatus: string | null;
+  readonly plannedDate: string | null;
+  readonly driverId: string | null;
+  readonly driverName: string | null;
 }
 
 /**
@@ -106,19 +132,39 @@ export interface PlanningLeg {
   readonly fromHubId: string | null;
   readonly toHubId: string | null;
   readonly routeStopId: string | null;
+  /** Who holds the parcel now: it can only leave on a route from there. */
+  readonly custodyType: string | null;
+  readonly custodyId: string | null;
   readonly requiredSkills: string[];
   readonly parcelCount: number;
   readonly weightGrams: number;
   readonly volumeCm3: number | null;
+  /** Cash to collect at this stop. Zero on a return: the merchant pays nothing. */
   readonly codAmountMinor: bigint;
   readonly currency: string;
   readonly trackingNumber: string;
+  /** Who the driver meets: the recipient, or the merchant on a return. */
   readonly recipientName: string;
   readonly recipientPhone: string;
 }
 
 const DEFAULT_PAGE_SIZE = 50;
+/** A leg that can still be planned, driven or cancelled (§3.7 lifecycle). */
+const OPEN_LEGS = ["PLANNED", "ASSIGNED", "IN_PROGRESS"];
 const TRACKING_ALLOCATION_RETRIES = 5;
+
+/** What someone at a counter types: a tracking number, a name, a phone, a reference. */
+function mentions(text: string) {
+  const pattern = containsPattern(text);
+  const digits = text.replace(/\D/gu, "");
+  return or(
+    ilike(shipments.trackingNumber, pattern),
+    ilike(shipments.recipientName, pattern),
+    ilike(shipments.externalReference, pattern),
+    // Phones are stored without the spaces people read them out with.
+    ...(digits.length < 4 ? [] : [like(shipments.recipientPhone, containsPattern(digits))]),
+  );
+}
 
 /** A geography point literal for INSERT — lng first, per PostGIS. */
 function pointOf(coordinates: { lat: number; lng: number }) {
@@ -205,19 +251,22 @@ export class ShipmentService {
     const scopedMerchantId = TenantContext.current()?.merchantId;
     const merchantId = scopedMerchantId ?? dto.merchantId;
 
-    if (merchantId !== undefined) {
-      const merchant = await this.merchants.getById(merchantId);
-      if (merchant.status !== "ACTIVE") {
-        throw new BusinessRuleError(
-          "MERCHANT_SUSPENDED",
-          "This merchant is suspended; new shipments cannot be created for it.",
-        );
-      }
+    const merchant = merchantId === undefined ? null : await this.merchants.getById(merchantId);
+    if (merchant !== null && merchant.status !== "ACTIVE") {
+      throw new BusinessRuleError(
+        "MERCHANT_SUSPENDED",
+        "This merchant is suspended; new shipments cannot be created for it.",
+      );
     }
 
-    const origin = await this.addresses.resolve(dto.origin);
+    const sender = await this.resolveSender(dto, merchant);
     const destination = await this.addresses.resolve(dto.destination);
-    const recipientId = await this.resolveRecipient(dto);
+    const recipientId = await this.recipients.resolve({
+      phone: dto.recipientPhone,
+      fullName: dto.recipientName,
+      phoneAlt: dto.recipientPhoneAlt,
+      preferredLanguage: dto.recipientLanguage,
+    });
 
     const codAmount = dto.codAmountMinor ?? 0n;
     const codStatus: CodStatus = codAmount > 0n ? "PENDING" : "NOT_APPLICABLE";
@@ -245,10 +294,10 @@ export class ShipmentService {
                 tenantId,
                 trackingNumber,
                 recipientId,
-                originAddressId: origin.addressId,
+                originAddressId: sender.addressId,
                 destinationAddressId: destination.addressId,
-                senderName: dto.senderName,
-                senderPhone: dto.senderPhone,
+                senderName: sender.name,
+                senderPhone: sender.phone,
                 recipientName: dto.recipientName,
                 recipientPhone: dto.recipientPhone,
                 currency: dto.currency,
@@ -288,7 +337,7 @@ export class ShipmentService {
             status: "PLANNED",
             fromType: "ADDRESS",
             toType: "ADDRESS",
-            fromAddressId: origin.addressId,
+            fromAddressId: sender.addressId,
             toAddressId: destination.addressId,
           });
 
@@ -299,7 +348,7 @@ export class ShipmentService {
             occurredAt,
             outboxPayload: buildCreatedPayload(dto, shipment, {
               trackingNumber,
-              originAddressId: origin.addressId,
+              originAddressId: sender.addressId,
               destinationAddressId: destination.addressId,
               codAmount,
             }),
@@ -331,7 +380,7 @@ export class ShipmentService {
           if (raced !== null) {
             return raced;
           }
-          throw keyReused();
+          throw idempotencyKeyReused();
         }
         throw error;
       }
@@ -342,31 +391,36 @@ export class ShipmentService {
     );
   }
 
-  private async resolveRecipient(dto: CreateShipmentInput): Promise<string> {
-    const existing = await this.recipients.findByPhone(dto.recipientPhone);
-    if (existing !== null) {
-      return existing.id;
+  /**
+   * Who sends the parcel, and where a refused one returns to.
+   *
+   * The merchant's record fills whatever the caller left out. A guess is worse
+   * than a refusal here: a parcel filed with a wrong origin is driven to the
+   * wrong door when it comes back.
+   */
+  private async resolveSender(
+    dto: CreateShipmentInput,
+    merchant: Merchant | null,
+  ): Promise<{ readonly name: string; readonly phone: string; readonly addressId: string }> {
+    const name = dto.senderName ?? merchant?.name;
+    const phone = dto.senderPhone ?? merchant?.contactPhone ?? undefined;
+    if (name === undefined || phone === undefined) {
+      throw new BusinessRuleError(
+        "SENDER_CONTACT_REQUIRED",
+        "Give the sender's name and phone, or record them on the merchant first.",
+      );
     }
-    try {
-      const created = await this.recipients.create({
-        fullName: dto.recipientName,
-        phone: dto.recipientPhone,
-        ...(dto.recipientPhoneAlt === undefined ? {} : { phoneAlt: dto.recipientPhoneAlt }),
-        ...(dto.recipientLanguage === undefined
-          ? {}
-          : { preferredLanguage: dto.recipientLanguage }),
-      });
-      return created.id;
-    } catch (error) {
-      // A concurrent create for the same (tenant, phone) — reuse the winner.
-      if (error instanceof ConflictError) {
-        const again = await this.recipients.findByPhone(dto.recipientPhone);
-        if (again !== null) {
-          return again.id;
-        }
-      }
-      throw error;
+    if (dto.origin !== undefined) {
+      return { name, phone, addressId: (await this.addresses.resolve(dto.origin)).addressId };
     }
+    const onFile = merchant?.defaultPickupAddressId ?? null;
+    if (onFile === null) {
+      throw new BusinessRuleError(
+        "SENDER_ADDRESS_REQUIRED",
+        "Give the address the parcel is collected from, or record one on the merchant first.",
+      );
+    }
+    return { name, phone, addressId: onFile };
   }
 
   // ── Driver-owned lifecycle commands ──────────────────────────────────────────
@@ -403,7 +457,7 @@ export class ShipmentService {
     const spec: CommandSpec = { ...kind, idempotencyKey: dto.idempotencyKey, request: dto };
 
     return this.runCommand(id, spec, ctx, async (tx, shipment) => {
-      const legId = dto.legId ?? (await this.firstLegId(tx, shipment.id));
+      const legId = await this.currentLegId(tx, shipment.id, dto.legId);
       await this.events.applyTo(tx, snapshotOf(shipment), {
         eventType: "picked_up",
         actor: ctx.actor,
@@ -479,7 +533,7 @@ export class ShipmentService {
       assertPodComplete(dto.pod);
       await assertPodMediaIssued(tx, shipment.id, dto.pod);
 
-      const legId = dto.legId ?? (await this.firstLegId(tx, shipment.id));
+      const legId = await this.currentLegId(tx, shipment.id, dto.legId);
       const attemptId = await generateUuidV7(tx);
       const attemptNumber = shipment.attemptCount + 1;
       let snap = snapshotOf(shipment);
@@ -542,10 +596,6 @@ export class ShipmentService {
         ...(isCod ? { codStatus: "COLLECTED" satisfies CodStatus } : {}),
         outboxPayload: {
           shipmentId: shipment.id,
-          // Self-contained for the notification consumer (event-storming §2.2):
-          // it SMSes the customer without importing shipment.
-          trackingNumber: shipment.trackingNumber,
-          recipientPhone: shipment.recipientPhone,
           legId: legId ?? null,
           attemptId,
           podId,
@@ -615,7 +665,7 @@ export class ShipmentService {
     return this.runCommand(id, spec, ctx, async (tx, shipment) => {
       const driverId = await this.requireCustodian(tx, shipment, "delivery_failed", ctx);
 
-      const legId = dto.legId ?? (await this.firstLegId(tx, shipment.id));
+      const legId = await this.currentLegId(tx, shipment.id, dto.legId);
       const attemptId = await generateUuidV7(tx);
       const attemptNumber = shipment.attemptCount + 1;
       const attemptsRemaining = Math.max(0, shipment.maxAttempts - attemptNumber);
@@ -661,10 +711,7 @@ export class ShipmentService {
         ...(dto.location === undefined ? {} : { location: dto.location }),
         outboxPayload: {
           shipmentId: shipment.id,
-          // Self-contained for the notification consumer (event-storming §2.2).
-          trackingNumber: shipment.trackingNumber,
           recipientName: shipment.recipientName,
-          recipientPhone: shipment.recipientPhone,
           legId: legId ?? null,
           attemptId,
           attemptNumber,
@@ -699,7 +746,16 @@ export class ShipmentService {
       // RETURN_PENDING. At MVP this runs inline and atomically; it moves to an
       // event consumer when the dispatch context is built (event-storming
       // P-series).
+      if (legId !== undefined) {
+        await tx
+          .update(shipmentLegs)
+          .set({ status: "FAILED", actualEndAt: occurredAt, updatedAt: sql`now()` })
+          .where(eq(shipmentLegs.id, legId));
+      }
       if (decision.allowed) {
+        // §3.7 rule 6. A new leg, not the failed one again: each attempt keeps its
+        // own plan and timings, and the next one can be put on a route.
+        await this.spawnReattemptLeg(tx, shipment, legId);
         // Scheduled on the tenant's own working calendar, so a Saturday-evening
         // failure is due Monday at opening rather than Sunday at the same hour.
         await tx
@@ -729,12 +785,6 @@ export class ShipmentService {
             returnToAddressId: shipment.originAddressId,
             returnHubId: null,
             codAmountMinor: shipment.codAmountMinor.toString(),
-            // Self-contained for the notification consumer (event-storming §2.2).
-            // The automatic path is the COMMON one — most returns are decided by
-            // the reason policy, not by a dispatcher — so omitting these here made
-            // the customer message unreachable for the majority of returns.
-            trackingNumber: shipment.trackingNumber,
-            recipientPhone: shipment.recipientPhone,
             merchantId: shipment.merchantId,
             occurredAt: occurredAt.toISOString(),
           },
@@ -779,11 +829,6 @@ export class ShipmentService {
           returnToAddressId,
           returnHubId: dto.returnHubId ?? null,
           codAmountMinor: shipment.codAmountMinor.toString(),
-          // Self-contained for the notification consumer (event-storming §2.2) —
-          // the recipient is told the parcel is going back, because the usual
-          // cause is that they were unreachable and they may still intervene.
-          trackingNumber: shipment.trackingNumber,
-          recipientPhone: shipment.recipientPhone,
           merchantId: shipment.merchantId,
           occurredAt: occurredAt.toISOString(),
         },
@@ -914,6 +959,35 @@ export class ShipmentService {
       .where(eq(shipments.id, shipment.id));
   }
 
+  /** Plans the next delivery attempt, over the same ground as the one that failed. */
+  private async spawnReattemptLeg(
+    tx: TenantTransaction,
+    shipment: Shipment,
+    failedLegId: string | undefined,
+  ): Promise<void> {
+    if (failedLegId === undefined) {
+      return;
+    }
+    await tx.execute(sql`
+      insert into shipment_legs (tenant_id, shipment_id, leg_number, leg_type, status,
+                                 from_type, to_type, from_address_id, to_address_id,
+                                 from_hub_id, to_hub_id)
+      select l.tenant_id, l.shipment_id,
+             (select max(n.leg_number) + 1 from shipment_legs n where n.shipment_id = l.shipment_id),
+             l.leg_type, 'PLANNED', l.from_type, l.to_type, l.from_address_id,
+             l.to_address_id, l.from_hub_id, l.to_hub_id
+        from shipment_legs l
+       where l.id = ${failedLegId} and l.shipment_id = ${shipment.id}`);
+  }
+
+  /** The delivery is off: whatever was still planned for it will not happen. */
+  private async closeOpenLegs(tx: TenantTransaction, shipmentId: string): Promise<void> {
+    await tx
+      .update(shipmentLegs)
+      .set({ status: "CANCELLED", updatedAt: sql`now()` })
+      .where(and(eq(shipmentLegs.shipmentId, shipmentId), inArray(shipmentLegs.status, OPEN_LEGS)));
+  }
+
   /**
    * Plans the leg that carries the parcel back to its origin.
    *
@@ -946,6 +1020,7 @@ export class ShipmentService {
     if (alreadyReturning.length > 0) {
       return;
     }
+    await this.closeOpenLegs(tx, shipment.id);
 
     await tx.insert(shipmentLegs).values({
       tenantId: shipment.tenantId,
@@ -974,7 +1049,7 @@ export class ShipmentService {
         and(
           eq(shipmentLegs.shipmentId, shipmentId),
           eq(shipmentLegs.legType, "RETURN"),
-          inArray(shipmentLegs.status, ["PLANNED", "IN_PROGRESS"]),
+          inArray(shipmentLegs.status, OPEN_LEGS),
         ),
       )
       .orderBy(desc(shipmentLegs.legNumber))
@@ -1015,6 +1090,7 @@ export class ShipmentService {
 
       // A cancelled parcel's cash is never coming in either.
       await this.closeUncollectedCod(tx, shipment);
+      await this.closeOpenLegs(tx, shipment.id);
     });
   }
 
@@ -1036,7 +1112,7 @@ export class ShipmentService {
       request: dto,
     };
     return this.runCommand(id, spec, ctx, async (tx, shipment) => {
-      const legId = dto.legId ?? (await this.firstLegId(tx, shipment.id));
+      const legId = await this.currentLegId(tx, shipment.id, dto.legId);
       await this.events.applyTo(tx, snapshotOf(shipment), {
         eventType: dto.eventType,
         actor: ctx.actor,
@@ -1063,10 +1139,101 @@ export class ShipmentService {
           ...(dto.payload ?? {}),
         },
       });
+      if (legId !== undefined) {
+        await this.advanceLeg(tx, legId, dto, occurredAt);
+      }
     });
   }
 
+  /** What a planning or departure event means for the leg it names (§3.7). */
+  private async advanceLeg(
+    tx: TenantTransaction,
+    legId: string,
+    event: RecordEventInput,
+    occurredAt: Date,
+  ): Promise<void> {
+    if (event.eventType === "assigned") {
+      await tx
+        .update(shipmentLegs)
+        .set({
+          // A leg already under way (the parcel was collected) stays IN_PROGRESS.
+          status: sql`case when status = 'PLANNED' then 'ASSIGNED' else status end`,
+          ...(event.routeStopId === undefined ? {} : { routeStopId: event.routeStopId }),
+          updatedAt: sql`now()`,
+        })
+        .where(eq(shipmentLegs.id, legId));
+    } else if (event.eventType === "out_for_delivery" || event.eventType === "loaded") {
+      await tx
+        .update(shipmentLegs)
+        .set({
+          status: "IN_PROGRESS",
+          actualStartAt: sql`coalesce(actual_start_at, ${occurredAt.toISOString()}::timestamptz)`,
+          updatedAt: sql`now()`,
+        })
+        .where(eq(shipmentLegs.id, legId));
+    }
+  }
+
+  /**
+   * Takes legs off their stop, back to the pool a dispatcher plans from: the
+   * route was cancelled, or the stop skipped. Legs that already ended keep the
+   * stop they ended at.
+   */
+  async releaseLegs(legIds: readonly string[]): Promise<void> {
+    if (legIds.length === 0) {
+      return;
+    }
+    await this.database.withTenant((tx) =>
+      tx
+        .update(shipmentLegs)
+        .set({
+          routeStopId: null,
+          status: sql`case when status = 'ASSIGNED' then 'PLANNED' else status end`,
+          updatedAt: sql`now()`,
+        })
+        .where(and(inArray(shipmentLegs.id, [...legIds]), inArray(shipmentLegs.status, OPEN_LEGS))),
+    );
+  }
+
   // ── Queries ──────────────────────────────────────────────────────────────────
+
+  /**
+   * A parcel's legs in order, each with the route carrying it: who has it today,
+   * on which route, at which stop.
+   *
+   * The route comes from raw SQL because `dispatch` sits above this module and
+   * cannot be imported (docs/04 §2). RLS filters it like any other read.
+   */
+  async getLegs(id: string): Promise<ShipmentLegView[]> {
+    await this.getById(id); // 404 if absent, or not the caller's
+    return this.database.withTenant((tx) =>
+      tx
+        .select({
+          id: shipmentLegs.id,
+          legNumber: shipmentLegs.legNumber,
+          legType: shipmentLegs.legType,
+          status: shipmentLegs.status,
+          fromHubName: sql<string | null>`fh.name`,
+          toHubName: sql<string | null>`th.name`,
+          stopSequence: sql<number | null>`rs.sequence`,
+          stopStatus: sql<string | null>`rs.status`,
+          routeId: sql<string | null>`r.id`,
+          routeCode: sql<string | null>`r.code`,
+          routeStatus: sql<string | null>`r.status`,
+          plannedDate: sql<string | null>`r.planned_date::text`,
+          driverId: sql<string | null>`d.id`,
+          driverName: sql<string | null>`d.full_name`,
+        })
+        .from(shipmentLegs)
+        .leftJoin(sql`route_stops rs`, sql`rs.id = ${shipmentLegs.routeStopId}`)
+        .leftJoin(sql`routes r`, sql`r.id = rs.route_id`)
+        .leftJoin(sql`drivers d`, sql`d.id = r.driver_id`)
+        .leftJoin(sql`hubs fh`, sql`fh.id = ${shipmentLegs.fromHubId}`)
+        .leftJoin(sql`hubs th`, sql`th.id = ${shipmentLegs.toHubId}`)
+        .where(eq(shipmentLegs.shipmentId, id))
+        .orderBy(asc(shipmentLegs.legNumber)),
+    );
+  }
 
   async getById(id: string): Promise<Shipment> {
     return this.database.withTenant(async (tx) => {
@@ -1123,7 +1290,8 @@ export class ShipmentService {
     const limit = dto.limit ?? DEFAULT_PAGE_SIZE;
     return this.database.withTenant(async (tx) => {
       const conditions = [
-        ...(dto.status === undefined ? [] : [eq(shipments.status, dto.status)]),
+        ...(dto.statuses === undefined ? [] : [inArray(shipments.status, dto.statuses)]),
+        ...(dto.q === undefined ? [] : [mentions(dto.q)]),
         ...(dto.merchantId === undefined ? [] : [eq(shipments.merchantId, dto.merchantId)]),
         ...(dto.cursor === undefined ? [] : [lt(shipments.id, dto.cursor)]),
       ];
@@ -1164,9 +1332,15 @@ export class ShipmentService {
           routeId: shipmentEvents.routeId,
           legId: shipmentEvents.legId,
           reasonCode: shipmentEvents.reasonCode,
+          reasonLabels: sql<Record<string, string> | null>`fr.labels`,
+          hubName: sql<string | null>`h.name`,
+          driverName: sql<string | null>`d.full_name`,
           idempotencyKey: shipmentEvents.idempotencyKey,
         })
         .from(shipmentEvents)
+        .leftJoin(sql`hubs h`, sql`h.id = ${shipmentEvents.hubId}`)
+        .leftJoin(sql`drivers d`, sql`d.id = ${shipmentEvents.driverId}`)
+        .leftJoin(sql`failure_reasons fr`, sql`fr.code = ${shipmentEvents.reasonCode}`)
         .where(eq(shipmentEvents.shipmentId, id))
         .orderBy(asc(shipmentEvents.sequence));
     });
@@ -1199,6 +1373,8 @@ export class ShipmentService {
           toHubId: shipmentLegs.toHubId,
           routeStopId: shipmentLegs.routeStopId,
           shipmentStatus: shipments.status,
+          custodyType: shipments.currentCustodyType,
+          custodyId: shipments.currentCustodyId,
           requiredSkills: shipments.requiredSkills,
           parcelCount: shipments.parcelCount,
           weightGrams: shipments.weightGrams,
@@ -1208,6 +1384,8 @@ export class ShipmentService {
           trackingNumber: shipments.trackingNumber,
           recipientName: shipments.recipientName,
           recipientPhone: shipments.recipientPhone,
+          senderName: shipments.senderName,
+          senderPhone: shipments.senderPhone,
         })
         .from(shipmentLegs)
         .innerJoin(shipments, eq(shipmentLegs.shipmentId, shipments.id))
@@ -1225,15 +1403,17 @@ export class ShipmentService {
         fromHubId: r.fromHubId,
         toHubId: r.toHubId,
         routeStopId: r.routeStopId,
+        custodyType: r.custodyType,
+        custodyId: r.custodyId,
         requiredSkills: r.requiredSkills,
         parcelCount: r.parcelCount,
         weightGrams: r.weightGrams,
         volumeCm3: r.volumeCm3,
-        codAmountMinor: r.codAmountMinor,
+        codAmountMinor: r.legType === "RETURN" ? 0n : r.codAmountMinor,
         currency: r.currency,
         trackingNumber: r.trackingNumber,
-        recipientName: r.recipientName,
-        recipientPhone: r.recipientPhone,
+        recipientName: r.legType === "RETURN" ? r.senderName : r.recipientName,
+        recipientPhone: r.legType === "RETURN" ? r.senderPhone : r.recipientPhone,
       }));
     });
   }
@@ -1285,7 +1465,7 @@ export class ShipmentService {
       });
     } catch (error) {
       if (isKeyConflict(error)) {
-        throw keyReused();
+        throw idempotencyKeyReused();
       }
       throw error;
     }
@@ -1506,14 +1686,30 @@ export class ShipmentService {
     });
   }
 
-  private async firstLegId(tx: TenantTransaction, shipmentId: string): Promise<string | undefined> {
+  /**
+   * The leg a command is about: the one still open, or the last one.
+   *
+   * ⚠️ A leg named by the caller must be this parcel's. It used to be taken as
+   * given and updated by id alone, so a delivery could close a leg of any other
+   * parcel in the tenant.
+   */
+  private async currentLegId(
+    tx: TenantTransaction,
+    shipmentId: string,
+    named: string | undefined,
+  ): Promise<string | undefined> {
     const rows = await tx
-      .select({ id: shipmentLegs.id })
+      .select({ id: shipmentLegs.id, status: shipmentLegs.status })
       .from(shipmentLegs)
       .where(eq(shipmentLegs.shipmentId, shipmentId))
-      .orderBy(asc(shipmentLegs.legNumber))
-      .limit(1);
-    return rows[0]?.id;
+      .orderBy(asc(shipmentLegs.legNumber));
+    if (named !== undefined) {
+      if (!rows.some((leg) => leg.id === named)) {
+        throw new NotFoundError("ShipmentLeg");
+      }
+      return named;
+    }
+    return (rows.find((leg) => OPEN_LEGS.includes(leg.status)) ?? rows.at(-1))?.id;
   }
 
   private async podDistance(
@@ -1711,15 +1907,6 @@ const IDEMPOTENCY_CONSTRAINTS = [
   "shipment_events_tenant_idempotency_uq",
 ] as const;
 
-function keyReused(): BusinessRuleError {
-  // Deliberately says nothing about the earlier use: not which shipment, not
-  // whose, not what it did. docs/05-api-contracts.md §1.2.
-  return new BusinessRuleError(
-    "IDEMPOTENCY_KEY_REUSED",
-    "This idempotency key was already used for a different request.",
-  );
-}
-
 /** A replay is honoured only when it is the same request (I29). */
 function assertSameRequest(
   prior: PriorUse,
@@ -1733,7 +1920,7 @@ function assertSameRequest(
   const sameFact = prior.shipmentId === current.shipmentId && prior.command === spec.command;
   const sameCaller = prior.actorId === current.actorId && prior.requestHash === current.requestHash;
   if (!sameFact || (spec.binding === "caller" && !sameCaller)) {
-    throw keyReused();
+    throw idempotencyKeyReused();
   }
 }
 
@@ -1764,11 +1951,12 @@ function buildCreatedPayload(
   return {
     shipmentId: shipment.id,
     trackingNumber: extra.trackingNumber,
-    merchantId: dto.merchantId ?? null,
+    // From the row, not the request: a merchant's own parcel names no merchant.
+    merchantId: shipment.merchantId,
     externalReference: dto.externalReference ?? null,
     serviceLevel: shipment.serviceLevel,
-    senderName: dto.senderName,
-    senderPhone: dto.senderPhone,
+    senderName: shipment.senderName,
+    senderPhone: shipment.senderPhone,
     originAddressId: extra.originAddressId,
     recipientName: dto.recipientName,
     recipientPhone: dto.recipientPhone,

@@ -1,3 +1,5 @@
+import { createPrivateKey, createPublicKey } from "node:crypto";
+
 import { z } from "zod";
 
 /**
@@ -26,6 +28,9 @@ export type DeploymentMode = (typeof DeploymentMode)[keyof typeof DeploymentMode
 const nodeEnvSchema = z.enum(["development", "test", "production"]);
 export type NodeEnv = z.infer<typeof nodeEnvSchema>;
 
+/** Where `pnpm --filter @delivery/track dev` listens. */
+const LOCAL_TRACKING_PAGE = "http://localhost:3001";
+
 /** True when `value` is base64 that decodes to exactly `n` bytes. */
 function decodesToBytes(value: string, n: number): boolean {
   try {
@@ -43,6 +48,24 @@ const secretSchema = z
     message: "must not use the placeholder value from .env.example",
   });
 
+/**
+ * A PEM key carried on one env line with `\n` escaped — how .env files and CI
+ * secret stores hold multi-line values. Un-escaped HERE, once, so no consumer
+ * repeats the replace or forgets it.
+ */
+const pemSchema = z.string().transform((value) => value.replace(/\\n/gu, "\n"));
+
+/** Whether `pem` parses as an Ed25519 key of the given kind. */
+function isEd25519(pem: string, kind: "private" | "public"): boolean {
+  try {
+    const key = kind === "private" ? createPrivateKey(pem) : createPublicKey(pem);
+    return key.asymmetricKeyType === "ed25519";
+  } catch {
+    // Not PEM, wrong encoding, or a key type node cannot read: all "no".
+    return false;
+  }
+}
+
 /** Postgres connection string, required to name a database. */
 const postgresUrlSchema = z.string().refine(
   (value) => {
@@ -58,6 +81,16 @@ const postgresUrlSchema = z.string().refine(
   },
   { message: "must be a postgresql:// URL including a database name" },
 );
+
+/** Checked by name too, since a deployment need not hand us the other URL to compare. */
+function ownsTheSchema(url: string): boolean {
+  try {
+    return new URL(url).username === "dp_migrator";
+  } catch {
+    // Not a URL at all: `postgresUrlSchema` reports that one.
+    return false;
+  }
+}
 
 const port = (fallback: number) => z.coerce.number().int().min(1).max(65_535).default(fallback);
 
@@ -88,7 +121,11 @@ export const configSchema = z
     // WITHOUT BYPASSRLS, migrations as an elevated role. See
     // docs/07-security-architecture.md §5.
     DATABASE_URL: postgresUrlSchema,
-    MIGRATION_DATABASE_URL: postgresUrlSchema,
+    //
+    // Optional, because the running services never use it: a deployment gives it
+    // to the migration container only, so nobody who takes over the API finds the
+    // schema owner's password there.
+    MIGRATION_DATABASE_URL: postgresUrlSchema.optional(),
     // The outbox relay connects as `dp_relay`: a login role with SELECT+UPDATE on
     // `outbox` ONLY and a permissive RLS policy scoped to that one table, so it
     // can read every tenant's events (the relay is cross-tenant by nature) while
@@ -205,12 +242,34 @@ export const configSchema = z
     ROUTING_OPTIMIZER: z.enum(["haversine", "osrm"]).default("haversine"),
 
     // ── Auth ─────────────────────────────────────────────────────────────────
-    JWT_ACCESS_SECRET: secretSchema,
-    JWT_REFRESH_SECRET: secretSchema,
+    /**
+     * Ed25519 private key (PKCS#8 PEM, `\n` escaped on one line) that signs
+     * access and MFA-challenge tokens. Asymmetric on purpose: anything that
+     * only VERIFIES a token gets the public half and can never mint one.
+     * Generate with `pnpm --filter @delivery/api jwt:keygen`. Refresh tokens
+     * are opaque random values and use no key at all.
+     */
+    JWT_SIGNING_KEY: pemSchema.refine((pem) => isEd25519(pem, "private"), {
+      message: "must be an Ed25519 private key in PKCS#8 PEM",
+    }),
+    /**
+     * During a rotation, the PREVIOUS key's public half (SPKI PEM), so tokens
+     * it signed stay valid until they expire. Empty outside a rotation.
+     */
+    JWT_PREVIOUS_VERIFY_KEY: pemSchema
+      .refine((pem) => pem === "" || isEd25519(pem, "public"), {
+        message: "must be empty or an Ed25519 public key in SPKI PEM",
+      })
+      .default(""),
     JWT_ACCESS_TTL_SECONDS: durationSeconds(600),
     JWT_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(30),
     DRIVER_ACCESS_TTL_SECONDS: durationSeconds(3600),
     DRIVER_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(90),
+    /**
+     * Where recipients open the tracking page: the public address of `apps/track`.
+     * It goes into the SMS, so production refuses to start without it (refine below).
+     */
+    TRACKING_BASE_URL: z.url().default(LOCAL_TRACKING_PAGE),
     TRACKING_TOKEN_SECRET: secretSchema,
     TRACKING_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
     /**
@@ -256,8 +315,8 @@ export const configSchema = z
     NOTIFICATION_PUSH_PROVIDER: z.enum(["console", "fcm"]).default("console"),
     FCM_PROJECT_ID: z.string().default(""),
     FCM_CLIENT_EMAIL: z.string().default(""),
-    /** Service-account private key (PEM). Literal `\n` is un-escaped at read. */
-    FCM_PRIVATE_KEY: z.string().default(""),
+    /** Service-account private key (PEM, `\n` escaped on one line). */
+    FCM_PRIVATE_KEY: pemSchema.default(""),
     SMS_SENDER_ID: z.string().default(""),
     SMS_API_KEY: z.string().default(""),
     SMS_API_SECRET: z.string().default(""),
@@ -333,6 +392,10 @@ export const configSchema = z
   // highest-severity failure this platform can have. The app role must not have
   // migration privileges; the relay role must have neither, holding only
   // cross-tenant access to the one `outbox` table.
+  .refine((config) => !ownsTheSchema(config.DATABASE_URL), {
+    message: "DATABASE_URL must not sign in as dp_migrator: the schema owner can switch RLS off",
+    path: ["DATABASE_URL"],
+  })
   .refine((config) => config.DATABASE_URL !== config.MIGRATION_DATABASE_URL, {
     message:
       "DATABASE_URL and MIGRATION_DATABASE_URL must differ — the app role must not have migration privileges (RLS depends on it)",
@@ -370,7 +433,15 @@ export const configSchema = z
   .refine((config) => config.NODE_ENV !== "production" || config.CORS_ALLOWED_ORIGINS.length > 0, {
     message: "CORS_ALLOWED_ORIGINS must be set explicitly in production",
     path: ["CORS_ALLOWED_ORIGINS"],
-  });
+  })
+  .refine(
+    (config) =>
+      config.NODE_ENV !== "production" || config.TRACKING_BASE_URL !== LOCAL_TRACKING_PAGE,
+    {
+      message: "TRACKING_BASE_URL must be set in production: recipients receive it by SMS",
+      path: ["TRACKING_BASE_URL"],
+    },
+  );
 
 export type AppConfig = z.infer<typeof configSchema>;
 

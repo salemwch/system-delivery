@@ -1,49 +1,63 @@
 import { LinearGradient } from "expo-linear-gradient";
 import { router, useFocusEffect } from "expo-router";
-import { useCallback, useState } from "react";
+import { useCallback } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
-import { cashCollected, collectedParcels } from "../../core/manifest";
-import { formatMoney, remaining } from "../../core/money";
-import type { Money } from "../../core/money";
-import { handoversToday } from "../../services/cash";
-import type { Handover } from "../../services/cash";
-import { useField } from "../../services/field";
-import { clock } from "../../ui/format";
+import { handoverState, inPocket, unsentCash } from "../../core/cash";
+import type { HandoverState, MyCash } from "../../core/cash";
+import { fill } from "../../core/i18n";
+import { collectedParcels } from "../../core/manifest";
+import { formatMoney, isZero } from "../../core/money";
+import { refreshCash, useField } from "../../services/field";
+import { clock, shortDate } from "../../ui/format";
 import { useI18n } from "../../ui/i18n-context";
-import { Button, Card, EmptyState, Icon, ListRow, Screen, SectionTitle } from "../../ui/kit";
+import {
+  Banner,
+  Button,
+  Card,
+  EmptyState,
+  Icon,
+  ListRow,
+  Screen,
+  SectionTitle,
+} from "../../ui/kit";
+import type { IconName } from "../../ui/kit";
 import { colors, radius, space, type } from "../../ui/theme";
 
 /**
- * The cash in the driver's pocket: collected today (every COD parcel
- * delivered, sent or still queued), minus what was already declared at the
- * hub. Amounts are per currency and to the millime; nothing is rounded.
+ * The cash in the driver's pocket: what the ledger says they hold, plus the
+ * deliveries this phone has not sent yet. Amounts are to the millime; nothing is
+ * rounded.
  */
 export default function Wallet() {
   const { t, locale } = useI18n();
   const field = useField();
-  const [handovers, setHandovers] = useState<readonly Handover[]>([]);
+  const { cash } = field;
 
   useFocusEffect(
     useCallback(() => {
-      void handoversToday().then(setHandovers);
+      void refreshCash();
     }, []),
   );
 
-  const collected = cashCollected(field.todayManifests, field.pending);
-  const handed: Money[] = handovers.map((h) => ({
-    amountMinor: h.amountMinor,
-    currency: h.currency,
-    currencyExponent: h.currencyExponent,
-  }));
-  const toHand = remaining(collected, handed);
-  const parcels = collectedParcels(field.todayManifests, field.pending);
-  const amount = (list: readonly Money[]) =>
-    list.length === 0 ? "0" : list.map((m) => formatMoney(m, locale)).join(" · ");
+  const unsent = unsentCash(collectedParcels(field.todayManifests, field.pending));
+  const pocket = inPocket(cash, unsent);
+  if (cash === null || pocket === null) {
+    return (
+      <Screen>
+        <Text style={type.title}>{t.walletTitle}</Text>
+        <EmptyState icon="cloud-off-outline" title={t.cashUnknown} />
+      </Screen>
+    );
+  }
+
+  const money = (amountMinor: string) => formatMoney({ ...cash.toHandOver, amountMinor }, locale);
+  const carried = BigInt(cash.carriedMinor);
+  const nothing = unsent.length === 0 && cash.unremittedCollections.length === 0;
 
   return (
     <Screen
-      {...(toHand.length === 0
+      {...(isZero(pocket)
         ? {}
         : {
             footer: (
@@ -57,6 +71,9 @@ export default function Wallet() {
           })}
     >
       <Text style={type.title}>{t.walletTitle}</Text>
+      {cash.remittanceOverdue ? (
+        <Banner tone="danger" icon="clock-alert-outline" text={t.cashOverdue} />
+      ) : null}
       <LinearGradient
         colors={["#B45309", "#92400E"]}
         start={{ x: 0, y: 0 }}
@@ -67,64 +84,127 @@ export default function Wallet() {
           <Text style={wl.heroLabel}>{t.toHandOver.toUpperCase()}</Text>
           <Icon name="cash-multiple" color="rgba(255,255,255,0.9)" size={28} />
         </View>
-        <Text style={wl.heroAmount}>{amount(toHand)}</Text>
+        <Text style={wl.heroAmount}>{formatMoney(pocket, locale)}</Text>
         <View style={wl.heroRow}>
-          <View>
-            <Text style={wl.heroSmall}>{t.collectedToday}</Text>
-            <Text style={wl.heroValue}>{amount(collected)}</Text>
-          </View>
-          <View>
-            <Text style={wl.heroSmall}>{t.handedOver}</Text>
-            <Text style={wl.heroValue}>{amount(handed)}</Text>
-          </View>
+          {cash.pendingMinor === "0" ? null : (
+            <Figure label={t.waitingCount} value={money(cash.pendingMinor)} />
+          )}
+          {carried === 0n ? null : (
+            <Figure
+              label={carried > 0n ? t.carriedShort : t.carriedOver}
+              value={money((carried > 0n ? carried : -carried).toString())}
+            />
+          )}
         </View>
       </LinearGradient>
 
-      {handovers.length === 0 ? null : (
-        <>
-          <SectionTitle>{t.handedOver}</SectionTitle>
-          <Card>
-            {handovers.map((h) => (
-              <ListRow
-                key={h.code}
-                title={formatMoney(h, locale)}
-                subtitle={`${h.code} · ${clock(h.at, locale)}`}
-                leading={<Icon name="check-decagram" color={colors.success} />}
-              />
-            ))}
-          </Card>
-        </>
-      )}
-
       <SectionTitle>{t.collectedParcels}</SectionTitle>
-      {parcels.length === 0 ? (
+      {nothing ? (
         <EmptyState icon="cash-remove" title={t.walletEmpty} />
       ) : (
         <Card>
-          {parcels.map((p) => (
-            <ListRow
-              key={p.shipment.shipmentId}
-              title={p.shipment.recipientName}
-              subtitle={p.shipment.trackingNumber}
-              leading={
-                <View style={wl.parcelIcon}>
-                  <Icon
-                    name={p.unsent ? "cloud-upload-outline" : "check"}
-                    color={p.unsent ? colors.warning : colors.success}
-                    size={20}
-                  />
-                </View>
-              }
-              trailing={
-                <Text style={[type.heading, { color: colors.cash }]}>
-                  {formatMoney(p.shipment.cod, locale)}
-                </Text>
-              }
+          {unsent.map((parcel) => (
+            <ParcelRow
+              key={parcel.shipment.shipmentId}
+              title={parcel.shipment.trackingNumber}
+              subtitle={t.unsentCash}
+              icon="cloud-upload-outline"
+              tone={colors.warning}
+              amount={formatMoney(parcel.shipment.cod, locale)}
+            />
+          ))}
+          {cash.unremittedCollections.map((parcel) => (
+            <ParcelRow
+              key={parcel.shipmentId}
+              title={parcel.trackingNumber ?? "—"}
+              subtitle={`${shortDate(parcel.collectedAt, locale)} · ${clock(parcel.collectedAt, locale)}`}
+              icon="check"
+              tone={colors.success}
+              amount={money(parcel.amountMinor)}
             />
           ))}
         </Card>
       )}
+
+      {cash.handovers.length === 0 ? null : (
+        <>
+          <SectionTitle>{t.myHandovers}</SectionTitle>
+          <Card>
+            {cash.handovers.map((handover) => (
+              <HandoverRow key={handover.id} handover={handover} money={money} />
+            ))}
+          </Card>
+        </>
+      )}
     </Screen>
+  );
+}
+
+const HANDOVER_ICON: Readonly<Record<HandoverState, { icon: IconName; color: string }>> = {
+  WAITING: { icon: "timer-sand", color: colors.warning },
+  EXACT: { icon: "check-decagram", color: colors.success },
+  DIFFERENT: { icon: "alert-circle-outline", color: colors.danger },
+  DISPUTED: { icon: "account-search-outline", color: colors.danger },
+};
+
+function HandoverRow({
+  handover,
+  money,
+}: {
+  readonly handover: MyCash["handovers"][number];
+  readonly money: (amountMinor: string) => string;
+}) {
+  const { t, locale } = useI18n();
+  const state = handoverState(handover);
+  const { icon, color } = HANDOVER_ICON[state];
+  const status = {
+    WAITING: t.handoverWaiting,
+    EXACT: t.handoverExact,
+    DIFFERENT: fill(t.handoverDifferent, { amount: money(handover.countedAmountMinor ?? "0") }),
+    DISPUTED: t.handoverDisputed,
+  }[state];
+  return (
+    <ListRow
+      title={money(handover.declaredAmountMinor)}
+      subtitle={`${status} · ${shortDate(handover.submittedAt, locale)}`}
+      leading={<Icon name={icon} color={color} />}
+    />
+  );
+}
+
+function ParcelRow({
+  title,
+  subtitle,
+  icon,
+  tone,
+  amount,
+}: {
+  readonly title: string;
+  readonly subtitle: string;
+  readonly icon: IconName;
+  readonly tone: string;
+  readonly amount: string;
+}) {
+  return (
+    <ListRow
+      title={title}
+      subtitle={subtitle}
+      leading={
+        <View style={wl.parcelIcon}>
+          <Icon name={icon} color={tone} size={20} />
+        </View>
+      }
+      trailing={<Text style={[type.heading, { color: colors.cash }]}>{amount}</Text>}
+    />
+  );
+}
+
+function Figure({ label, value }: { readonly label: string; readonly value: string }) {
+  return (
+    <View>
+      <Text style={wl.heroSmall}>{label}</Text>
+      <Text style={wl.heroValue}>{value}</Text>
+    </View>
   );
 }
 
@@ -143,7 +223,7 @@ const wl = StyleSheet.create({
     fontWeight: "800",
     fontVariant: ["tabular-nums"],
   },
-  heroRow: { flexDirection: "row", gap: space.xxl },
+  heroRow: { flexDirection: "row", flexWrap: "wrap", gap: space.xxl },
   heroSmall: { color: "rgba(255,255,255,0.8)", fontSize: 12, fontWeight: "600" },
   heroValue: {
     color: colors.surface,

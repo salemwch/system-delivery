@@ -1,6 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { and, desc, eq, exists, gte, isNull, lt, lte, or, sql } from "drizzle-orm";
 
+import { UserService } from "../../identity/index.js";
 import { HubService } from "../../network/index.js";
 import { OutboxService } from "../../platform/index.js";
 import {
@@ -16,6 +17,7 @@ import {
   createDriverSchema,
   listAvailableSchema,
   listDriversSchema,
+  localeSchema,
   updateDriverSchema,
 } from "../domain/dtos.js";
 import { drivers, shifts, vehicles } from "../domain/schema.js";
@@ -63,8 +65,7 @@ const DEFAULT_PAGE_SIZE = 50;
  * `nationalId` and `licenceNumber` arrive as plaintext and are encrypted with the
  * shared {@link FieldCipher} before insert; the database never holds plaintext,
  * and read models expose only "is it on file" booleans. Deactivated, never
- * deleted. Emits `driver.created`. The DRIVER_CASH account (rule 1) and the
- * offboarding-with-cash guard (rule 3) attach when finance/dispatch exist.
+ * deleted. Emits `driver.created`.
  */
 @Injectable()
 export class DriverService {
@@ -73,6 +74,7 @@ export class DriverService {
     private readonly outbox: OutboxService,
     private readonly hubs: HubService,
     @Inject(FIELD_CIPHER) private readonly cipher: FieldCipher,
+    private readonly users: UserService,
   ) {}
 
   async create(input: unknown): Promise<DriverView> {
@@ -195,6 +197,7 @@ export class DriverService {
             updatedAt: sql`now()`,
             ...(dto.fullName === undefined ? {} : { fullName: dto.fullName }),
             ...(dto.phone === undefined ? {} : { phone: dto.phone }),
+            ...(dto.employmentType === undefined ? {} : { employmentType: dto.employmentType }),
             ...(dto.nationalId === undefined
               ? {}
               : {
@@ -218,9 +221,13 @@ export class DriverService {
             ...(dto.appVersion === undefined ? {} : { appVersion: dto.appVersion }),
           })
           .where(eq(drivers.id, id))
-          .returning({ id: drivers.id });
+          .returning({ userId: drivers.userId });
         if (updated[0] === undefined) {
           throw new NotFoundError("Driver");
+        }
+        const { userId } = updated[0];
+        if (userId !== null && dto.phone !== undefined) {
+          await this.users.moveDriverPhone(tx, userId, dto.phone);
         }
         return this.viewById(tx, id);
       });
@@ -232,17 +239,62 @@ export class DriverService {
     }
   }
 
+  /** Lets a driver work: in the app, and on routes. The first time, this opens their login. */
   async activate(id: string): Promise<DriverView> {
     return this.setStatus(id, "ACTIVE");
   }
 
+  /** Keeps everything, including the cash they owe, but lets them do nothing (rule 7). */
   async suspend(id: string): Promise<DriverView> {
     return this.setStatus(id, "SUSPENDED");
   }
 
-  /** The cross-module cash/route-stop guard (rule 3) attaches when finance/dispatch exist. */
+  /** A driver who leaves has handed everything back first (rule 3). */
   async deactivate(id: string): Promise<DriverView> {
-    return this.setStatus(id, "INACTIVE");
+    return this.setStatus(id, "INACTIVE", async (tx) => {
+      const [held] = await tx.execute<{
+        cash: boolean;
+        parcels: boolean;
+        routes: boolean;
+        shift: boolean;
+      }>(sql`
+        select exists (select 1 from ledger_accounts a
+                       where a.owner_type = 'DRIVER' and a.owner_id = ${id}
+                         and a.balance_minor <> 0) as cash,
+               exists (select 1 from shipments s
+                       where s.current_custody_type = 'DRIVER'
+                         and s.current_custody_id = ${id}) as parcels,
+               exists (select 1 from routes r
+                       where r.driver_id = ${id}
+                         and r.status in ('PUBLISHED', 'IN_PROGRESS')) as routes,
+               exists (select 1 from shifts f
+                       where f.driver_id = ${id} and f.status = 'OPEN') as shift`);
+      if (held?.cash === true) {
+        throw new BusinessRuleError("DRIVER_HOLDS_CASH", "This driver has not settled their cash.");
+      }
+      if (held?.parcels === true) {
+        throw new BusinessRuleError("DRIVER_HOLDS_PARCELS", "This driver still holds parcels.");
+      }
+      if (held?.routes === true) {
+        throw new BusinessRuleError("DRIVER_HAS_OPEN_ROUTE", "This driver has a route to finish.");
+      }
+      if (held?.shift === true) {
+        throw new BusinessRuleError("DRIVER_SHIFT_OPEN", "This driver's shift is still open.");
+      }
+    });
+  }
+
+  async registerDeviceToken(userId: string, token: string | null): Promise<void> {
+    await this.database.withTenant(async (tx) => {
+      const updated = await tx
+        .update(drivers)
+        .set({ deviceToken: token, updatedAt: sql`now()` })
+        .where(eq(drivers.userId, userId))
+        .returning({ id: drivers.id });
+      if (updated[0] === undefined) {
+        throw new NotFoundError("Driver");
+      }
+    });
   }
 
   async hasOpenShift(driverId: string): Promise<boolean> {
@@ -316,16 +368,45 @@ export class DriverService {
     });
   }
 
-  private async setStatus(id: string, status: DriverStatus): Promise<DriverView> {
+  private async setStatus(
+    id: string,
+    status: DriverStatus,
+    check: (tx: TenantTransaction) => Promise<void> = () => Promise.resolve(),
+  ): Promise<DriverView> {
     return this.database.withTenant(async (tx) => {
-      const updated = await tx
-        .update(drivers)
-        .set({ status, updatedAt: sql`now()` })
+      const [driver] = await tx
+        .select({
+          userId: drivers.userId,
+          fullName: drivers.fullName,
+          phone: drivers.phone,
+          locale: drivers.locale,
+        })
+        .from(drivers)
         .where(eq(drivers.id, id))
-        .returning({ id: drivers.id });
-      if (updated[0] === undefined) {
+        .for("update");
+      if (driver === undefined) {
         throw new NotFoundError("Driver");
       }
+      await check(tx);
+
+      const open = status === "ACTIVE";
+      let { userId } = driver;
+      if (userId !== null) {
+        if (open) {
+          await this.users.moveDriverPhone(tx, userId, driver.phone);
+        }
+        await this.users.setDriverAccess(tx, userId, open);
+      } else if (open) {
+        userId = await this.users.grantDriverAccess(tx, {
+          fullName: driver.fullName,
+          phone: driver.phone,
+          locale: localeSchema.parse(driver.locale),
+        });
+      }
+      await tx
+        .update(drivers)
+        .set({ status, userId, updatedAt: sql`now()` })
+        .where(eq(drivers.id, id));
       return this.viewById(tx, id);
     });
   }
