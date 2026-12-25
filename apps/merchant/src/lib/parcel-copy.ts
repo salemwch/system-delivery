@@ -23,6 +23,16 @@ export const PARCEL = {
     "Votre compte est suspendu. Contactez votre transporteur.",
     "Your account is suspended. Contact your courier.",
   ],
+  recipientBlocked: [
+    "شركة التوصيل لم تعد تقبل طرودًا لهذا المستلم. اتصلوا بها.",
+    "Votre transporteur n'accepte plus de colis pour ce destinataire. Contactez-le.",
+    "Your courier no longer accepts parcels for this recipient. Contact them.",
+  ],
+  noCod: [
+    "شركة التوصيل لا تقبل الدفع عند التسليم. اتركوا المبلغ فارغًا.",
+    "Votre transporteur ne propose pas le paiement à la livraison. Laissez le montant vide.",
+    "Your courier does not offer cash on delivery. Leave the amount empty.",
+  ],
   unavailable: [
     "الخدمة لا تستجيب. تحقّقوا من قائمة الطرود قبل إعادة المحاولة.",
     "Le service ne répond pas. Vérifiez la liste des colis avant de réessayer.",

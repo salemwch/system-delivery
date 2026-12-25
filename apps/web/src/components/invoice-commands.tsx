@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import {
   cancelInvoiceDraft,
@@ -46,7 +47,7 @@ export function IssueInvoiceButton({ invoiceId, locale }: { invoiceId: string; l
         pendingLabel={messages.loading}
         className="inline-flex min-h-9 items-center rounded-lg bg-brand px-4 py-2 text-sm font-semibold text-white transition hover:opacity-90 disabled:cursor-not-allowed disabled:opacity-60"
       />
-      <ErrorText state={state} fallback={messages.invoiceActionFailed} />
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }
@@ -64,7 +65,7 @@ export function MarkPaidButton({ invoiceId, locale }: { invoiceId: string; local
         pendingLabel={messages.loading}
         className="inline-flex min-h-9 items-center rounded-lg border border-brand bg-white px-4 py-2 text-sm font-semibold text-brand transition hover:bg-brand-soft disabled:cursor-not-allowed disabled:opacity-60"
       />
-      <ErrorText state={state} fallback={messages.invoiceActionFailed} />
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }
@@ -92,7 +93,7 @@ export function CancelDraftForm({ invoiceId, locale }: { invoiceId: string; loca
         pendingLabel={messages.loading}
         className="inline-flex min-h-9 items-center rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60"
       />
-      <ErrorText state={state} fallback={messages.invoiceActionFailed} />
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }
@@ -126,7 +127,7 @@ export function CreditNoteForm({ invoiceId, locale }: { invoiceId: string; local
         pendingLabel={messages.loading}
         className="inline-flex min-h-9 items-center rounded-lg border border-amber-400 bg-white px-4 py-2 text-sm font-semibold text-amber-800 transition hover:bg-amber-50 disabled:cursor-not-allowed disabled:opacity-60"
       />
-      <ErrorText state={state} fallback={messages.invoiceActionFailed} />
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }
@@ -145,29 +146,5 @@ function SubmitButton({
     <button type="submit" disabled={pending} className={className}>
       {pending ? pendingLabel : label}
     </button>
-  );
-}
-
-/**
- * The API's own error code, falling back to a generic sentence.
- *
- * Showing the code matters: `INVOICE_EMPTY` and `INVOICE_NOT_DRAFT` need
- * different fixes, and a single "something went wrong" leaves the operator
- * clicking the same button again.
- */
-function ErrorText({
-  state,
-  fallback,
-}: {
-  state: { readonly error: string | null };
-  fallback: string;
-}) {
-  if (state.error === null) {
-    return null;
-  }
-  return (
-    <p role="alert" className="text-xs font-medium text-red-700">
-      {fallback} <span className="ltr-isolate font-mono">({state.error})</span>
-    </p>
   );
 }

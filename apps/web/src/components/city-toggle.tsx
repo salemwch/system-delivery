@@ -3,6 +3,7 @@
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { setCityActive } from "@/lib/city-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -35,11 +36,7 @@ export function CityToggle({
         label={active ? messages.retire : messages.restore}
         pending={messages.loading}
       />
-      {state.error === null ? null : (
-        <p role="alert" className="mt-1 text-xs font-medium text-red-700">
-          <span className="ltr-isolate font-mono">{state.error}</span>
-        </p>
-      )}
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }

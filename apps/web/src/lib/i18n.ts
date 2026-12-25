@@ -113,7 +113,6 @@ interface Messages {
   readonly legalAddress: string;
   readonly issueWarning: string;
   readonly correctsInvoice: string;
-  readonly invoiceActionFailed: string;
   readonly pickupAddress: string;
   readonly pickupAddressHint: string;
   readonly city: string;
@@ -386,7 +385,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     legalAddress: "العنوان القانوني",
     issueWarning: "الإصدار نهائي: يستهلك رقمًا لا يمكن استرجاعه، وتصبح الفاتورة غير قابلة للتعديل.",
     correctsInvoice: "يلغي ويعوض الفاتورة",
-    invoiceActionFailed: "تعذّر تنفيذ العملية.",
     pickupAddress: "عنوان الاستلام",
     pickupAddressHint: "بدونه لا يمكن طلب استلام لهذا التاجر",
     city: "المدينة",
@@ -657,7 +655,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     issueWarning:
       "L'émission est définitive : elle consomme un numéro non réutilisable et fige la facture.",
     correctsInvoice: "Annule et remplace la facture",
-    invoiceActionFailed: "L'opération n'a pas pu aboutir.",
     pickupAddress: "Adresse de ramassage",
     pickupAddressHint: "Sans elle, aucun ramassage ne peut être demandé pour ce commerçant",
     city: "Ville",
@@ -931,7 +928,6 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     issueWarning:
       "Issuing is final: it consumes a number that cannot be reused and freezes the invoice.",
     correctsInvoice: "Cancels and replaces invoice",
-    invoiceActionFailed: "The operation could not be completed.",
     pickupAddress: "Pickup address",
     pickupAddressHint: "Without it, no pickup can be requested for this merchant",
     city: "City",

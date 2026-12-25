@@ -4,7 +4,10 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
+import type { FormState } from "@/lib/form-state";
 import { createInventoryItem, recordMovement, transferStock } from "@/lib/inventory-actions";
 import { MESSAGES } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
@@ -89,15 +92,27 @@ function MovementForm({
       action={action}
       className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-3"
     >
-      <Field label={messages.item} name="itemId" error={state.fieldErrors["itemId"]}>
+      <Field
+        label={messages.item}
+        name="itemId"
+        error={fieldErrorMessage(state.fieldErrors["itemId"], locale)}
+      >
         <Select id="itemId" name="itemId" options={items} required />
       </Field>
 
-      <Field label={messages.network} name="hubId" error={state.fieldErrors["hubId"]}>
+      <Field
+        label={messages.network}
+        name="hubId"
+        error={fieldErrorMessage(state.fieldErrors["hubId"], locale)}
+      >
         <Select id="hubId" name="hubId" options={hubs} required />
       </Field>
 
-      <Field label={messages.quantity} name="quantity" error={state.fieldErrors["quantity"]}>
+      <Field
+        label={messages.quantity}
+        name="quantity"
+        error={fieldErrorMessage(state.fieldErrors["quantity"], locale)}
+      >
         <input
           id="quantity"
           name="quantity"
@@ -113,14 +128,22 @@ function MovementForm({
         questions: IN/OUT is arithmetic, the reason is why — and a monthly review
         reads the reason, not the sign.
       */}
-      <Field label={messages.direction} name="direction" error={state.fieldErrors["direction"]}>
+      <Field
+        label={messages.direction}
+        name="direction"
+        error={fieldErrorMessage(state.fieldErrors["direction"], locale)}
+      >
         <select id="direction" name="direction" defaultValue="IN" className={INPUT_CLASS}>
           <option value="IN">{messages.stockIn}</option>
           <option value="OUT">{messages.stockOut}</option>
         </select>
       </Field>
 
-      <Field label={messages.reason} name="reason" error={state.fieldErrors["reason"]}>
+      <Field
+        label={messages.reason}
+        name="reason"
+        error={fieldErrorMessage(state.fieldErrors["reason"], locale)}
+      >
         <select id="reason" name="reason" defaultValue="RECEIPT" className={INPUT_CLASS}>
           {REASONS.map((reason) => (
             <option key={reason} value={reason}>
@@ -130,12 +153,21 @@ function MovementForm({
         </select>
       </Field>
 
-      <Field label={messages.notes} name="note" error={state.fieldErrors["note"]}>
+      <Field
+        label={messages.notes}
+        name="note"
+        error={fieldErrorMessage(state.fieldErrors["note"], locale)}
+      >
         <input id="note" name="note" maxLength={500} className={INPUT_CLASS} />
       </Field>
 
       <div className="sm:col-span-3">
-        <Submit label={messages.recordMovement} pendingLabel={messages.loading} state={state} />
+        <Submit
+          label={messages.recordMovement}
+          pendingLabel={messages.loading}
+          state={state}
+          locale={locale}
+        />
       </div>
     </form>
   );
@@ -158,11 +190,19 @@ function TransferForm({
       action={action}
       className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-2"
     >
-      <Field label={messages.item} name="itemId" error={state.fieldErrors["itemId"]}>
+      <Field
+        label={messages.item}
+        name="itemId"
+        error={fieldErrorMessage(state.fieldErrors["itemId"], locale)}
+      >
         <Select id="itemId" name="itemId" options={items} required />
       </Field>
 
-      <Field label={messages.quantity} name="quantity" error={state.fieldErrors["quantity"]}>
+      <Field
+        label={messages.quantity}
+        name="quantity"
+        error={fieldErrorMessage(state.fieldErrors["quantity"], locale)}
+      >
         <input
           id="quantity"
           name="quantity"
@@ -173,16 +213,29 @@ function TransferForm({
         />
       </Field>
 
-      <Field label={messages.transferFrom} name="fromHubId" error={state.fieldErrors["fromHubId"]}>
+      <Field
+        label={messages.transferFrom}
+        name="fromHubId"
+        error={fieldErrorMessage(state.fieldErrors["fromHubId"], locale)}
+      >
         <Select id="fromHubId" name="fromHubId" options={hubs} required />
       </Field>
 
-      <Field label={messages.transferTo} name="toHubId" error={state.fieldErrors["toHubId"]}>
+      <Field
+        label={messages.transferTo}
+        name="toHubId"
+        error={fieldErrorMessage(state.fieldErrors["toHubId"], locale)}
+      >
         <Select id="toHubId" name="toHubId" options={hubs} required />
       </Field>
 
       <div className="sm:col-span-2">
-        <Submit label={messages.transferStock} pendingLabel={messages.loading} state={state} />
+        <Submit
+          label={messages.transferStock}
+          pendingLabel={messages.loading}
+          state={state}
+          locale={locale}
+        />
       </div>
     </form>
   );
@@ -197,7 +250,11 @@ function ItemForm({ locale }: { locale: Locale }) {
       action={action}
       className="grid gap-4 rounded-xl border border-slate-200 bg-white p-4 sm:grid-cols-3"
     >
-      <Field label={messages.reference} name="sku" error={state.fieldErrors["sku"]}>
+      <Field
+        label={messages.reference}
+        name="sku"
+        error={fieldErrorMessage(state.fieldErrors["sku"], locale)}
+      >
         <input
           id="sku"
           name="sku"
@@ -208,15 +265,27 @@ function ItemForm({ locale }: { locale: Locale }) {
         />
       </Field>
 
-      <Field label={messages.item} name="name" error={state.fieldErrors["name"]}>
+      <Field
+        label={messages.item}
+        name="name"
+        error={fieldErrorMessage(state.fieldErrors["name"], locale)}
+      >
         <input id="name" name="name" required maxLength={200} className={INPUT_CLASS} />
       </Field>
 
-      <Field label={messages.nameArabic} name="nameAr" error={state.fieldErrors["nameAr"]}>
+      <Field
+        label={messages.nameArabic}
+        name="nameAr"
+        error={fieldErrorMessage(state.fieldErrors["nameAr"], locale)}
+      >
         <input id="nameAr" name="nameAr" dir="rtl" maxLength={200} className={INPUT_CLASS} />
       </Field>
 
-      <Field label={messages.unit} name="unit" error={state.fieldErrors["unit"]}>
+      <Field
+        label={messages.unit}
+        name="unit"
+        error={fieldErrorMessage(state.fieldErrors["unit"], locale)}
+      >
         <select id="unit" name="unit" defaultValue="UNIT" className={INPUT_CLASS}>
           {UNITS.map((unit) => (
             <option key={unit} value={unit}>
@@ -230,7 +299,7 @@ function ItemForm({ locale }: { locale: Locale }) {
         label={messages.reorderLevel}
         name="reorderLevel"
         hint={messages.reorderLevelHint}
-        error={state.fieldErrors["reorderLevel"]}
+        error={fieldErrorMessage(state.fieldErrors["reorderLevel"], locale)}
       >
         <input
           id="reorderLevel"
@@ -242,7 +311,12 @@ function ItemForm({ locale }: { locale: Locale }) {
       </Field>
 
       <div className="sm:col-span-3">
-        <Submit label={messages.create} pendingLabel={messages.loading} state={state} />
+        <Submit
+          label={messages.create}
+          pendingLabel={messages.loading}
+          state={state}
+          locale={locale}
+        />
       </div>
     </form>
   );
@@ -277,10 +351,12 @@ function Submit({
   label,
   pendingLabel,
   state,
+  locale,
 }: {
   label: string;
   pendingLabel: string;
-  state: { readonly error: string | null };
+  state: FormState;
+  locale: Locale;
 }) {
   const { pending } = useFormStatus();
   return (
@@ -288,11 +364,7 @@ function Submit({
       <button type="submit" disabled={pending} className={BUTTON_CLASS}>
         {pending ? pendingLabel : label}
       </button>
-      {state.error === null || state.error === "validation" ? null : (
-        <p role="alert" className="text-sm font-medium text-red-700">
-          <span className="ltr-isolate font-mono">{state.error}</span>
-        </p>
-      )}
+      <Refusal state={state} locale={locale} inputsExplain />
     </div>
   );
 }

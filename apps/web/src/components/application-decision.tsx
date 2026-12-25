@@ -4,6 +4,7 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { approveApplication, rejectApplication } from "@/lib/application-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -106,11 +107,7 @@ function ApproveForm({
         />
       </div>
 
-      {state.error === null ? null : (
-        <p role="alert" className="text-xs font-medium text-red-700">
-          <span className="ltr-isolate font-mono">{state.error}</span>
-        </p>
-      )}
+      <Refusal state={state} locale={locale} />
     </form>
   );
 }
@@ -159,11 +156,7 @@ function RejectForm({
         </button>
       </div>
 
-      {state.error === null || state.error === "validation" ? null : (
-        <p role="alert" className="text-xs font-medium text-red-700">
-          <span className="ltr-isolate font-mono">{state.error}</span>
-        </p>
-      )}
+      <Refusal state={state} locale={locale} inputsExplain />
     </form>
   );
 }

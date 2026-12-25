@@ -233,6 +233,7 @@ export default async function ShipmentDetailPage({
         currency={shipment.currency}
         exponent={shipment.currencyExponent}
         canRequest={!OVER.includes(shipment.status) && can(P.SHIPMENT_UPDATE)}
+        canChangeCod={NOT_COLLECTED.includes(shipment.status)}
         appliesImmediately={can(P.SHIPMENT_AMEND_APPROVE)}
         amendments={amendments.map((amendment) => ({
           id: amendment.id,

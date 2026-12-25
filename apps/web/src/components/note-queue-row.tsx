@@ -4,6 +4,7 @@ import Link from "next/link";
 import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
+import { Refusal } from "@/components/refusal";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { updateNote } from "@/lib/note-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -54,11 +55,7 @@ export function NoteQueueRow({
             <input type="hidden" name="noteId" value={note.id} />
             <input type="hidden" name="resolved" value={open ? "true" : "false"} />
             <Submit label={open ? messages.resolveRemark : messages.reopen} />
-            {state.error === null ? null : (
-              <p role="alert" className="mt-1 text-xs font-medium text-red-700">
-                <span className="ltr-isolate font-mono">{state.error}</span>
-              </p>
-            )}
+            <Refusal state={state} locale={locale} />
           </form>
         ) : null}
       </td>

@@ -80,8 +80,10 @@ export function fieldErrorMessage(value: string | undefined, locale: Locale): st
     case "format":
       return messages.errorFormat;
     case "windowOrder":
+    case "periodOrder":
       return messages.errorWindowOrder;
     default:
-      return apiErrorMessage(value, locale);
+      // An API code routed here, or the schema's own English for a bad value.
+      return /^[A-Z][A-Z_]+$/u.test(value) ? apiErrorMessage(value, locale) : messages.errorFormat;
   }
 }

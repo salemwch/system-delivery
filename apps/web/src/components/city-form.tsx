@@ -4,6 +4,8 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { saveCity } from "@/lib/city-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -60,7 +62,11 @@ export function CityForm({
       <input type="hidden" name="exponent" value={exponent} />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={messages.reference} name="code" error={state.fieldErrors["code"]}>
+        <Field
+          label={messages.reference}
+          name="code"
+          error={fieldErrorMessage(state.fieldErrors["code"], locale)}
+        >
           <input
             id="code"
             name="code"
@@ -73,7 +79,11 @@ export function CityForm({
           />
         </Field>
 
-        <Field label={messages.city} name="name" error={state.fieldErrors["name"]}>
+        <Field
+          label={messages.city}
+          name="name"
+          error={fieldErrorMessage(state.fieldErrors["name"], locale)}
+        >
           <input
             id="name"
             name="name"
@@ -84,7 +94,11 @@ export function CityForm({
           />
         </Field>
 
-        <Field label={messages.nameArabic} name="nameAr" error={state.fieldErrors["nameAr"]}>
+        <Field
+          label={messages.nameArabic}
+          name="nameAr"
+          error={fieldErrorMessage(state.fieldErrors["nameAr"], locale)}
+        >
           <input
             id="nameAr"
             name="nameAr"
@@ -98,7 +112,7 @@ export function CityForm({
         <Field
           label={messages.governorate}
           name="governorate"
-          error={state.fieldErrors["governorate"]}
+          error={fieldErrorMessage(state.fieldErrors["governorate"], locale)}
         >
           <input
             id="governorate"
@@ -113,7 +127,7 @@ export function CityForm({
         <Field
           label={messages.postalCode}
           name="postalCode"
-          error={state.fieldErrors["postalCode"]}
+          error={fieldErrorMessage(state.fieldErrors["postalCode"], locale)}
         >
           <input
             id="postalCode"
@@ -127,7 +141,7 @@ export function CityForm({
         <Field
           label={messages.deliveryDelay}
           name="deliveryDelayDays"
-          error={state.fieldErrors["deliveryDelayDays"]}
+          error={fieldErrorMessage(state.fieldErrors["deliveryDelayDays"], locale)}
         >
           <input
             id="deliveryDelayDays"
@@ -149,7 +163,7 @@ export function CityForm({
         <Field
           label={`${messages.deliveryFee} (${currency})`}
           name="deliveryFee"
-          error={state.fieldErrors["deliveryFee"]}
+          error={fieldErrorMessage(state.fieldErrors["deliveryFee"], locale)}
         >
           <input
             id="deliveryFee"
@@ -166,7 +180,7 @@ export function CityForm({
         <Field
           label={`${messages.returnFee} (${currency})`}
           name="returnFee"
-          error={state.fieldErrors["returnFee"]}
+          error={fieldErrorMessage(state.fieldErrors["returnFee"], locale)}
         >
           <input
             id="returnFee"
@@ -185,7 +199,7 @@ export function CityForm({
         label={messages.aliasesLabel}
         name="aliases"
         hint={messages.aliasesHint}
-        error={state.fieldErrors["aliases"]}
+        error={fieldErrorMessage(state.fieldErrors["aliases"], locale)}
       >
         <textarea
           id="aliases"
@@ -202,11 +216,7 @@ export function CityForm({
           label={city === null ? messages.addCity : messages.save}
           pendingLabel={messages.loading}
         />
-        {state.error === null ? null : (
-          <p role="alert" className="text-sm font-medium text-red-700">
-            <span className="ltr-isolate font-mono">{state.error}</span>
-          </p>
-        )}
+        <Refusal state={state} locale={locale} />
       </div>
     </form>
   );

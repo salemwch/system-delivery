@@ -63,6 +63,8 @@ export function CreateShipmentForm({
     SENDER_ADDRESS_REQUIRED: t.pickupMissing,
     SENDER_CONTACT_REQUIRED: t.contactMissing,
     MERCHANT_SUSPENDED: t.suspended,
+    RECIPIENT_BLOCKED: t.recipientBlocked,
+    FEATURE_NOT_ENTITLED: t.noCod,
     UNAVAILABLE: t.unavailable,
   };
   const errorFor = (field: string): string | undefined => {

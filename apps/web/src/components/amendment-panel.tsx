@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { requestAmendment } from "@/lib/amendment-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -37,6 +39,7 @@ export function AmendmentPanel({
   exponent,
   amendments,
   canRequest,
+  canChangeCod,
   appliesImmediately,
 }: {
   locale: Locale;
@@ -45,6 +48,8 @@ export function AmendmentPanel({
   exponent: number;
   amendments: readonly AmendmentItem[];
   canRequest: boolean;
+  /** Fixed once the parcel leaves the merchant; the field would only be refused. */
+  canChangeCod: boolean;
   appliesImmediately: boolean;
 }) {
   const messages = MESSAGES[locale];
@@ -108,7 +113,7 @@ export function AmendmentPanel({
             <Field
               label={messages.contact}
               name="recipientName"
-              error={state.fieldErrors["recipientName"]}
+              error={fieldErrorMessage(state.fieldErrors["recipientName"], locale)}
             >
               <input
                 id="recipientName"
@@ -122,7 +127,7 @@ export function AmendmentPanel({
               label={messages.phone}
               name="recipientPhone"
               hint="24201314"
-              error={state.fieldErrors["recipientPhone"]}
+              error={fieldErrorMessage(state.fieldErrors["recipientPhone"], locale)}
             >
               <input
                 id="recipientPhone"
@@ -136,7 +141,7 @@ export function AmendmentPanel({
             <Field
               label={messages.destination}
               name="destinationRawInput"
-              error={state.fieldErrors["destinationRawInput"]}
+              error={fieldErrorMessage(state.fieldErrors["destinationRawInput"], locale)}
             >
               <input
                 id="destinationRawInput"
@@ -149,7 +154,7 @@ export function AmendmentPanel({
             <Field
               label={messages.city}
               name="destinationCity"
-              error={state.fieldErrors["destinationCity"]}
+              error={fieldErrorMessage(state.fieldErrors["destinationCity"], locale)}
             >
               <input
                 id="destinationCity"
@@ -159,28 +164,32 @@ export function AmendmentPanel({
               />
             </Field>
 
-            {/*
-              Text with inputMode="decimal", not type="number": a number input
-              strips the trailing zero from "45.000", which an operator entering
-              millimes reads as the value having changed.
-            */}
-            <Field
-              label={`${messages.codCollected} (${currency})`}
-              name="codAmount"
-              error={state.fieldErrors["codAmount"]}
-            >
-              <input
-                id="codAmount"
+            {canChangeCod ? (
+              // Text with inputMode="decimal", not type="number": a number input
+              // strips the trailing zero from "45.000", which an operator
+              // entering millimes reads as the value having changed.
+              <Field
+                label={`${messages.codCollected} (${currency})`}
                 name="codAmount"
-                type="text"
-                inputMode="decimal"
-                placeholder={(0).toFixed(exponent)}
-                className={`${INPUT_CLASS} text-end tabular-nums`}
-              />
-            </Field>
+                error={fieldErrorMessage(state.fieldErrors["codAmount"], locale)}
+              >
+                <input
+                  id="codAmount"
+                  name="codAmount"
+                  type="text"
+                  inputMode="decimal"
+                  placeholder={(0).toFixed(exponent)}
+                  className={`${INPUT_CLASS} text-end tabular-nums`}
+                />
+              </Field>
+            ) : null}
           </div>
 
-          <Field label={messages.reason} name="reason" error={state.fieldErrors["reason"]}>
+          <Field
+            label={messages.reason}
+            name="reason"
+            error={fieldErrorMessage(state.fieldErrors["reason"], locale)}
+          >
             <input id="reason" name="reason" maxLength={1000} className={INPUT_CLASS} />
           </Field>
 
@@ -198,11 +207,7 @@ export function AmendmentPanel({
             >
               {messages.cancel}
             </button>
-            {state.error === null || state.error === "validation" ? null : (
-              <p role="alert" className="text-sm font-medium text-red-700">
-                <span className="ltr-isolate font-mono">{state.error}</span>
-              </p>
-            )}
+            <Refusal state={state} locale={locale} inputsExplain />
           </div>
         </form>
       ) : (

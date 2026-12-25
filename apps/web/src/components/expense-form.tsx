@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { recordExpense } from "@/lib/expense-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -70,7 +72,11 @@ export function ExpenseForm({
       <input type="hidden" name="exponent" value={exponent} />
 
       <div className="grid gap-4 sm:grid-cols-2">
-        <Field label={messages.category} name="categoryId" error={state.fieldErrors["categoryId"]}>
+        <Field
+          label={messages.category}
+          name="categoryId"
+          error={fieldErrorMessage(state.fieldErrors["categoryId"], locale)}
+        >
           <select
             id="categoryId"
             name="categoryId"
@@ -97,7 +103,7 @@ export function ExpenseForm({
         <Field
           label={`${messages.amount} (${currency})`}
           name="amount"
-          error={state.fieldErrors["amount"]}
+          error={fieldErrorMessage(state.fieldErrors["amount"], locale)}
         >
           <input
             id="amount"
@@ -110,7 +116,11 @@ export function ExpenseForm({
           />
         </Field>
 
-        <Field label={messages.spentOn} name="spentOn" error={state.fieldErrors["spentOn"]}>
+        <Field
+          label={messages.spentOn}
+          name="spentOn"
+          error={fieldErrorMessage(state.fieldErrors["spentOn"], locale)}
+        >
           <input
             id="spentOn"
             name="spentOn"
@@ -125,7 +135,7 @@ export function ExpenseForm({
           label={messages.supplierReference}
           name="supplierReference"
           hint={messages.supplierReferenceHint}
-          error={state.fieldErrors["supplierReference"]}
+          error={fieldErrorMessage(state.fieldErrors["supplierReference"], locale)}
         >
           <input
             id="supplierReference"
@@ -135,7 +145,11 @@ export function ExpenseForm({
           />
         </Field>
 
-        <Field label={messages.paidFrom} name="paidFrom" error={state.fieldErrors["paidFrom"]}>
+        <Field
+          label={messages.paidFrom}
+          name="paidFrom"
+          error={fieldErrorMessage(state.fieldErrors["paidFrom"], locale)}
+        >
           <select
             id="paidFrom"
             name="paidFrom"
@@ -155,7 +169,7 @@ export function ExpenseForm({
             label={messages.paidFromHub}
             name="paidFromHubId"
             hint={messages.paidFromHubHint}
-            error={state.fieldErrors["paidFromHubId"]}
+            error={fieldErrorMessage(state.fieldErrors["paidFromHubId"], locale)}
           >
             <select
               id="paidFromHubId"
@@ -176,7 +190,11 @@ export function ExpenseForm({
           </Field>
         ) : null}
 
-        <Field label={messages.fleet} name="vehicleId" error={state.fieldErrors["vehicleId"]}>
+        <Field
+          label={messages.fleet}
+          name="vehicleId"
+          error={fieldErrorMessage(state.fieldErrors["vehicleId"], locale)}
+        >
           <select id="vehicleId" name="vehicleId" defaultValue="" className={INPUT_CLASS}>
             <option value="">—</option>
             {vehicles.map((vehicle) => (
@@ -187,7 +205,11 @@ export function ExpenseForm({
           </select>
         </Field>
 
-        <Field label={messages.network} name="hubId" error={state.fieldErrors["hubId"]}>
+        <Field
+          label={messages.network}
+          name="hubId"
+          error={fieldErrorMessage(state.fieldErrors["hubId"], locale)}
+        >
           <select id="hubId" name="hubId" defaultValue="" className={INPUT_CLASS}>
             <option value="">—</option>
             {hubs.map((hub) => (
@@ -202,7 +224,7 @@ export function ExpenseForm({
       <Field
         label={messages.description}
         name="description"
-        error={state.fieldErrors["description"]}
+        error={fieldErrorMessage(state.fieldErrors["description"], locale)}
       >
         <input
           id="description"
@@ -224,11 +246,7 @@ export function ExpenseForm({
         >
           {messages.cancel}
         </button>
-        {state.error === null || state.error === "validation" ? null : (
-          <p role="alert" className="text-sm font-medium text-red-700">
-            <span className="ltr-isolate font-mono">{state.error}</span>
-          </p>
-        )}
+        <Refusal state={state} locale={locale} inputsExplain />
       </div>
     </form>
   );

@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { updateTenantProfile } from "@/lib/tenant-actions";
 import { LOCALES, MESSAGES } from "@/lib/i18n";
@@ -34,7 +36,11 @@ export function TenantProfileForm({ locale, profile }: { locale: Locale; profile
       action={action}
       className="max-w-xl space-y-4 rounded-xl border border-slate-200 bg-white p-4"
     >
-      <Field label={messages.courierName} name="name" error={state.fieldErrors["name"]}>
+      <Field
+        label={messages.courierName}
+        name="name"
+        error={fieldErrorMessage(state.fieldErrors["name"], locale)}
+      >
         <input
           id="name"
           name="name"
@@ -49,7 +55,7 @@ export function TenantProfileForm({ locale, profile }: { locale: Locale; profile
         label={messages.timezoneLabel}
         name="timezone"
         hint={messages.timezoneHint}
-        error={state.fieldErrors["timezone"]}
+        error={fieldErrorMessage(state.fieldErrors["timezone"], locale)}
       >
         <select
           id="timezone"
@@ -103,7 +109,7 @@ export function TenantProfileForm({ locale, profile }: { locale: Locale; profile
       <Field
         label={messages.defaultLanguage}
         name="defaultLocale"
-        error={state.fieldErrors["defaultLocale"]}
+        error={fieldErrorMessage(state.fieldErrors["defaultLocale"], locale)}
       >
         <select
           id="defaultLocale"
@@ -123,11 +129,7 @@ export function TenantProfileForm({ locale, profile }: { locale: Locale; profile
 
       <div className="flex items-center gap-3">
         <Submit label={messages.save} pendingLabel={messages.loading} />
-        {state.error === null || state.error === "validation" ? null : (
-          <p role="alert" className="text-sm font-medium text-red-700">
-            <span className="ltr-isolate font-mono">{state.error}</span>
-          </p>
-        )}
+        <Refusal state={state} locale={locale} inputsExplain />
       </div>
     </form>
   );

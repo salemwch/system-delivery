@@ -245,9 +245,19 @@ export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
     "This parcel can no longer be changed.",
   ],
   COD_NOT_AMENDABLE: [
-    "لم يعد من الممكن تعديل مبلغ التحصيل.",
-    "Le montant à encaisser ne peut plus être modifié.",
-    "The cash amount can no longer be changed.",
+    "لا يمكن تعديل مبلغ التحصيل بعد استلام الطرد من التاجر.",
+    "Le montant à encaisser est figé dès que le colis est ramassé chez le commerçant.",
+    "The cash amount is fixed once the parcel has been collected from the merchant.",
+  ],
+  SHIPMENT_ON_ROUTE: [
+    "هذا الطرد في جولة. أخرجه منها قبل تغيير العنوان.",
+    "Ce colis est dans une tournée. Retirez-le de la tournée avant de changer l'adresse.",
+    "This parcel is on a route. Take it off the route before changing the address.",
+  ],
+  RECIPIENT_BLOCKED: [
+    "هذا المستلم محظور. لا يمكن إنشاء طرد جديد له.",
+    "Ce destinataire est bloqué : aucun nouveau colis ne peut lui être envoyé.",
+    "This recipient is blocked: no new parcel can be sent to them.",
   ],
   AMENDMENT_ALREADY_PENDING: [
     "يوجد طلب تعديل قيد الانتظار لهذا الطرد.",

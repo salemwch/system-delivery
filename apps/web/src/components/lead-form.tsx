@@ -4,6 +4,8 @@ import { useActionState, useState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { Refusal } from "@/components/refusal";
+import { fieldErrorMessage } from "@/lib/api-errors";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { logLead } from "@/lib/application-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -46,7 +48,7 @@ export function LeadForm({ locale }: { locale: Locale }) {
         <Field
           label={messages.merchants}
           name="businessName"
-          error={state.fieldErrors["businessName"]}
+          error={fieldErrorMessage(state.fieldErrors["businessName"], locale)}
         >
           <input
             id="businessName"
@@ -57,7 +59,11 @@ export function LeadForm({ locale }: { locale: Locale }) {
           />
         </Field>
 
-        <Field label={messages.contact} name="contactName" error={state.fieldErrors["contactName"]}>
+        <Field
+          label={messages.contact}
+          name="contactName"
+          error={fieldErrorMessage(state.fieldErrors["contactName"], locale)}
+        >
           <input
             id="contactName"
             name="contactName"
@@ -76,7 +82,7 @@ export function LeadForm({ locale }: { locale: Locale }) {
           label={messages.phone}
           name="contactPhone"
           hint="24201314"
-          error={state.fieldErrors["contactPhone"]}
+          error={fieldErrorMessage(state.fieldErrors["contactPhone"], locale)}
         >
           <input
             id="contactPhone"
@@ -88,7 +94,11 @@ export function LeadForm({ locale }: { locale: Locale }) {
           />
         </Field>
 
-        <Field label={messages.email} name="contactEmail" error={state.fieldErrors["contactEmail"]}>
+        <Field
+          label={messages.email}
+          name="contactEmail"
+          error={fieldErrorMessage(state.fieldErrors["contactEmail"], locale)}
+        >
           <input
             id="contactEmail"
             type="email"
@@ -98,14 +108,18 @@ export function LeadForm({ locale }: { locale: Locale }) {
           />
         </Field>
 
-        <Field label={messages.city} name="city" error={state.fieldErrors["city"]}>
+        <Field
+          label={messages.city}
+          name="city"
+          error={fieldErrorMessage(state.fieldErrors["city"], locale)}
+        >
           <input id="city" name="city" maxLength={120} className={INPUT_CLASS} />
         </Field>
 
         <Field
           label={messages.expectedVolume}
           name="expectedVolume"
-          error={state.fieldErrors["expectedVolume"]}
+          error={fieldErrorMessage(state.fieldErrors["expectedVolume"], locale)}
         >
           <input
             id="expectedVolume"
@@ -118,7 +132,11 @@ export function LeadForm({ locale }: { locale: Locale }) {
         </Field>
       </div>
 
-      <Field label={messages.reason} name="message" error={state.fieldErrors["message"]}>
+      <Field
+        label={messages.reason}
+        name="message"
+        error={fieldErrorMessage(state.fieldErrors["message"], locale)}
+      >
         <textarea id="message" name="message" rows={2} maxLength={2000} className={INPUT_CLASS} />
       </Field>
 
@@ -133,11 +151,7 @@ export function LeadForm({ locale }: { locale: Locale }) {
         >
           {messages.cancel}
         </button>
-        {state.error === null || state.error === "validation" ? null : (
-          <p role="alert" className="text-sm font-medium text-red-700">
-            <span className="ltr-isolate font-mono">{state.error}</span>
-          </p>
-        )}
+        <Refusal state={state} locale={locale} inputsExplain />
       </div>
     </form>
   );
