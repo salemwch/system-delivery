@@ -1,5 +1,6 @@
 export { IdentityModule } from "./identity.module.js";
 export { AuthService } from "./application/auth.service.js";
+export { UserService } from "./application/user.service.js";
 export { AccessService } from "./application/access.service.js";
 export { PasswordService } from "./application/password.service.js";
 export { TokenService } from "./application/token.service.js";

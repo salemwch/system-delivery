@@ -1,16 +1,15 @@
-import { randomBytes, randomUUID } from "node:crypto";
+import { randomUUID } from "node:crypto";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { VehicleService } from "../src/modules/fleet/application/vehicle.service.js";
-import { DriverService } from "../src/modules/fleet/application/driver.service.js";
+import type { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import { ShiftService } from "../src/modules/fleet/application/shift.service.js";
 import type { ShiftContext } from "../src/modules/fleet/application/shift.service.js";
 import { HubService } from "../src/modules/network/application/hub.service.js";
 import { AddressService } from "../src/modules/directory/application/address.service.js";
 import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
-import { FieldCipher } from "../src/shared/crypto/field-cipher.js";
 import { DatabaseService } from "../src/shared/database/database.service.js";
 import { TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
 import { BusinessRuleError, ConflictError } from "../src/shared/errors/index.js";
@@ -21,6 +20,7 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { driverService } from "./fleet.harness.js";
 
 /**
  * Fleet module: vehicles, drivers (with encrypted PII), shifts (the privacy gate)
@@ -99,9 +99,8 @@ describe("fleet", () => {
     const outbox = new OutboxService();
     const addresses = new AddressService(db, new ManualGeocodingProvider());
     const hubs = new HubService(db, outbox, addresses);
-    const cipher = new FieldCipher(randomBytes(32));
     vehicles = new VehicleService(db, outbox, hubs);
-    driversSvc = new DriverService(db, outbox, hubs, cipher);
+    driversSvc = driverService(db, hubs);
     shiftsSvc = new ShiftService(db, outbox);
   }, 240_000);
 

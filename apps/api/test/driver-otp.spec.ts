@@ -2,9 +2,13 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
+import { AddressService } from "../src/modules/directory/application/address.service.js";
+import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
+import type { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import type { AuthService } from "../src/modules/identity/application/auth.service.js";
 import type { OtpService } from "../src/modules/identity/application/otp.service.js";
 import { UserService } from "../src/modules/identity/application/user.service.js";
+import { HubService } from "../src/modules/network/application/hub.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
 import { DatabaseService } from "../src/shared/database/database.service.js";
 import { TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
@@ -17,6 +21,7 @@ import {
 import type { TestDatabase } from "./database.harness.js";
 import { buildAuthStack } from "./auth.factory.js";
 import type { CapturingNotificationProvider } from "./auth.factory.js";
+import { driverService } from "./fleet.harness.js";
 
 /**
  * Driver phone/OTP login (docs/01-mvp-scope.md §4.1 #1.4).
@@ -37,6 +42,7 @@ describe("driver otp", () => {
   let otp: OtpService;
   let sms: CapturingNotificationProvider;
   let usersService: UserService;
+  let drivers: DriverService;
   let createdTenants: string[] = [];
 
   const PHONE = "+21620555001";
@@ -84,6 +90,14 @@ describe("driver otp", () => {
     const stack = buildAuthStack(db);
     ({ auth, otp, sms } = stack);
     usersService = new UserService(db, stack.passwords, new OutboxService(), stack.audit);
+    drivers = driverService(
+      db,
+      new HubService(
+        db,
+        new OutboxService(),
+        new AddressService(db, new ManualGeocodingProvider()),
+      ),
+    );
   }, 240_000);
 
   afterEach(async () => {
@@ -153,6 +167,104 @@ describe("driver otp", () => {
       // Arabic, because a driver who reads Arabic gets Arabic.
       expect(message?.body).toContain("رمز الدخول");
       expect(message?.channel).toBe("SMS");
+    });
+  });
+
+  // ── The driver record decides who gets in ──────────────────────────────────
+
+  describe("a driver's way in", () => {
+    const hire = (tenantId: string, extra: object = {}) =>
+      asAdmin(tenantId, () =>
+        drivers.create({
+          employeeCode: "D-7",
+          fullName: "Ali Ben Salah",
+          phone: PHONE,
+          employmentType: "EMPLOYEE",
+          ...extra,
+        }),
+      );
+
+    async function signIn(tenantId: string, phone = PHONE) {
+      sms.clear();
+      // Past the limit on how many codes one number may ask for.
+      await withTenantContext(
+        database.migrator,
+        tenantId,
+        (tx) => tx`update otp_codes set created_at = created_at - interval '1 day'`,
+      );
+      const code = await requestCode(tenantId, phone);
+      return code === null ? null : auth.verifyDriverOtp(tenantId, phone, code);
+    }
+
+    it("opens with their activation, and ends with their suspension", async () => {
+      const tenantId = await seedTenant("otp-hire");
+      const { id } = await hire(tenantId);
+      expect(await signIn(tenantId)).toBeNull();
+
+      const active = await asAdmin(tenantId, () => drivers.activate(id));
+      const session = await signIn(tenantId);
+      if (session?.ok !== true) throw new Error("expected a session");
+      expect(session.session.principal.userId).toBe(active.userId);
+
+      await asAdmin(tenantId, () => drivers.suspend(id));
+      expect(await signIn(tenantId)).toBeNull();
+      expect((await auth.refresh(tenantId, session.session.refreshToken)).ok).toBe(false);
+
+      await asAdmin(tenantId, () => drivers.activate(id));
+      expect((await signIn(tenantId))?.ok).toBe(true);
+    });
+
+    it("moves to their new number, and closes what the old one opened", async () => {
+      const tenantId = await seedTenant("otp-move");
+      const { id } = await hire(tenantId);
+      await asAdmin(tenantId, () => drivers.activate(id));
+      const before = await signIn(tenantId);
+      if (before?.ok !== true) throw new Error("expected a session");
+
+      const moved = "+21620555777";
+      await asAdmin(tenantId, () => drivers.update(id, { phone: moved }));
+      expect((await auth.refresh(tenantId, before.session.refreshToken)).ok).toBe(false);
+      expect(await signIn(tenantId)).toBeNull();
+      expect((await signIn(tenantId, moved))?.ok).toBe(true);
+    });
+
+    it("refuses a number that already opens another account", async () => {
+      const tenantId = await seedTenant("otp-taken");
+      await seedDriver(tenantId, PHONE, "DISPATCHER");
+      const { id } = await hire(tenantId);
+      await expect(asAdmin(tenantId, () => drivers.activate(id))).rejects.toMatchObject({
+        code: "USER_PHONE_TAKEN",
+      });
+      expect((await asAdmin(tenantId, () => drivers.getById(id))).status).toBe("PENDING");
+    });
+
+    it("gives an owner who also drives a driver's rights, never an owner's", async () => {
+      const tenantId = await seedTenant("otp-owner");
+      const { user } = await asAdmin(tenantId, () =>
+        usersService.create({
+          email: email("owner"),
+          fullName: "Patron",
+          phone: PHONE,
+          roles: ["OWNER", "DRIVER"],
+        }),
+      );
+      const { id } = await hire(tenantId, { userId: user.id });
+      await asAdmin(tenantId, () => drivers.activate(id));
+
+      const first = await signIn(tenantId);
+      if (first?.ok !== true) throw new Error("expected a session");
+      const renewed = await auth.refresh(tenantId, first.session.refreshToken);
+      if (!renewed.ok) throw new Error("expected a renewed session");
+      for (const { principal } of [first.session, renewed.session]) {
+        expect(principal.roles).toEqual(["DRIVER"]);
+        expect(principal.permissions.has("user:manage")).toBe(false);
+      }
+
+      // Their driving stops. Their office login does not.
+      await asAdmin(tenantId, () => drivers.suspend(id));
+      expect(await signIn(tenantId)).toBeNull();
+      const still = await asAdmin(tenantId, () => usersService.getById(user.id));
+      expect(still.status).toBe("ACTIVE");
     });
   });
 

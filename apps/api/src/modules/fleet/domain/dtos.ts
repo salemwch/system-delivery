@@ -17,7 +17,7 @@ const e164 = z
 
 const isoDate = z.iso.date("must be an ISO date, YYYY-MM-DD");
 
-const locale = z.enum(["ar", "fr", "en"]);
+export const localeSchema = z.enum(["ar", "fr", "en"]);
 
 /** A non-negative integer amount in minor units, carried as bigint. */
 const amountMinor = z
@@ -93,7 +93,7 @@ export const createDriverSchema = z.strictObject({
   homeHubId: z.uuid().optional(),
   defaultVehicleId: z.uuid().optional(),
   skills: z.array(nonEmpty("skill")).optional(),
-  locale: locale.optional(),
+  locale: localeSchema.optional(),
   userId: z.uuid().optional(),
   deviceId: z.string().trim().min(1).optional(),
   appVersion: z.string().trim().min(1).optional(),
@@ -106,13 +106,14 @@ export const updateDriverSchema = z
     // Phone is the auth identity; changing it requires re-verification (rule 6),
     // but the field itself is editable here.
     phone: e164.optional(),
+    employmentType: employmentType.optional(),
     nationalId: z.string().trim().min(1).max(64).nullable().optional(),
     licenceNumber: z.string().trim().min(1).max(64).nullable().optional(),
     licenceExpiryAt: isoDate.nullable().optional(),
     homeHubId: z.uuid().nullable().optional(),
     defaultVehicleId: z.uuid().nullable().optional(),
     skills: z.array(nonEmpty("skill")).optional(),
-    locale: locale.optional(),
+    locale: localeSchema.optional(),
     deviceId: z.string().trim().min(1).nullable().optional(),
     appVersion: z.string().trim().min(1).nullable().optional(),
   })

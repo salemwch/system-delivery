@@ -57,6 +57,10 @@ Clients branch on `code`, **never** on `detail` text (which is localised).
 | `SHIPMENT_ALREADY_ON_MANIFEST` | 409 | On this manifest, or on another that has not been received |
 | `BARCODE_NOT_ON_MANIFEST` | 422 | Received but not expected; recorded as a discrepancy |
 | `MANIFEST_HAS_UNRESOLVED_DISCREPANCIES` | 422 | Explain each one before closing |
+| `HUB_HOLDS_PARCELS` · `HUB_HAS_OPEN_MANIFESTS` · `HUB_HOLDS_CASH` | 422 | A hub closes empty |
+| `DRIVER_HOLDS_CASH` · `DRIVER_HOLDS_PARCELS` · `DRIVER_HAS_OPEN_ROUTE` | 422 | A driver leaves with nothing in hand |
+| `USER_PHONE_TAKEN` | 409 | One phone opens one account |
+| `USER_CANNOT_DEMOTE_SELF` · `USER_LAST_OWNER` · `USER_IS_MERCHANT_LOGIN` | 422 | Role changes |
 | `CORRECTION_NOT_PENDING` | 409 | Address correction already decided (or applied, or superseded) |
 | `MEDIA_NOT_ACCEPTED` | 409 | POD media slot requested for a parcel not out for delivery |
 | `MEDIA_LIMIT_REACHED` | 409 | 1 signature / 5 photos per parcel (rejected slots not counted) |
@@ -637,6 +641,20 @@ Added 2026-12-25. Permissions `shipment:read` **and** `route:read`, so not a mer
 
 ## 5. Driver Operations
 
+### `POST /v1/drivers/{id}/activate` · `/suspend` · `/deactivate`
+
+**Auth.** `driver:update`. No body. The driver's way into the app follows their status:
+
+- **activate** creates their login if they have none, on the phone they are registered with. `USER_PHONE_TAKEN` when that number already opens another account.
+- **suspend** ends their sessions and refuses new codes. Everything they hold stays recorded.
+- **deactivate** is refused while they hold something: `DRIVER_HOLDS_CASH`, `DRIVER_HOLDS_PARCELS`, `DRIVER_HAS_OPEN_ROUTE`, `DRIVER_SHIFT_OPEN`.
+
+A new `phone` sent to `PATCH /v1/drivers/{id}` moves the login to that number and ends the sessions opened with the old one. A session opened with a code carries the `DRIVER` role only, whatever else the person is.
+
+### `PUT /v1/users/{id}/roles`
+
+**Auth.** `user:manage`. `{ "roles": ["HUB_OPERATOR", "FINANCE"] }` replaces them all, ends the person's sessions, and writes `user.role_granted` / `user.role_revoked` to the audit trail. Refused: `USER_CANNOT_DEMOTE_SELF`, `USER_LAST_OWNER`, `USER_IS_MERCHANT_LOGIN`.
+
 ### `POST /v1/drivers/me/shifts` · `POST /v1/drivers/me/shifts/{id}/end`
 
 Start request: `{ "vehicleId": "018f7c11-...", "hubId": "018f7b00-...", "location": {...} }` → `201`
@@ -813,6 +831,10 @@ Finalise → `200`
 `{ "idempotencyKey": "...", "trackingNumber": "CTN-8K3M-92XQ" }` → `200` with `status` `ACCEPTED` or `REJECTED` and, when refused, a `code`: `SHIPMENT_NOT_FOUND`, `SHIPMENT_AT_ANOTHER_HUB` or `SHIPMENT_NOT_RECEIVABLE`. A refusal is not an error: the operator is unloading and keeps scanning.
 
 **Emits.** `manifest.sealed` / `.dispatched` / `.received` / `.discrepancy_raised` / `.reconciled`
+
+### `POST /v1/hubs/{hubId}/deactivate`
+
+**Auth.** `hub:manage`. A hub closes empty: `HUB_HOLDS_PARCELS`, `HUB_HAS_OPEN_MANIFESTS` or `HUB_HOLDS_CASH` says what is left.
 
 ---
 

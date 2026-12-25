@@ -23,7 +23,6 @@ import { DriverSyncService } from "../src/modules/dispatch/application/driver-sy
 import { DispatchExceptionService } from "../src/modules/dispatch/application/exception.service.js";
 import { RouteStopService } from "../src/modules/dispatch/application/route-stop.service.js";
 import { RouteService } from "../src/modules/dispatch/application/route.service.js";
-import { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import { VehicleService } from "../src/modules/fleet/application/vehicle.service.js";
 import { AuthController } from "../src/modules/identity/api/auth.controller.js";
 import { AuthGuard } from "../src/modules/identity/api/auth.guard.js";
@@ -68,6 +67,7 @@ import {
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
 import { dispatchServices } from "./dispatch.harness.js";
+import { driverService } from "./fleet.harness.js";
 
 /**
  * The driver app's offline sync over HTTP (docs/05 §5, docs/08 §8.1): real
@@ -278,7 +278,7 @@ describe("driver sync over HTTP", () => {
     );
     const hubs = new HubService(db, outbox, addresses);
     vehicles = new VehicleService(db, outbox, hubs);
-    const drivers = new DriverService(db, outbox, hubs, new FieldCipher(randomBytes(32)));
+    const drivers = driverService(db, hubs);
     const dispatch = dispatchServices(db, { shipments, vehicles, drivers, hubs, addresses });
     routes = dispatch.routes;
     const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };

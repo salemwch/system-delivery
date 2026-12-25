@@ -53,9 +53,7 @@ function pointOf(coordinates: { lat: number; lng: number }) {
  * `location` is denormalised from the facility address so nearest-hub and
  * resolve-for-address queries never join back to `addresses`.
  *
- * Deferred by layering (network is Layer 1): the HUB_CASH LedgerAccount (rule 1)
- * and the deactivation guard (rule 3 — no in-custody shipments / open manifests /
- * cash) attach when the finance, shipment, and manifest contexts exist.
+ * The HUB_CASH LedgerAccount (rule 1) belongs to `finance`, a layer above.
  */
 @Injectable()
 export class HubService {
@@ -182,17 +180,49 @@ export class HubService {
     });
   }
 
-  /** Deactivates a hub. The cross-module custody/cash guard (rule 3) attaches later. */
+  /**
+   * Closes a hub that is empty: no parcel, no manifest under way, no cash (rule 3).
+   * The facts live in modules above this one, so they are read as RLS-filtered SQL.
+   */
   async deactivate(id: string): Promise<HubView> {
-    return this.setStatus(id, "INACTIVE");
+    return this.setStatus(id, "INACTIVE", async (tx) => {
+      const [held] = await tx.execute<{ parcels: boolean; manifests: boolean; cash: boolean }>(sql`
+        select exists (select 1 from shipments s
+                       where s.current_custody_type = 'HUB'
+                         and s.current_custody_id = ${id}
+                         and s.status <> 'RETURNED') as parcels,
+               exists (select 1 from manifests m
+                       where (m.from_hub_id = ${id} or m.to_hub_id = ${id})
+                         and m.status in ('OPEN', 'SEALED', 'IN_TRANSIT')) as manifests,
+               exists (select 1 from ledger_accounts a
+                       where a.owner_type = 'HUB' and a.owner_id = ${id}
+                         and a.balance_minor <> 0) as cash`);
+      if (held?.parcels === true) {
+        throw new BusinessRuleError("HUB_HOLDS_PARCELS", "This hub still holds parcels.");
+      }
+      if (held?.manifests === true) {
+        throw new BusinessRuleError(
+          "HUB_HAS_OPEN_MANIFESTS",
+          "A manifest is still under way here.",
+        );
+      }
+      if (held?.cash === true) {
+        throw new BusinessRuleError("HUB_HOLDS_CASH", "This hub's till is not empty.");
+      }
+    });
   }
 
   async activate(id: string): Promise<HubView> {
     return this.setStatus(id, "ACTIVE");
   }
 
-  private async setStatus(id: string, status: "ACTIVE" | "INACTIVE"): Promise<HubView> {
+  private async setStatus(
+    id: string,
+    status: "ACTIVE" | "INACTIVE",
+    check: (tx: TenantTransaction) => Promise<void> = () => Promise.resolve(),
+  ): Promise<HubView> {
     return this.database.withTenant(async (tx) => {
+      await check(tx);
       const updated = await tx
         .update(hubs)
         .set({ status, updatedAt: sql`now()` })

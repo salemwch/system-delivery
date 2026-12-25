@@ -63,6 +63,13 @@ import { TenantContextInterceptor } from "./api/tenant-context.interceptor.js";
     // A malformed UUID route parameter is the client's 400, not our 500.
     { provide: APP_PIPE, useClass: UuidParamPipe },
   ],
-  exports: [PasswordService, TokenService, AuthService, AccessService, ProvisioningService],
+  exports: [
+    PasswordService,
+    TokenService,
+    AuthService,
+    AccessService,
+    ProvisioningService,
+    UserService,
+  ],
 })
 export class IdentityModule {}

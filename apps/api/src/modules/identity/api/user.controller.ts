@@ -7,6 +7,7 @@ import {
   Param,
   Patch,
   Post,
+  Put,
   Query,
 } from "@nestjs/common";
 import { z } from "zod";
@@ -15,6 +16,7 @@ import { zodBody } from "../../../shared/http/index.js";
 import { UserService } from "../application/user.service.js";
 import type { AdminUser, CreatedUser } from "../application/user.service.js";
 import {
+  changeRolesSchema,
   createMerchantLoginSchema,
   createUserSchema,
   disableUserSchema,
@@ -116,6 +118,16 @@ export class UserController {
     @Body(zodBody(updateUserSchema)) body: z.infer<typeof updateUserSchema>,
   ): Promise<UserResponse> {
     return toResponse(await this.usersService.update(id, body));
+  }
+
+  @Put(":id/roles")
+  @RequirePermissions("user:manage")
+  async changeRoles(
+    @Param("id") id: string,
+    @Body(zodBody(changeRolesSchema)) body: z.infer<typeof changeRolesSchema>,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<UserResponse> {
+    return toResponse(await this.usersService.changeRoles(id, body, principal.userId));
   }
 
   @Post(":id/disable")

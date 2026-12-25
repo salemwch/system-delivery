@@ -80,7 +80,7 @@ async function main(): Promise<void> {
     const hubs = new HubService(db, outbox, addresses);
     const cipher = new FieldCipher(Buffer.from(config.get("FIELD_ENCRYPTION_KEY"), "base64"));
     const users = new UserService(db, new PasswordService(), outbox, audit);
-    const drivers = new DriverService(db, outbox, hubs, cipher);
+    const drivers = new DriverService(db, outbox, hubs, cipher, users);
     const vehicles = new VehicleService(db, outbox, hubs);
     const shipments = new ShipmentService(
       db,
