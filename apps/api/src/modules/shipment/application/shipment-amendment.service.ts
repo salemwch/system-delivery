@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { and, asc, count, desc, eq, getTableColumns, gt, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gt, inArray, lt, sql } from "drizzle-orm";
 import type { SQL } from "drizzle-orm";
 
 import { AddressService, RecipientService } from "../../directory/index.js";
@@ -17,9 +17,10 @@ import {
   rejectAmendmentSchema,
   requestAmendmentSchema,
 } from "../domain/dtos.js";
-import { shipmentAmendments, shipments } from "../domain/schema.js";
+import { shipmentAmendments, shipmentLegs, shipments } from "../domain/schema.js";
 import type { Shipment, ShipmentAmendment } from "../domain/schema.js";
 import { TERMINAL_STATUSES, toShipmentStatus } from "../domain/shipment-status.js";
+import type { ShipmentStatus } from "../domain/shipment-status.js";
 
 /**
  * An amendment with the parcel's currency alongside.
@@ -42,13 +43,11 @@ export interface AmendmentPage {
 const DEFAULT_PAGE_SIZE = 50;
 
 /**
- * COD statuses in which the amount is still an open question.
- *
- * Once cash has been COLLECTED, changing the amount rewrites what a driver
- * handed over and what the ledger already recorded. The correction for that is a
- * ledger adjustment, not an edit to the parcel.
+ * Until the courier takes the parcel, the amount can still be corrected. From the
+ * moment it does the amount is frozen (docs/02 §3.6 rule 5): lowering what a
+ * driver has to collect while they hold the parcel is how cash disappears.
  */
-const COD_AMENDABLE: ReadonlySet<string> = new Set(["NOT_APPLICABLE", "PENDING"]);
+const COD_AMENDABLE: ReadonlySet<ShipmentStatus> = new Set(["CREATED", "ASSIGNED"]);
 
 /**
  * Modification Colis — changing a parcel already in the system.
@@ -89,6 +88,9 @@ export class ShipmentAmendmentService {
     canApprove: boolean,
   ): Promise<AmendmentView> {
     const dto = parseWithZod(requestAmendmentSchema, input);
+    if (dto.recipientPhone !== undefined) {
+      await this.recipients.refuseBlocked(dto.recipientPhone);
+    }
 
     const created = await this.database
       .withTenant(async (tx) => {
@@ -99,6 +101,9 @@ export class ShipmentAmendmentService {
         // to change the COD on a parcel whose cash is already collected should
         // be told now, not after a dispatcher has spent a day deciding.
         this.assertCodAmendable(dto.codAmountMinor, shipment);
+        if (dto.destinationRawInput !== undefined) {
+          await this.assertOffRoute(tx, shipmentId);
+        }
 
         const inserted = await tx
           .insert(shipmentAmendments)
@@ -164,15 +169,35 @@ export class ShipmentAmendmentService {
     const recipientId =
       amendment.recipientPhone === null
         ? null
-        : await this.resolveRecipient(amendment.recipientPhone, amendment.recipientName);
+        : await this.recipients.resolve({
+            phone: amendment.recipientPhone,
+            // Only the number may be corrected: the book then takes the number
+            // as the name too, until somebody gives one.
+            fullName: amendment.recipientName ?? amendment.recipientPhone,
+          });
 
     return this.database.withTenant(async (tx) => {
       const shipment = await this.requireAmendable(tx, amendment.shipmentId);
       this.assertCodAmendable(amendment.codAmountMinor, shipment);
+      if (addressId !== null) {
+        await this.assertOffRoute(tx, amendment.shipmentId);
+        // The leg is what a route is planned from: without this the parcel says
+        // one address and the driver is sent to the other.
+        await tx
+          .update(shipmentLegs)
+          .set({ toAddressId: addressId, updatedAt: sql`now()` })
+          .where(
+            and(
+              eq(shipmentLegs.shipmentId, amendment.shipmentId),
+              eq(shipmentLegs.legType, "LAST_MILE"),
+              inArray(shipmentLegs.status, ["PLANNED", "ASSIGNED", "IN_PROGRESS"]),
+            ),
+          );
+      }
 
       const previous = snapshotOf(shipment, amendment);
 
-      await tx
+      const reader = await tx
         .update(shipments)
         .set({
           updatedAt: sql`now()`,
@@ -196,7 +221,11 @@ export class ShipmentAmendmentService {
                 codStatus: amendment.codAmountMinor > 0n ? "PENDING" : "NOT_APPLICABLE",
               }),
         })
-        .where(eq(shipments.id, amendment.shipmentId));
+        .where(eq(shipments.id, amendment.shipmentId))
+        .returning({
+          locale: sql<string | null>`(
+            select r.preferred_language from recipients r where r.id = shipments.recipient_id)`,
+        });
 
       const updated = await tx
         .update(shipmentAmendments)
@@ -242,6 +271,7 @@ export class ShipmentAmendmentService {
         payload: {
           trackingNumber: shipment.trackingNumber,
           recipientPhone: amendment.recipientPhone ?? shipment.recipientPhone,
+          recipientLocale: reader[0]?.locale ?? null,
           fields: Object.keys(previous),
         },
       });
@@ -348,33 +378,6 @@ export class ShipmentAmendmentService {
     });
   }
 
-  /** Resolve-or-create, the same shape `ShipmentService` uses on create. */
-  private async resolveRecipient(phone: string, fullName: string | null): Promise<string> {
-    const existing = await this.recipients.findByPhone(phone);
-    if (existing !== null) {
-      return existing.id;
-    }
-    try {
-      const created = await this.recipients.create({
-        phone,
-        // The amendment may correct only the number, leaving the name alone —
-        // in which case the new address-book entry takes the name the parcel
-        // already carries, which the caller passes in.
-        fullName: fullName ?? phone,
-      });
-      return created.id;
-    } catch (error) {
-      // A concurrent create for the same (tenant, phone) — reuse the winner.
-      if (error instanceof ConflictError) {
-        const again = await this.recipients.findByPhone(phone);
-        if (again !== null) {
-          return again.id;
-        }
-      }
-      throw error;
-    }
-  }
-
   private async requireAmendable(tx: TenantTransaction, id: string): Promise<Shipment> {
     const rows = await tx.select().from(shipments).where(eq(shipments.id, id)).limit(1);
     const shipment = rows[0];
@@ -397,10 +400,33 @@ export class ShipmentAmendmentService {
     if (requested === null || requested === undefined) {
       return;
     }
-    if (!COD_AMENDABLE.has(shipment.codStatus)) {
+    if (!COD_AMENDABLE.has(toShipmentStatus(shipment.status))) {
       throw new BusinessRuleError(
         "COD_NOT_AMENDABLE",
-        `The cash on this parcel is already ${shipment.codStatus.toLowerCase()}; correct it with a ledger adjustment.`,
+        "The amount cannot change once the parcel has been collected from the merchant.",
+      );
+    }
+  }
+
+  /**
+   * A parcel on a route is being driven to the address the driver was given. It
+   * comes off the route first, or the plan and the parcel disagree.
+   */
+  private async assertOffRoute(tx: TenantTransaction, shipmentId: string): Promise<void> {
+    const rows = await tx.execute<{ code: string }>(sql`
+      select r.code
+        from shipment_legs l
+        join route_stops rs on l.id = any (rs.leg_ids) and rs.status in ('PENDING', 'ARRIVED')
+        join routes r on r.id = rs.route_id and r.status not in ('COMPLETED', 'CANCELLED')
+       where l.shipment_id = ${shipmentId}
+         and l.leg_type = 'LAST_MILE'
+         and l.status in ('PLANNED', 'ASSIGNED', 'IN_PROGRESS')
+       limit 1`);
+    const route = rows[0];
+    if (route !== undefined) {
+      throw new BusinessRuleError(
+        "SHIPMENT_ON_ROUTE",
+        `The parcel is on route ${route.code}; take it off before changing its address.`,
       );
     }
   }

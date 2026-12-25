@@ -91,7 +91,7 @@ describe("operating config", () => {
       new AuditService(db),
       new AddressService(db, new ManualGeocodingProvider()),
     );
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const events = new ShipmentEventService(outbox);
     shipments = new ShipmentService(
       db,

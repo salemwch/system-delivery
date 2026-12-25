@@ -258,7 +258,7 @@ describe("custody", () => {
       new AuditService(db),
       new AddressService(db, new ManualGeocodingProvider()),
     );
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const features = new FeatureService(db, new AuditService(db));
     hubsSvc = new HubService(db, outbox, addresses);
     const events = new ShipmentEventService(outbox);

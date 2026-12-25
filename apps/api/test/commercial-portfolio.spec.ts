@@ -133,7 +133,7 @@ describe("commercial portfolio", () => {
     addresses = new AddressService(db, new ManualGeocodingProvider());
     pickups = new PickupService(db, outbox, new OperatingConfigService(db));
     merchants = new MerchantService(db, outbox, audit, addresses);
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     shipments = new ShipmentService(
       db,
       new ShipmentEventService(outbox),

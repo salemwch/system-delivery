@@ -13,7 +13,7 @@ import {
   NotFoundError,
 } from "../../../shared/errors/index.js";
 import { parseWithZod } from "../../../shared/http/index.js";
-import { CurrencyService } from "../../../shared/money/index.js";
+import { CurrencyService, formatMinorUnits } from "../../../shared/money/index.js";
 import { AuditService, OutboxService, TenantService } from "../../platform/index.js";
 import type { AuditAction } from "../../platform/index.js";
 import { merchantPayable, tenantAccount } from "../domain/accounts.js";
@@ -367,11 +367,29 @@ export class SettlementService {
           shipmentCount: settlement.shipmentCount,
           paymentMethod: dto.paymentMethod,
           paidAt: now.toISOString(),
+          ...(await this.messageToMerchant(tx, settlement, net)),
           ...(dto.paymentReference === undefined ? {} : { paymentReference: dto.paymentReference }),
         },
       });
       return this.viewOf(tx, id);
     });
+  }
+
+  /** What the merchant's SMS needs, since the consumer looks nothing up (§2.2). */
+  private async messageToMerchant(
+    tx: TenantTransaction,
+    settlement: Settlement,
+    net: bigint,
+  ): Promise<Record<string, string | null>> {
+    const rows = await tx.execute<{ contact_phone: string | null }>(
+      sql`select contact_phone from merchants where id = ${settlement.merchantId}`,
+    );
+    const exponent = await this.currency.exponentOf(settlement.currency);
+    return {
+      merchantPhone: rows[0]?.contact_phone ?? null,
+      reference: settlement.code,
+      amount: `${formatMinorUnits(net, exponent)} ${settlement.currency}`,
+    };
   }
 
   /** Cancel a settlement before payment, freeing its shipments for a later settlement. */

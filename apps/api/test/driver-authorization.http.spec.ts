@@ -258,7 +258,7 @@ describe("driver authorization over HTTP", () => {
     const db = new DatabaseService(database.app);
     const outbox = new OutboxService();
     addresses = new AddressService(db, new ManualGeocodingProvider());
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const merchants = new MerchantService(db, outbox, new AuditService(db), addresses);
     shipments = new ShipmentService(
       db,

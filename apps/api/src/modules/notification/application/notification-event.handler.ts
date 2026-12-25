@@ -46,7 +46,7 @@ const ROUTES: Readonly<Record<string, Route>> = {
   "delivery.failed": {
     channel: "SMS",
     recipientField: "recipientPhone",
-    params: ["trackingNumber", "recipientName", "reason"],
+    params: ["trackingNumber", "recipientName"],
   },
   // ⚠️ `shipment.return_initiated`, not `shipment.return_pending`. RETURN_PENDING
   // is the STATUS; the event carries the fact. Keyed on the status name this
@@ -113,7 +113,7 @@ interface NotificationSpec {
   readonly templateKey: string;
   readonly channel: NotificationChannel;
   readonly recipient: string;
-  readonly locale: Locale;
+  readonly locale?: Locale;
   readonly params: Record<string, unknown>;
 }
 
@@ -152,7 +152,7 @@ export class NotificationEventHandler implements EventHandler {
       tenantId: event.tenantId,
       channel: spec.channel,
       templateKey: spec.templateKey,
-      locale: spec.locale,
+      ...(spec.locale === undefined ? {} : { locale: spec.locale }),
       recipient: spec.recipient,
       params: spec.params,
       eventId: event.eventId,
@@ -184,13 +184,17 @@ export class NotificationEventHandler implements EventHandler {
       }
     }
 
+    // The language of the person written to. A parcel event also carries the
+    // customer's, which says nothing about the merchant's.
+    const locale =
+      route.recipientField === "merchantPhone"
+        ? null
+        : payloadString(event.payload["recipientLocale"]);
     return {
       templateKey: event.eventType,
       channel: route.channel,
       recipient,
-      // The recipient's own language, falling back to French. A Tunisian customer
-      // who reads Arabic must not get French because the event omitted a locale.
-      locale: toLocale(payloadString(event.payload["recipientLocale"]) ?? undefined),
+      ...(locale === null ? {} : { locale: toLocale(locale) }),
       params,
     };
   }

@@ -148,7 +148,7 @@ describe("POD media", () => {
       new ShipmentEventService(outbox),
       outbox,
       new MerchantService(db, outbox, new AuditService(db), addresses),
-      new RecipientService(db),
+      new RecipientService(db, new AuditService(db)),
       addresses,
       new OperatingConfigService(db),
       new AuditService(db),

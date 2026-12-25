@@ -28,8 +28,8 @@ const STATUS_LABELS: Record<string, Record<string, string>> = {
 const VISIBLE_EVENT_TYPES = new Set([
   "created",
   "picked_up",
-  "at_hub",
-  "in_transit",
+  "arrived_at_hub",
+  "departed",
   "out_for_delivery",
   "delivered",
   "delivery_failed",

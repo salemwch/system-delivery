@@ -186,7 +186,7 @@ describe("dispatch", () => {
       new AuditService(db),
       new AddressService(db, new ManualGeocodingProvider()),
     );
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const hubs = new HubService(db, outbox, addresses);
     vehicles = new VehicleService(db, outbox, hubs);
     drivers = driverService(db, hubs);

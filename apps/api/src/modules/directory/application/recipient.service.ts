@@ -1,12 +1,16 @@
 import { Injectable } from "@nestjs/common";
-import { and, desc, eq, lt, sql } from "drizzle-orm";
+import { and, desc, eq, ilike, like, lt, or, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 
+import { AuditService } from "../../platform/index.js";
 import {
   DatabaseService,
   TenantContext,
+  containsPattern,
   isUniqueViolation,
 } from "../../../shared/database/index.js";
-import { ConflictError, NotFoundError } from "../../../shared/errors/index.js";
+import type { TenantTransaction } from "../../../shared/database/index.js";
+import { BusinessRuleError, ConflictError, NotFoundError } from "../../../shared/errors/index.js";
 import { parseWithZod } from "../../../shared/http/index.js";
 import {
   blockRecipientSchema,
@@ -25,6 +29,8 @@ export interface ListRecipientsParams {
   readonly limit?: number;
   readonly cursor?: string;
   readonly blocked?: boolean;
+  /** Part of a name, or of a phone number as somebody reads it out. */
+  readonly q?: string;
 }
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -34,13 +40,49 @@ const MAX_PAGE_SIZE = 200;
  * Recipients — the reusable address book (docs/02-domain-model.md §3.19).
  *
  * Unique on (tenant, phone): the phone is the identity in MENA. The delivery
- * counters (`totalShipments`, `successfulDeliveries`, …) are projections rebuilt
- * from `shipment_events` and are NEVER mutated here — this service owns only the
- * book, not the delivery history that the shipment module maintains.
+ * counters (`totalShipments`, `successfulDeliveries`, …) are counted from that
+ * person's parcels when they are read, so they cannot drift from them (rule 3).
  */
 @Injectable()
 export class RecipientService {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly audit: AuditService,
+  ) {}
+
+  /**
+   * The person a new parcel is for: the one the book already knows by this
+   * phone, or a new entry. Somebody blocked is refused (§3.19 rule 4).
+   */
+  async resolve(person: {
+    readonly phone: string;
+    readonly fullName: string;
+    readonly phoneAlt?: string | undefined;
+    readonly preferredLanguage?: string | undefined;
+  }): Promise<string> {
+    const known = await this.findByPhone(person.phone);
+    if (known !== null) {
+      return acceptable(known).id;
+    }
+    try {
+      return (await this.create(person)).id;
+    } catch (error) {
+      // Created by somebody else in between: use theirs.
+      const again = error instanceof ConflictError ? await this.findByPhone(person.phone) : null;
+      if (again === null) {
+        throw error;
+      }
+      return acceptable(again).id;
+    }
+  }
+
+  /** Refuses a phone number whose owner no longer gets parcels from us. */
+  async refuseBlocked(phone: string): Promise<void> {
+    const known = await this.findByPhone(phone);
+    if (known !== null) {
+      acceptable(known);
+    }
+  }
 
   async create(input: unknown): Promise<Recipient> {
     const dto = parseWithZod(createRecipientSchema, input);
@@ -75,7 +117,7 @@ export class RecipientService {
   async getById(id: string): Promise<Recipient> {
     return this.database.withTenant(async (tx) => {
       const rows = await tx.select().from(recipients).where(eq(recipients.id, id)).limit(1);
-      return requireFound(rows[0], "Recipient");
+      return withHistory(tx, requireFound(rows[0], "Recipient"));
     });
   }
 
@@ -97,6 +139,7 @@ export class RecipientService {
       const conditions = [
         ...(params.blocked === undefined ? [] : [eq(recipients.isBlocked, params.blocked)]),
         ...(params.cursor === undefined ? [] : [lt(recipients.id, params.cursor)]),
+        ...(params.q === undefined ? [] : [matching(params.q)]),
       ];
       const rows = await tx
         .select()
@@ -104,7 +147,8 @@ export class RecipientService {
         .where(conditions.length > 0 ? and(...conditions) : undefined)
         .orderBy(desc(recipients.id))
         .limit(limit + 1);
-      return toPage(rows, limit);
+      const page = toPage(rows, limit);
+      return { ...page, items: await withHistories(tx, page.items) };
     });
   }
 
@@ -125,7 +169,7 @@ export class RecipientService {
         })
         .where(eq(recipients.id, id))
         .returning();
-      return requireFound(rows[0], "Recipient");
+      return withHistory(tx, requireFound(rows[0], "Recipient"));
     });
   }
 
@@ -150,9 +194,83 @@ export class RecipientService {
         .set({ isBlocked, blockReason, updatedAt: sql`now()` })
         .where(eq(recipients.id, id))
         .returning();
-      return requireFound(rows[0], "Recipient");
+      const person = requireFound(rows[0], "Recipient");
+      await this.audit.record(tx, {
+        action: isBlocked ? "recipient.blocked" : "recipient.unblocked",
+        resourceType: "recipient",
+        resourceId: id,
+        context: { reason: blockReason },
+      });
+      return withHistory(tx, person);
     });
   }
+}
+
+function acceptable(person: Recipient): Recipient {
+  if (person.isBlocked) {
+    throw new BusinessRuleError(
+      "RECIPIENT_BLOCKED",
+      "This recipient is blocked; no new parcel is accepted for them.",
+    );
+  }
+  return person;
+}
+
+/** A phone is read out in pairs and without its country code, hence the digits. */
+function matching(q: string): SQL | undefined {
+  const digits = q.replace(/\D/gu, "");
+  return or(
+    ilike(recipients.fullName, containsPattern(q)),
+    ...(digits.length < 4 ? [] : [like(recipients.phone, containsPattern(digits))]),
+  );
+}
+
+async function withHistory(tx: TenantTransaction, person: Recipient): Promise<Recipient> {
+  return requireRow(await withHistories(tx, [person]));
+}
+
+/**
+ * Counted from the parcels, in one query for a whole page. Raw SQL because
+ * shipments belong to a layer above this one; RLS narrows them as usual.
+ */
+async function withHistories(
+  tx: TenantTransaction,
+  people: readonly Recipient[],
+): Promise<Recipient[]> {
+  if (people.length === 0) {
+    return [];
+  }
+  const ids = sql.join(
+    people.map((person) => sql`${person.id}::uuid`),
+    sql`, `,
+  );
+  const rows = await tx.execute<{
+    recipient_id: string;
+    total: number;
+    delivered: number;
+    attempts: number;
+    last_at: string;
+  }>(sql`
+    select recipient_id,
+           count(*)::int as total,
+           (count(*) filter (where status = 'DELIVERED'))::int as delivered,
+           coalesce(sum(attempt_count), 0)::int as attempts,
+           max(created_at)::text as last_at
+      from shipments
+     where recipient_id in (${ids})
+     group by recipient_id`);
+  const byId = new Map(rows.map((row) => [row.recipient_id, row]));
+  return people.map((person) => {
+    const row = byId.get(person.id);
+    return {
+      ...person,
+      totalShipments: row?.total ?? 0,
+      successfulDeliveries: row?.delivered ?? 0,
+      // Every delivery took one attempt; the rest of them failed.
+      failedDeliveries: row === undefined ? 0 : row.attempts - row.delivered,
+      lastShipmentAt: row === undefined ? null : new Date(row.last_at),
+    };
+  });
 }
 
 function clampLimit(limit: number | undefined): number {

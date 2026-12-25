@@ -261,7 +261,12 @@ export class ShipmentService {
 
     const sender = await this.resolveSender(dto, merchant);
     const destination = await this.addresses.resolve(dto.destination);
-    const recipientId = await this.resolveRecipient(dto);
+    const recipientId = await this.recipients.resolve({
+      phone: dto.recipientPhone,
+      fullName: dto.recipientName,
+      phoneAlt: dto.recipientPhoneAlt,
+      preferredLanguage: dto.recipientLanguage,
+    });
 
     const codAmount = dto.codAmountMinor ?? 0n;
     const codStatus: CodStatus = codAmount > 0n ? "PENDING" : "NOT_APPLICABLE";
@@ -416,33 +421,6 @@ export class ShipmentService {
       );
     }
     return { name, phone, addressId: onFile };
-  }
-
-  private async resolveRecipient(dto: CreateShipmentInput): Promise<string> {
-    const existing = await this.recipients.findByPhone(dto.recipientPhone);
-    if (existing !== null) {
-      return existing.id;
-    }
-    try {
-      const created = await this.recipients.create({
-        fullName: dto.recipientName,
-        phone: dto.recipientPhone,
-        ...(dto.recipientPhoneAlt === undefined ? {} : { phoneAlt: dto.recipientPhoneAlt }),
-        ...(dto.recipientLanguage === undefined
-          ? {}
-          : { preferredLanguage: dto.recipientLanguage }),
-      });
-      return created.id;
-    } catch (error) {
-      // A concurrent create for the same (tenant, phone) — reuse the winner.
-      if (error instanceof ConflictError) {
-        const again = await this.recipients.findByPhone(dto.recipientPhone);
-        if (again !== null) {
-          return again.id;
-        }
-      }
-      throw error;
-    }
   }
 
   // ── Driver-owned lifecycle commands ──────────────────────────────────────────
@@ -618,10 +596,6 @@ export class ShipmentService {
         ...(isCod ? { codStatus: "COLLECTED" satisfies CodStatus } : {}),
         outboxPayload: {
           shipmentId: shipment.id,
-          // Self-contained for the notification consumer (event-storming §2.2):
-          // it SMSes the customer without importing shipment.
-          trackingNumber: shipment.trackingNumber,
-          recipientPhone: shipment.recipientPhone,
           legId: legId ?? null,
           attemptId,
           podId,
@@ -737,10 +711,7 @@ export class ShipmentService {
         ...(dto.location === undefined ? {} : { location: dto.location }),
         outboxPayload: {
           shipmentId: shipment.id,
-          // Self-contained for the notification consumer (event-storming §2.2).
-          trackingNumber: shipment.trackingNumber,
           recipientName: shipment.recipientName,
-          recipientPhone: shipment.recipientPhone,
           legId: legId ?? null,
           attemptId,
           attemptNumber,
@@ -814,12 +785,6 @@ export class ShipmentService {
             returnToAddressId: shipment.originAddressId,
             returnHubId: null,
             codAmountMinor: shipment.codAmountMinor.toString(),
-            // Self-contained for the notification consumer (event-storming §2.2).
-            // The automatic path is the COMMON one — most returns are decided by
-            // the reason policy, not by a dispatcher — so omitting these here made
-            // the customer message unreachable for the majority of returns.
-            trackingNumber: shipment.trackingNumber,
-            recipientPhone: shipment.recipientPhone,
             merchantId: shipment.merchantId,
             occurredAt: occurredAt.toISOString(),
           },
@@ -864,11 +829,6 @@ export class ShipmentService {
           returnToAddressId,
           returnHubId: dto.returnHubId ?? null,
           codAmountMinor: shipment.codAmountMinor.toString(),
-          // Self-contained for the notification consumer (event-storming §2.2) —
-          // the recipient is told the parcel is going back, because the usual
-          // cause is that they were unreachable and they may still intervene.
-          trackingNumber: shipment.trackingNumber,
-          recipientPhone: shipment.recipientPhone,
           merchantId: shipment.merchantId,
           occurredAt: occurredAt.toISOString(),
         },

@@ -56,7 +56,11 @@ describe("a dispatcher's day over HTTP", () => {
     const { migrator } = app.database;
     tenantId = await createTenant(migrator, "day");
     tenants.push(tenantId);
-    await enableFeatures(migrator, tenantId, ["MULTI_HUB_ENABLED", "ROUTE_OPTIMIZATION_ENABLED"]);
+    await enableFeatures(migrator, tenantId, [
+      "COD_ENABLED",
+      "MULTI_HUB_ENABLED",
+      "ROUTE_OPTIMIZATION_ENABLED",
+    ]);
     merchantId = await seedMerchantRow(migrator, tenantId, "Boutique Farah");
     hubId = await seedHub(migrator, tenantId);
     driver = await seedDriverLogin(migrator, tenantId);

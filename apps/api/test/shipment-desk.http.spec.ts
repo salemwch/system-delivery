@@ -7,6 +7,7 @@ import type { TestApp, TestCaller } from "./app.harness.js";
 import {
   createTenant,
   deleteTenants,
+  enableFeatures,
   seedDriverLogin,
   seedMerchantRow,
 } from "./database.harness.js";
@@ -45,6 +46,7 @@ describe("the parcel desk over HTTP", () => {
     const { migrator } = app.database;
     tenantId = await createTenant(migrator, "desk");
     tenants.push(tenantId);
+    await enableFeatures(migrator, tenantId, ["COD_ENABLED"]);
     merchantId = await seedMerchantRow(migrator, tenantId, "Boutique Yasmine");
     driver = await seedDriverLogin(migrator, tenantId);
     dispatcher = { tenantId, roles: ["DISPATCHER"], userId: randomUUID() };

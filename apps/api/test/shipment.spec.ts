@@ -152,7 +152,7 @@ describe("shipment", () => {
       new AuditService(db),
       new AddressService(db, new ManualGeocodingProvider()),
     );
-    const recipients = new RecipientService(db);
+    const recipients = new RecipientService(db, new AuditService(db));
     const addresses = new AddressService(db, new ManualGeocodingProvider());
     const events = new ShipmentEventService(outbox);
     const operatingConfig = new OperatingConfigService(db);

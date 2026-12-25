@@ -49,6 +49,10 @@ export const AUDIT_ACTIONS = [
   "merchant.application_approved",
   "merchant.application_rejected",
 
+  // Refusing to deliver to a person ever again, and who decided it.
+  "recipient.blocked",
+  "recipient.unblocked",
+
   // ── Tenant lifecycle and configuration (§10) ───────────────────────────────
   "tenant.provisioned",
   "tenant.updated",

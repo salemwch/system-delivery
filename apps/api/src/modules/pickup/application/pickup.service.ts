@@ -744,6 +744,15 @@ export class PickupService {
       if (target === "CANCELLED") {
         payload["reason"] = updated.cancellationReason;
       }
+      if (target === "COMPLETED") {
+        const merchants = await tx.execute<{ name: string }>(
+          sql`select name from merchants where id = ${updated.merchantId}`,
+        );
+        // The merchant's confirmation SMS, at the number that opened the door.
+        payload["merchantPhone"] = updated.contactPhone;
+        payload["merchantName"] = merchants[0]?.name ?? null;
+        payload["parcelCount"] = updated.actualParcelCount;
+      }
 
       await this.outbox.publish(tx, {
         eventType,

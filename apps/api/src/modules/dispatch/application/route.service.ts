@@ -774,15 +774,10 @@ export class RouteService {
         driverId,
         routeStopId: stopId,
         idempotencyKey: `${eventType === "loaded" ? "load" : "ofd"}:${routeId}:${leg.legId}`,
-        // Self-contained per event-storming §2.2: the notification consumer
-        // needs recipient contact + tracking number to SMS the customer (P3),
-        // and it must not import shipment — so the event carries them.
         payload: {
           routeId,
           driverId,
-          trackingNumber: leg.trackingNumber,
           recipientName: leg.recipientName,
-          recipientPhone: leg.recipientPhone,
         },
       },
       { actor: ctx.actor },

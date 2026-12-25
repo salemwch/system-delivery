@@ -34,9 +34,9 @@ export const DEFAULT_TEMPLATES: Readonly<Record<string, Readonly<Record<Locale, 
     en: "Your parcel {{trackingNumber}} has been delivered. Thank you.",
   },
   "delivery.failed": {
-    fr: "La livraison de votre colis {{trackingNumber}} a échoué. Nous réessaierons.",
-    ar: "فشل تسليم طردك {{trackingNumber}}. سنحاول مرة أخرى.",
-    en: "Delivery of your parcel {{trackingNumber}} failed. We will try again.",
+    fr: "Nous n'avons pas pu livrer votre colis {{trackingNumber}} aujourd'hui.",
+    ar: "لم نتمكن من تسليم طردك {{trackingNumber}} اليوم.",
+    en: "We could not deliver your parcel {{trackingNumber}} today.",
   },
   // The parcel is going back. The recipient is told because the most common cause
   // is that they were unreachable, and they may still want to intervene.

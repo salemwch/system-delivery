@@ -268,6 +268,16 @@ export class ShipmentController {
     private readonly media: PodMediaService,
   ) {}
 
+  /**
+   * A courier that does not handle cash takes no new parcel to collect on. What
+   * its drivers already hold is still collected and handed over.
+   */
+  private async requireCod(hasCod: boolean, principal: Principal): Promise<void> {
+    if (hasCod) {
+      await this.features.requireEnabled(asTenantId(principal.tenantId), "COD_ENABLED");
+    }
+  }
+
   /** One currency's minor-unit exponent. Cached per process by CurrencyService. */
   private async exponentOf(currency: string): Promise<number> {
     return this.currencies.exponentOf(currency);
@@ -475,6 +485,10 @@ export class ShipmentController {
     @CurrentPrincipal() principal: Principal,
   ): Promise<BulkCreateResponse> {
     await this.features.requireEnabled(asTenantId(principal.tenantId), "BULK_IMPORT_ENABLED");
+    await this.requireCod(
+      body.items.some((item) => (item.data.codAmountMinor ?? 0n) > 0n),
+      principal,
+    );
     const items = body.items.map((item) => ({
       input: item.data,
       idempotencyKey: item.idempotencyKey,
@@ -493,6 +507,7 @@ export class ShipmentController {
     @CurrentPrincipal() principal: Principal,
     @Res({ passthrough: true }) reply: FastifyReply,
   ): Promise<ShipmentResponse> {
+    await this.requireCod((body.codAmountMinor ?? 0n) > 0n, principal);
     const shipment = await this.shipments.create(body, commandContextOf(principal));
     return this.respond(shipment, reply);
   }

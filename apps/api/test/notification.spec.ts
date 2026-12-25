@@ -283,6 +283,31 @@ describe("notification", () => {
       const rows = await notificationLogRows(tenantId);
       expect(rows[0]?.status).toBe("FAILED");
     });
+
+    it("sends on the redelivery what failed the first time, once", async () => {
+      const tenantId = await seedTenant("notif-retry");
+      await enableSms(tenantId);
+      const provider = new RecordingProvider();
+      const service = new NotificationService(db, features, provider);
+      const message = {
+        tenantId,
+        channel: "SMS" as const,
+        templateKey: "shipment.out_for_delivery",
+        recipient: "+21620987654",
+        params: {},
+        eventId: randomUUID(),
+      };
+      const send = (): Promise<unknown> => asTenant(tenantId, () => service.send(message));
+
+      provider.shouldFail = true;
+      await expect(send()).rejects.toThrow();
+      provider.shouldFail = false;
+      await send();
+      await send();
+
+      expect(provider.sent).toHaveLength(1);
+      expect(await notificationLogRows(tenantId)).toMatchObject([{ status: "SENT" }]);
+    });
   });
 
   // ── NotificationEventHandler ───────────────────────────────────────────────

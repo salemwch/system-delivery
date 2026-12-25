@@ -169,7 +169,7 @@ describe("parcel state report", () => {
         new ShipmentEventService(outbox),
         outbox,
         merchants,
-        new RecipientService(db),
+        new RecipientService(db, new AuditService(db)),
         addresses,
         new OperatingConfigService(db),
         new AuditService(db),

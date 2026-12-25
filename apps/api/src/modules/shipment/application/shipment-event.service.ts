@@ -126,7 +126,7 @@ export class ShipmentEventService {
     // equals the current status, so writing it is a harmless no-op. Sequence
     // advances on every event; custody, attempt count, and COD status advance only
     // when the event calls for it.
-    await tx
+    const contact = await tx
       .update(shipments)
       .set({
         status: newStatus,
@@ -143,14 +143,24 @@ export class ShipmentEventService {
         // so a driver's delivery passes its own RLS WITH CHECK.
         ...(params.driverId === undefined ? {} : { lastDriverId: params.driverId }),
       })
-      .where(sql`${shipments.id} = ${current.id}`);
+      .where(sql`${shipments.id} = ${current.id}`)
+      .returning({
+        trackingNumber: shipments.trackingNumber,
+        recipientPhone: shipments.recipientPhone,
+        merchantPhone: shipments.senderPhone,
+        recipientLocale: sql<string | null>`(
+          select r.preferred_language from recipients r where r.id = shipments.recipient_id)`,
+      });
 
     const eventId = await this.outbox.publish(tx, {
       eventType: outboxEventName(params.eventType),
       aggregateType: "shipment",
       aggregateId: current.id,
       occurredAt: params.occurredAt,
-      payload: params.outboxPayload,
+      // Who to tell, and in which language, on every event: the notification
+      // consumer imports no domain module (event-storming §2.2), and an event
+      // that left the phone out was a message nobody received.
+      payload: { ...contact[0], ...params.outboxPayload },
     });
 
     return { status: newStatus, sequence, eventId };

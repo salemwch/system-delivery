@@ -16,6 +16,7 @@ import { FeatureController } from "./api/feature.controller.js";
 import { OperatingSettingsController } from "./api/operating-settings.controller.js";
 import { TenantSettingsController } from "./api/tenant-settings.controller.js";
 import { DeadLetterController } from "./api/dead-letter.controller.js";
+import { HealthController } from "./api/health.controller.js";
 import { MfaController } from "./api/mfa.controller.js";
 import { TenantLookupController } from "./api/tenant-lookup.controller.js";
 import { AuthController } from "./api/auth.controller.js";
@@ -39,6 +40,7 @@ import { TenantContextInterceptor } from "./api/tenant-context.interceptor.js";
 @Module({
   imports: [PlatformModule],
   controllers: [
+    HealthController,
     AuthController,
     TenantLookupController,
     UserController,

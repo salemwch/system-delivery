@@ -7,6 +7,7 @@ import type { TestApp, TestCaller } from "./app.harness.js";
 import {
   createTenant,
   deleteTenants,
+  enableFeatures,
   seedDriverLogin,
   seedMerchantRow,
   withTenantContext,
@@ -44,6 +45,7 @@ describe("a merchant's own parcels over HTTP", () => {
   beforeEach(async () => {
     tenantId = await createTenant(app.database.migrator, "parcels");
     tenants.push(tenantId);
+    await enableFeatures(app.database.migrator, tenantId, ["COD_ENABLED"]);
     owner = { tenantId, roles: ["OWNER"], userId: randomUUID() };
     const created = await app.call<{ id: string }>(owner, "POST", "/v1/merchants", {
       name: "Boutique Yasmine",

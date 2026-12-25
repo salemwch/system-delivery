@@ -180,7 +180,7 @@ describe("driver read scope (I28)", () => {
     addresses = new AddressService(db, new ManualGeocodingProvider());
     corrections = new AddressCorrectionService(db, outbox, new AuditService(db));
     merchants = new MerchantService(db, outbox, new AuditService(db), addresses);
-    recipients = new RecipientService(db);
+    recipients = new RecipientService(db, new AuditService(db));
     pickups = new PickupService(db, outbox, new OperatingConfigService(db));
     shipments = new ShipmentService(
       db,

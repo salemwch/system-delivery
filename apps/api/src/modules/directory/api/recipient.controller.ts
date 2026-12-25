@@ -25,6 +25,7 @@ const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.string().min(1).optional(),
   blocked: queryFlag.optional(),
+  q: z.string().trim().min(2).max(100).optional(),
 });
 
 interface RecipientResponse {
@@ -71,6 +72,7 @@ export class RecipientController {
       ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
       ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
       ...(parsed.blocked === undefined ? {} : { blocked: parsed.blocked }),
+      ...(parsed.q === undefined ? {} : { q: parsed.q }),
     });
     return {
       data: page.items.map(toResponse),

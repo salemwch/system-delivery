@@ -87,7 +87,7 @@ async function main(): Promise<void> {
       new ShipmentEventService(outbox),
       outbox,
       new MerchantService(db, outbox, audit, addresses),
-      new RecipientService(db),
+      new RecipientService(db, new AuditService(db)),
       addresses,
       operatingConfig,
       audit,
