@@ -147,6 +147,10 @@ const LABELS = {
     RETURN: ["إرجاع", "Retour", "Return"],
     TRANSFER: ["تحويل", "Transfert", "Transfer"],
   },
+  scan: {
+    EXPECTED: ["غير ممسوح", "Non scanné", "Not scanned"],
+    SCANNED: ["تم المسح", "Scanné", "Scanned"],
+  },
   discrepancy: {
     MISSING: ["مفقود", "Manquant", "Missing"],
     UNEXPECTED: ["غير متوقع", "Inattendu", "Unexpected"],

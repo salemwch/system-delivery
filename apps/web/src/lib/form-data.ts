@@ -34,3 +34,8 @@ export function pick(formData: FormData, ...fields: string[]): Record<string, st
   }
   return picked;
 }
+
+/** One query parameter, left out when blank: a filter nobody set is not sent. */
+export function filled(key: string, value: string | undefined): Record<string, string> {
+  return spread(key, value?.trim() === "" ? undefined : value?.trim());
+}

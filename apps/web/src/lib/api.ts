@@ -454,7 +454,13 @@ function toSession(body: unknown): Session {
     accessToken?: unknown;
     refreshToken?: unknown;
     expiresIn?: unknown;
-    user?: { id?: unknown; tenantId?: unknown; roles?: unknown; permissions?: unknown };
+    user?: {
+      id?: unknown;
+      tenantId?: unknown;
+      roles?: unknown;
+      permissions?: unknown;
+      hubScope?: unknown;
+    };
   };
   if (
     typeof b.accessToken !== "string" ||
@@ -470,12 +476,13 @@ function toSession(body: unknown): Session {
     refreshToken: b.refreshToken,
     tenantId: b.user.tenantId,
     userId: b.user.id,
-    roles: Array.isArray(b.user.roles) ? b.user.roles.filter(isString) : [],
-    permissions: Array.isArray(b.user.permissions) ? b.user.permissions.filter(isString) : [],
+    roles: strings(b.user.roles),
+    permissions: strings(b.user.permissions),
+    hubScope: strings(b.user.hubScope),
     expiresAt: Date.now() + b.expiresIn * 1_000,
   };
 }
 
-function isString(value: unknown): value is string {
-  return typeof value === "string";
+function strings(value: unknown): readonly string[] {
+  return Array.isArray(value) ? value.filter((item) => typeof item === "string") : [];
 }

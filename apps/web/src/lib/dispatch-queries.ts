@@ -1,6 +1,6 @@
 import { apiFetch, orNotFound } from "./api";
-import { fetchDrivers, fetchHubs, fetchPage, fetchVehicles } from "./queries";
-import type { PaginatedResult } from "./queries";
+import { fetchDriverChoices, fetchHubChoices, fetchPage, fetchVehicleChoices } from "./queries";
+import type { Choice, PaginatedResult } from "./queries";
 
 /** The dispatcher's day (docs/05 §4). Amounts are absent for whoever may not read them. */
 
@@ -187,11 +187,6 @@ export interface RouteSuggestion {
   readonly deliveriesInArea: number;
 }
 
-export interface Choice {
-  readonly value: string;
-  readonly label: string;
-}
-
 /** Who can drive, with what, from where: only what can work today. */
 /** Where everything of the day is, for the live map. */
 export interface DispatchMap {
@@ -254,15 +249,9 @@ export async function fetchRouteChoices(): Promise<{
   readonly hubs: readonly Choice[];
 }> {
   const [drivers, vehicles, hubs] = await Promise.all([
-    fetchDrivers(null, 200, "ACTIVE"),
-    fetchVehicles(null, 200, "ACTIVE"),
-    fetchHubs(),
+    fetchDriverChoices(),
+    fetchVehicleChoices(),
+    fetchHubChoices(),
   ]);
-  return {
-    drivers: drivers.data.map((d) => ({ value: d.id, label: `${d.fullName} (${d.employeeCode})` })),
-    vehicles: vehicles.data.map((v) => ({ value: v.id, label: v.plateNumber })),
-    hubs: hubs.data
-      .filter((hub) => hub.status === "ACTIVE")
-      .map((hub) => ({ value: hub.id, label: hub.name })),
-  };
+  return { drivers, vehicles, hubs };
 }

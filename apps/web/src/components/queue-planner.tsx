@@ -9,11 +9,12 @@ import { apiErrorMessage, fieldErrorMessage } from "@/lib/api-errors";
 import { translate } from "@/lib/copy";
 import { placeAddress, planParcels, suggestRoutes } from "@/lib/dispatch-actions";
 import { DISPATCH } from "@/lib/dispatch-copy";
-import type { Choice, RouteSuggestion, WaitingParcel } from "@/lib/dispatch-queries";
+import type { RouteSuggestion, WaitingParcel } from "@/lib/dispatch-queries";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { formatDateTime, formatDistance, formatPlace, formatWeight } from "@/lib/format";
 import type { Locale } from "@/lib/i18n";
 import { labelOf } from "@/lib/labels";
+import type { Choice } from "@/lib/queries";
 
 const NEW_ROUTE = "new";
 

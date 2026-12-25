@@ -9,7 +9,7 @@ import { parseCsv } from "./csv";
 import { INITIAL_IMPORT_STATE } from "./import-state";
 import type { ImportRowError, ImportState } from "./import-state";
 import { fetchCities, resolveCities } from "./queries";
-import { amountMinor, phoneNumber, requiredText } from "./schemas";
+import { amountMinor, phoneNumber, requiredText, wholeNumber } from "./schemas";
 
 /**
  * Bulk shipment import from a CSV a merchant exported.
@@ -35,9 +35,6 @@ const COLUMNS = [
   "parcelCount",
   "reference",
 ] as const;
-
-const wholeNumber = (max: number) =>
-  z.coerce.number({ error: "format" }).int("format").min(0, "format").max(max, "format");
 
 /** Every message is a code the form translates, never a sentence. */
 const rowSchema = (exponent: number) =>

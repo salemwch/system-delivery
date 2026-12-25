@@ -25,59 +25,6 @@ export interface PaginatedResult<T> {
   readonly cursor: string | null;
 }
 
-export interface ShipmentSummary {
-  readonly id: string;
-  readonly trackingNumber: string;
-  readonly status: string;
-  readonly recipientName: string;
-  readonly recipientPhone: string;
-  /** No merchant NAME on the list — only the id. Resolve it if you need one. */
-  readonly merchantId: string | null;
-  readonly currency: string;
-  /** Minor units as a decimal STRING. A bigint; parsing it as a number rounds. */
-  readonly codAmountMinor: string;
-  /** ISO 4217 exponent for `currency`. TND is 3 — never hardcode it. */
-  readonly currencyExponent: number;
-  readonly codStatus: string;
-  readonly serviceLevel: string;
-  readonly parcelCount: number;
-  readonly weightGrams: number;
-  readonly attemptCount: number;
-  readonly createdAt: string;
-}
-
-/** Only the single-row route resolves addresses; the list returns ids. */
-export interface ShipmentDetail extends ShipmentSummary {
-  readonly senderName: string;
-  readonly senderPhone: string;
-  readonly origin: Address;
-  readonly destination: Address;
-  readonly promisedTo: string | null;
-  readonly maxAttempts: number;
-  readonly updatedAt: string;
-}
-
-interface Address {
-  readonly rawInput: string;
-  readonly line1: string | null;
-  readonly city: string | null;
-  readonly region: string | null;
-  readonly countryCode: string | null;
-  readonly latitude: number | null;
-  readonly longitude: number | null;
-  readonly accessNotes: string | null;
-}
-
-/** `GET /v1/shipments/:id/events` — a separate call, never embedded. */
-export interface ShipmentEvent {
-  readonly id: string;
-  readonly sequence: string;
-  readonly eventType: string;
-  readonly occurredAt: string;
-  readonly actorType: string;
-  readonly reasonCode: string | null;
-}
-
 export interface DriverSummary {
   readonly id: string;
   readonly fullName: string;
@@ -145,21 +92,6 @@ export interface HubSummary {
   readonly longitude: number;
   readonly timezone: string;
   readonly status: string;
-}
-
-export interface ManifestSummary {
-  readonly id: string;
-  readonly code: string;
-  readonly type: string;
-  readonly status: string;
-  readonly fromHubId: string | null;
-  readonly toHubId: string | null;
-  readonly fromDriverId: string | null;
-  readonly toDriverId: string | null;
-  /** Parcels on the manifest. Named itemCount by the API, not shipmentCount. */
-  readonly itemCount: number;
-  readonly discrepancyCount: number;
-  readonly createdAt: string;
 }
 
 export interface UserSummary {
@@ -305,30 +237,6 @@ export async function fetchDashboard(): Promise<DashboardStats> {
   return apiFetch<DashboardStats>("/v1/shipments/dashboard");
 }
 
-export async function fetchShipments(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<ShipmentSummary>> {
-  return fetchPage<ShipmentSummary>("/v1/shipments", cursor, limit);
-}
-
-export async function fetchShipment(id: string): Promise<ShipmentDetail> {
-  return apiFetch<ShipmentDetail>(`/v1/shipments/${encodeURIComponent(id)}`);
-}
-
-/**
- * A shipment's custody trail.
- *
- * A SEPARATE call. The detail response never embedded `events`, so a page that
- * assumed it did crashed on `.map` of undefined.
- */
-export async function fetchShipmentEvents(id: string): Promise<readonly ShipmentEvent[]> {
-  const result = await apiFetch<{ data: readonly ShipmentEvent[] }>(
-    `/v1/shipments/${encodeURIComponent(id)}/events`,
-  );
-  return result.data;
-}
-
 export async function fetchDrivers(
   cursor?: string | null,
   limit = 50,
@@ -382,11 +290,31 @@ export async function fetchHubs(): Promise<PaginatedResult<HubSummary>> {
   return fetchPage<HubSummary>("/v1/hubs", null, 100);
 }
 
-export async function fetchManifests(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<ManifestSummary>> {
-  return fetchPage<ManifestSummary>("/v1/manifests", cursor, limit);
+/** One line of a select. */
+export interface Choice {
+  readonly value: string;
+  readonly label: string;
+}
+
+/** Hubs that are open. */
+export async function fetchHubChoices(): Promise<readonly Choice[]> {
+  const hubs = await fetchHubs();
+  return hubs.data
+    .filter((hub) => hub.status === "ACTIVE")
+    .map((hub) => ({ value: hub.id, label: hub.name }));
+}
+
+export async function fetchDriverChoices(): Promise<readonly Choice[]> {
+  const drivers = await fetchDrivers(null, 200, "ACTIVE");
+  return drivers.data.map((driver) => ({
+    value: driver.id,
+    label: `${driver.fullName} (${driver.employeeCode})`,
+  }));
+}
+
+export async function fetchVehicleChoices(): Promise<readonly Choice[]> {
+  const vehicles = await fetchVehicles(null, 200, "ACTIVE");
+  return vehicles.data.map((vehicle) => ({ value: vehicle.id, label: vehicle.plateNumber }));
 }
 
 export async function fetchUsers(
@@ -1036,4 +964,15 @@ export interface EmailStatus {
 
 export async function fetchEmailStatus(): Promise<EmailStatus> {
   return apiFetch<EmailStatus>("/v1/tenant/email-status");
+}
+
+/** The courier's own currency, and how many decimals it has. TND has three. */
+export async function fetchCurrency(): Promise<{
+  readonly code: string;
+  readonly exponent: number;
+}> {
+  const { currency } = await apiFetch<{
+    readonly currency: { readonly code: string; readonly exponent: number };
+  }>("/v1/config/bootstrap");
+  return currency;
 }

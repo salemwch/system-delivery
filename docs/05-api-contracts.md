@@ -52,7 +52,11 @@ Clients branch on `code`, **never** on `detail` text (which is localised).
 | `DRIVER_SHIFT_ALREADY_OPEN` | 409 | One open shift per driver |
 | `VEHICLE_IN_USE` | 409 | Vehicle already in an open shift |
 | `ROUTE_NOT_DRAFT` | 409 | Mutation attempted on a published route |
-| `MANIFEST_SEALED` | 409 | Contents immutable |
+| `MANIFEST_NOT_OPEN` | 422 | Contents immutable once sealed |
+| `SHIPMENT_NOT_ELIGIBLE_FOR_MANIFEST` | 422 | Wrong status, or not held by whoever is handing it over |
+| `SHIPMENT_ALREADY_ON_MANIFEST` | 409 | On this manifest, or on another that has not been received |
+| `BARCODE_NOT_ON_MANIFEST` | 422 | Received but not expected; recorded as a discrepancy |
+| `MANIFEST_HAS_UNRESOLVED_DISCREPANCIES` | 422 | Explain each one before closing |
 | `CORRECTION_NOT_PENDING` | 409 | Address correction already decided (or applied, or superseded) |
 | `MEDIA_NOT_ACCEPTED` | 409 | POD media slot requested for a parcel not out for delivery |
 | `MEDIA_LIMIT_REACHED` | 409 | 1 signature / 5 photos per parcel (rejected slots not counted) |
@@ -271,22 +275,30 @@ Refresh token is set as an `HttpOnly; Secure; SameSite=Strict` cookie — never 
 
 ---
 
-### `GET /v1/shipments` — the dispatcher list
+### `GET /v1/shipments` — the parcel desk
 
 ```
-GET /v1/shipments
-  ?status=CREATED,ASSIGNED
-  &promisedTo[lte]=2026-07-23T23:59:59Z
-  &hubId=018f7b00-...
-  &requiresReview=true
-  &sort=-promisedTo
-  &fields=id,trackingNumber,status,recipient,destinationAddress,etaAt
-  &limit=50
+GET /v1/shipments?status=CREATED,ASSIGNED&merchantId=018f7d00-...&q=20%20987%20654&limit=50&cursor=...
 ```
+
+`q` (2 to 100 characters) looks in the tracking number, the merchant's own reference, the recipient's name and, from four digits on, the recipient's phone however it is spaced. Each row carries `merchantName`.
 
 **Response `200`** — `{ "data": [ ...shipment summaries... ], "page": { "nextCursor": "...", "hasMore": true } }`
 
-Filterable/sortable fields are **allow-listed per resource** — an open filter surface is both a performance risk (unindexed sorts) and an information-disclosure risk.
+Filterable fields are **allow-listed per resource**, and a misspelt filter is a `400`, never a list that quietly ignores it.
+
+---
+
+### `GET /v1/shipments/{id}/proof` — proof of delivery
+
+**Response `200`** — `{ "data": null }` until the parcel is delivered, then:
+```json
+{ "data": { "podType": "signature", "recipientName": "Sonia Gharbi", "recipientRelationship": "SELF",
+            "capturedAt": "2026-07-23T14:19:02Z", "distanceFromDestinationM": 14,
+            "media": [ { "id": "018f9...", "purpose": "POD_SIGNATURE", "status": "AVAILABLE" } ] } }
+```
+
+Only the pictures the proof cites are listed. A `status` other than `AVAILABLE` means the picture is still on the driver's phone, or was refused. The bytes are read through `GET /v1/media/{id}`.
 
 ---
 
@@ -311,7 +323,7 @@ Filterable/sortable fields are **allow-listed per resource** — an open filter 
 }
 ```
 
-**Notes.** Sequence 3 shows `recordedAt` **33 minutes after** `occurredAt` — an offline capture synced later. This is normal, not an error. **SLA is always measured on `occurredAt`.**
+**Notes.** Each event also carries `hubName`, `reasonLabels` (the courier's own wording, by language) and, for callers with `driver:read`, `driverName`. Sequence 3 shows `recordedAt` **33 minutes after** `occurredAt` — an offline capture synced later. This is normal, not an error. **SLA is always measured on `occurredAt`.**
 
 ---
 
@@ -774,31 +786,33 @@ Permission `address:review` (DISPATCHER, OWNER; never DRIVER). List filters: `st
 
 ## 6. Hub & Custody
 
-### `POST /v1/manifests` · `/items` · `/seal` · `/receive-scan` · `/finalise`
+### `/v1/manifests` — what moves between hubs
 
-Seal → `200` `{ "id": "...", "code": "MF-TUN01-0231", "status": "SEALED", "itemCount": 128, "sealedAt": "..." }`
-
-Receive scan (one call per physical scan):
-```json
-{ "barcode": "CTN-8K3M-92XQ" }
-```
-→ `200` `{ "matched": true, "shipmentId": "018f7b22-...", "scannedCount": 41, "expectedCount": 128 }`
+| Call | Needs | Does |
+|---|---|---|
+| `POST /v1/manifests` | `manifest:seal` | Opens one: `type` and its two ends |
+| `POST /{id}/items` · `DELETE /{id}/items/{shipmentId}` | `manifest:seal` | Loads or takes off a parcel, while `OPEN`. Name it by `trackingNumber` or `shipmentId`, not both |
+| `POST /{id}/seal` · `/{id}/dispatch` | `manifest:seal` | Freezes the contents; records the departure (`LINEHAUL` and `TRANSFER` only) |
+| `POST /{id}/receive` · `/receive/batch` | `manifest:receive` | One scan, or up to 200 queued offline, each with its own verdict |
+| `POST /{id}/finalise-receipt` | `manifest:receive` | Whatever was not scanned becomes `MISSING` |
+| `POST /{id}/discrepancies/resolve` · `/{id}/reconcile` | `manifest:receive` | Explains one difference; closes the manifest |
+| `GET /v1/manifests?status&type&fromHubId&toHubId` · `/{id}` · `/by-code/{code}` · `/{id}/items` · `/{id}/discrepancies` | `manifest:read` | Hubs, drivers and vehicles come with their names |
 
 Finalise → `200`
 ```json
-{
-  "manifestId": "018fa000-...", "status": "RECEIVED",
-  "expectedCount": 128, "scannedCount": 126,
-  "missingShipmentIds": ["018f7b90-...", "018f7b91-..."],
-  "unexpectedShipmentIds": [],
-  "discrepancyCount": 2,
-  "requiresResolution": true
-}
+{ "manifestId": "018fa000-...", "expectedCount": 128, "scannedCount": 127, "discrepancyCount": 2,
+  "missing": [ { "kind": "MISSING", "trackingNumber": "CTN-8K3M-92XQ", "shipmentId": "018f7b90-...",
+                 "resolutionReason": null, "resolvedAt": null } ],
+  "unexpected": [ { "kind": "UNEXPECTED", "trackingNumber": "CTN-1A2B-33CD", "...": "..." } ] }
 ```
 
-**Notes.** Receipt is a **physical scan loop, not a bulk-confirm button**. `requiresResolution: true` blocks `RECONCILED` until every discrepancy has a reason and an owner. 🟥 Hotspot H2 (accountability) is unresolved.
+**Notes.** Receipt is a **physical scan loop, not a bulk-confirm button**. Someone with a `hubScope` sees only manifests that leave or reach their hubs (`404` otherwise); only the sending hub fills and sends one, only the receiving hub receives it (`403`). Custody moves as each parcel is scanned in. A parcel received although nobody recorded its departure gets that departure written first, and an unexpected one is booked in at the receiving hub once somebody explains it. 🟥 Hotspot H2 (accountability) is unresolved.
 
-**Emits.** `manifest.sealed` / `.received` / `.discrepancy_raised`
+### `POST /v1/hubs/{hubId}/inbound` · `/inbound/batch` — arrivals without a manifest
+
+`{ "idempotencyKey": "...", "trackingNumber": "CTN-8K3M-92XQ" }` → `200` with `status` `ACCEPTED` or `REJECTED` and, when refused, a `code`: `SHIPMENT_NOT_FOUND`, `SHIPMENT_AT_ANOTHER_HUB` or `SHIPMENT_NOT_RECEIVABLE`. A refusal is not an error: the operator is unloading and keeps scanning.
+
+**Emits.** `manifest.sealed` / `.dispatched` / `.received` / `.discrepancy_raised` / `.reconciled`
 
 ---
 

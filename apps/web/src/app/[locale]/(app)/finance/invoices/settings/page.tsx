@@ -2,7 +2,7 @@ import { BillingSettingsForm } from "@/components/billing-settings-form";
 import { BackLink, PageHeader } from "@/components/ui";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { toDecimal } from "@/lib/minor-units";
-import { fetchBillingSettings } from "@/lib/queries";
+import { fetchBillingSettings, fetchCurrency } from "@/lib/queries";
 
 /**
  * TVA rate, timbre fiscal, payment terms and the fiscal identity printed on
@@ -12,9 +12,6 @@ import { fetchBillingSettings } from "@/lib/queries";
  * 1.000 TND timbre) for a tenant that has never opened this screen — so the form
  * always renders real numbers rather than blanks the operator has to guess at.
  */
-const TENANT_CURRENCY = "TND";
-const TENANT_CURRENCY_EXPONENT = 3;
-
 export default async function BillingSettingsPage({
   params,
 }: {
@@ -24,7 +21,7 @@ export default async function BillingSettingsPage({
   const locale = toLocale(raw);
   const messages = MESSAGES[locale];
 
-  const settings = await fetchBillingSettings();
+  const [settings, currency] = await Promise.all([fetchBillingSettings(), fetchCurrency()]);
 
   return (
     <div className="space-y-4">
@@ -35,14 +32,14 @@ export default async function BillingSettingsPage({
       <BillingSettingsForm
         locale={locale}
         vatRateBp={settings.vatRateBp}
-        stampDuty={toDecimal(settings.stampDutyMinor, TENANT_CURRENCY_EXPONENT)}
+        stampDuty={toDecimal(settings.stampDutyMinor, currency.exponent)}
         paymentTermsDays={settings.paymentTermsDays}
         remittanceSlaHours={settings.remittanceSlaHours}
         legalName={settings.legalName}
         taxIdentifier={settings.taxIdentifier}
         legalAddress={settings.legalAddress}
-        currency={TENANT_CURRENCY}
-        exponent={TENANT_CURRENCY_EXPONENT}
+        currency={currency.code}
+        exponent={currency.exponent}
       />
     </div>
   );

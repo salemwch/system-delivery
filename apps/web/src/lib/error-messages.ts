@@ -270,7 +270,28 @@ export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
     "This merchant's account is suspended.",
   ],
 
+  FEATURE_NOT_ENTITLED: [
+    "هذه الخاصية غير مفعّلة لشركتكم.",
+    "Cette fonction n'est pas activée pour votre société.",
+    "This feature is not switched on for your company.",
+  ],
+
   // Custody
+  SHIPMENT_NOT_FOUND: [
+    "لا يوجد طرد بهذا الرقم.",
+    "Aucun colis ne porte ce numéro.",
+    "No parcel has this number.",
+  ],
+  SHIPMENT_AT_ANOTHER_HUB: [
+    "هذا الطرد مسجل في مركز آخر ولم يغادره.",
+    "Ce colis est enregistré dans un autre hub, qu'il n'a pas quitté.",
+    "This parcel is booked in at another hub and never left it.",
+  ],
+  SHIPMENT_NOT_RECEIVABLE: [
+    "لا يمكن إدخال هذا الطرد إلى المركز في حالته الحالية.",
+    "Ce colis ne peut pas entrer au hub dans son état actuel.",
+    "This parcel cannot be booked in in its current state.",
+  ],
   BARCODE_NOT_ON_MANIFEST: [
     "هذا الطرد ليس في هذا البيان.",
     "Ce colis n'est pas sur ce manifeste.",
@@ -317,9 +338,9 @@ export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
     "Finish receiving the manifest first.",
   ],
   SHIPMENT_ALREADY_ON_MANIFEST: [
-    "هذا الطرد موجود في بيان آخر.",
-    "Ce colis est déjà sur un autre manifeste.",
-    "This parcel is already on another manifest.",
+    "هذا الطرد محمّل من قبل على بيان لم يُستلم بعد.",
+    "Ce colis est déjà chargé sur un manifeste en cours.",
+    "This parcel is already loaded on a manifest under way.",
   ],
   SHIPMENT_NOT_ELIGIBLE_FOR_MANIFEST: [
     "لا يمكن تحميل هذا الطرد من هنا.",

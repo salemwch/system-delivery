@@ -26,6 +26,10 @@ export const amountMinor = (exponent: number) =>
     .refine((value) => (value.split(/[.,]/u)[1] ?? "").length <= exponent, "format")
     .transform((value) => toMinorUnits(value, exponent));
 
+/** A count or a weight. Every way of getting it wrong is the same mistake to the person typing. */
+export const wholeNumber = (max: number) =>
+  z.coerce.number({ error: "format" }).int("format").min(0, "format").max(max, "format");
+
 /** The decimals the form was rendered with, carried beside the amount. */
 export const exponentField = z.coerce.number().int().min(0).max(6);
 

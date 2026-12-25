@@ -38,6 +38,8 @@ const STATUS_TONE: Readonly<Record<string, keyof typeof TONES>> = {
   MAINTENANCE: "warning",
   SUSPENDED: "bad",
   FAILED: "bad",
+  MISSING: "bad",
+  UNEXPECTED: "warning",
   SKIPPED: "warning",
   // Under way.
   ACCEPTED: "active",
@@ -56,6 +58,7 @@ const STATUS_TONE: Readonly<Record<string, keyof typeof TONES>> = {
   COLLECTED: "good",
   COMPLETED: "good",
   PAID: "good",
+  SCANNED: "good",
   ACTIVE: "good",
   // Over.
   REJECTED: "off",
@@ -251,6 +254,20 @@ export function Disclosure({ label, children }: { label: string; children: React
 export const LINK_BUTTON_CLASS =
   "inline-flex min-h-9 items-center rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold " +
   "text-white transition hover:bg-brand-dark";
+
+/** A page made for paper. It opens beside the console, so printing a stack never loses the place. */
+export function PrintLink({ href, label }: { href: string; label: string }) {
+  return (
+    <a
+      href={href}
+      target="_blank"
+      rel="noopener"
+      className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"
+    >
+      {label}
+    </a>
+  );
+}
 
 /** The way up. The arrow is drawn once and mirrored, so it points back in Arabic too. */
 export function BackLink({ href, label }: { href: string; label: string }) {

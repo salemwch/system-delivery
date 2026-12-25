@@ -29,6 +29,7 @@ import {
   fetchWorkQueue,
 } from "@/lib/dispatch-queries";
 import type { RouteSummary } from "@/lib/dispatch-queries";
+import { filled } from "@/lib/form-data";
 import { toLocale } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
@@ -250,11 +251,6 @@ export default async function DispatchPage({
       </div>
     </div>
   );
-}
-
-function filled(key: string, value: string | undefined): Record<string, string> {
-  const text = value?.trim() ?? "";
-  return text === "" ? {} : { [key]: text };
 }
 
 function DayPicker({ day, locale }: { day: string; locale: Locale }) {

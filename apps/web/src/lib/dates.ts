@@ -31,3 +31,16 @@ export function monthBounds(
 export function toDay(value: string | undefined): string | undefined {
   return value !== undefined && /^\d{4}-\d{2}-\d{2}$/u.test(value) ? value : undefined;
 }
+
+/** Under this, the difference is a slow network and two clocks, not a lost signal. */
+const OFFLINE_AFTER_MS = 2 * 60_000;
+
+/**
+ * How long something waited on a phone before it reached us, in seconds, or null
+ * when it arrived straight away. A dispatcher reading "delivered 08:31" needs to
+ * know we only heard at 09:04.
+ */
+export function offlineSeconds(occurredAt: string, recordedAt: string): number | null {
+  const delay = Date.parse(recordedAt) - Date.parse(occurredAt);
+  return delay < OFFLINE_AFTER_MS ? null : Math.round(delay / 1000);
+}

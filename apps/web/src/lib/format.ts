@@ -81,12 +81,15 @@ export function formatWeight(grams: number): string {
   return `${(grams / 1000).toFixed(1)} kg`;
 }
 
-/** Seconds as hours and minutes: `6 h 04`, or an em dash when unknown. */
+/** Seconds as `6 h 04`, or `25 min` under an hour. An em dash when unknown. */
 export function formatDuration(seconds: number | null): string {
   if (seconds === null) {
     return "—";
   }
   const minutes = Math.round(seconds / 60);
+  if (minutes < 60) {
+    return `${String(minutes)} min`;
+  }
   return `${String(Math.floor(minutes / 60))} h ${String(minutes % 60).padStart(2, "0")}`;
 }
 
