@@ -2,6 +2,7 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { contentSecurityPolicy, newNonce } from "@/lib/csp";
+import { toLocale } from "@/lib/i18n";
 import {
   CSP_HEADER,
   LOCALE_HEADER,
@@ -38,7 +39,6 @@ import {
  * the authority. Treating this as authentication would be a hole.
  */
 
-const LOCALES = new Set(["ar", "fr", "en"]);
 const DEFAULT_LOCALE = "fr";
 
 export default function proxy(request: NextRequest): NextResponse {
@@ -52,7 +52,7 @@ export default function proxy(request: NextRequest): NextResponse {
 
   const segments = pathname.split("/").filter((s) => s !== "");
   const first = segments[0];
-  const locale = first !== undefined && LOCALES.has(first) ? first : DEFAULT_LOCALE;
+  const locale = toLocale(first ?? "");
 
   /*
    * Forwarded to the render:

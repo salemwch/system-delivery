@@ -6,11 +6,9 @@ import { useFormStatus } from "react-dom";
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { updateTenantProfile } from "@/lib/tenant-actions";
-import { MESSAGES } from "@/lib/i18n";
+import { LOCALES, MESSAGES } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 import type { TenantProfile } from "@/lib/queries";
-
-const LOCALES = ["ar", "fr", "en"] as const;
 
 /** The zones a Tunisian courier plausibly operates in, plus UTC as an escape. */
 const TIMEZONES = ["Africa/Tunis", "Africa/Algiers", "Africa/Casablanca", "Europe/Paris", "UTC"];

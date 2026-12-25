@@ -32,6 +32,18 @@ export function toDay(value: string | undefined): string | undefined {
   return value !== undefined && /^\d{4}-\d{2}-\d{2}$/u.test(value) ? value : undefined;
 }
 
+/** Long enough to renew an insurance or a licence before it lapses. */
+const RENEW_WITHIN_DAYS = 30;
+
+/** Whether a paper dated this day has lapsed, is about to, or is fine. */
+export function validityOn(expiresOn: string, today: string): "expired" | "soon" | "valid" {
+  if (expiresOn < today) {
+    return "expired";
+  }
+  const left = (Date.parse(expiresOn) - Date.parse(today)) / 86_400_000;
+  return left <= RENEW_WITHIN_DAYS ? "soon" : "valid";
+}
+
 /** Under this, the difference is a slow network and two clocks, not a lost signal. */
 const OFFLINE_AFTER_MS = 2 * 60_000;
 

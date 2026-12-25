@@ -23,6 +23,8 @@ export const FIELD_FOR_ERROR: Readonly<Record<string, string>> = {
   USER_EMAIL_TAKEN: "email",
   DRIVER_EMPLOYEE_CODE_TAKEN: "employeeCode",
   DRIVER_PHONE_TAKEN: "phone",
+  USER_PHONE_TAKEN: "phone",
+  USER_CANNOT_DEMOTE_SELF: "roles",
   VEHICLE_PLATE_TAKEN: "plateNumber",
   HUB_CODE_TAKEN: "code",
   HUB_PARENT_CYCLE: "parentHubId",

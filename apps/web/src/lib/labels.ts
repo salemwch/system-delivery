@@ -259,6 +259,12 @@ const LABELS = {
     EMPLOYEE: ["موظف", "Salarié", "Employee"],
     CONTRACTOR: ["متعاقد", "Prestataire", "Contractor"],
   },
+  /** Each language in its own name, so the person it concerns can find it. */
+  language: {
+    ar: ["العربية", "العربية", "العربية"],
+    fr: ["Français", "Français", "Français"],
+    en: ["English", "English", "English"],
+  },
   serviceLevel: {
     EXPRESS: ["سريع", "Express", "Express"],
     STANDARD: ["عادي", "Standard", "Standard"],

@@ -4,6 +4,7 @@ import { notFound, redirect } from "next/navigation";
 import {
   DataTable,
   EmptyState,
+  FilterSelect,
   INPUT_CLASS,
   LINK_BUTTON_CLASS,
   NextPage,
@@ -85,8 +86,20 @@ export default async function CustodyPage({
           </button>
         </form>
         <form className="grid grid-cols-[1fr_1fr_auto] items-end gap-3">
-          <Choice name="type" kind="manifestType" all={t.allTypes} value={query.type} />
-          <Choice name="status" kind="manifest" all={t.allStatuses} value={query.status} />
+          <FilterSelect
+            name="type"
+            label={t.type}
+            all={t.allTypes}
+            value={query.type}
+            options={optionsOf("manifestType", locale)}
+          />
+          <FilterSelect
+            name="status"
+            label={messages.status}
+            all={t.allStatuses}
+            value={query.status}
+            options={optionsOf("manifest", locale)}
+          />
           <button type="submit" className={LINK_BUTTON_CLASS}>
             {t.show}
           </button>
@@ -156,29 +169,6 @@ export default async function CustodyPage({
       <NextPage cursor={manifests.cursor} base={base} query={filters} locale={locale} />
     </div>
   );
-
-  function Choice(input: {
-    name: string;
-    kind: "manifest" | "manifestType";
-    all: string;
-    value: string | undefined;
-  }) {
-    return (
-      <select
-        name={input.name}
-        defaultValue={input.value ?? ""}
-        aria-label={input.all}
-        className={INPUT_CLASS}
-      >
-        <option value="">{input.all}</option>
-        {optionsOf(input.kind, locale).map((option) => (
-          <option key={option.value} value={option.value}>
-            {option.label}
-          </option>
-        ))}
-      </select>
-    );
-  }
 }
 
 async function idOf(code: string): Promise<string | null> {

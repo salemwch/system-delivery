@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { ActionForm } from "@/components/action-form";
 import { AmendmentPanel } from "@/components/amendment-panel";
-import { NotePanel } from "@/components/note-panel";
+import { Remarks } from "@/components/remarks";
 import { BackLink, Disclosure, Facts, Money, Panel, PrintLink, StatusBadge } from "@/components/ui";
 import { amendmentLines } from "@/lib/amendment-lines";
 import { timezone } from "@/lib/config";
@@ -21,7 +21,7 @@ import { MESSAGES, toLocale } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 import { PRINT_LABELS, labelOf } from "@/lib/labels";
 import { P } from "@/lib/permissions";
-import { fetchAmendmentsFor, fetchNotesFor } from "@/lib/queries";
+import { fetchAmendmentsFor } from "@/lib/queries";
 import { hasPermission, requireSession } from "@/lib/session";
 import { cancelParcel, completeReturn, startReturn } from "@/lib/shipment-actions";
 import { SHIPMENTS } from "@/lib/shipment-copy";
@@ -72,12 +72,11 @@ export default async function ShipmentDetailPage({
   }
   const can = (permission: string) => hasPermission(session, permission);
 
-  const [shipment, events, legs, proof, notes, amendments] = await Promise.all([
+  const [shipment, events, legs, proof, amendments] = await Promise.all([
     fetchShipment(id),
     fetchShipmentEvents(id),
     can(P.ROUTE_READ) ? fetchShipmentLegs(id) : [],
     fetchProof(id),
-    can(P.NOTE_READ) ? fetchNotesFor("SHIPMENT", id) : [],
     fetchAmendmentsFor(id),
   ]);
   const { destination } = shipment;
@@ -236,22 +235,7 @@ export default async function ShipmentDetailPage({
         }))}
       />
 
-      {can(P.NOTE_READ) ? (
-        <NotePanel
-          locale={locale}
-          subjectType="SHIPMENT"
-          subjectId={id}
-          canWrite={can(P.NOTE_MANAGE)}
-          notes={notes.map((note) => ({
-            id: note.id,
-            body: note.body,
-            authorName: note.authorName,
-            pinned: note.pinned,
-            resolvedAt: note.resolvedAt,
-            writtenAt: formatDateTime(note.createdAt, locale, tz),
-          }))}
-        />
-      ) : null}
+      <Remarks subjectType="SHIPMENT" subjectId={id} session={session} locale={locale} />
     </div>
   );
 }

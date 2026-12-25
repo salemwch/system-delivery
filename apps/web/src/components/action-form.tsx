@@ -99,6 +99,9 @@ export function ActionForm({
     };
   }, START);
 
+  if (state.credential !== undefined) {
+    return <Credential credential={state.credential} locale={locale} />;
+  }
   const onInput = inputs.some((input) => state.fieldErrors[input.name] !== undefined);
 
   return (
@@ -146,6 +149,36 @@ export function ActionForm({
         </p>
       )}
     </form>
+  );
+}
+
+function Credential({
+  credential,
+  locale,
+}: {
+  credential: NonNullable<FormState["credential"]>;
+  locale: Locale;
+}) {
+  const messages = MESSAGES[locale];
+  return (
+    <div
+      role="status"
+      className="space-y-3 rounded-xl border border-emerald-300 bg-emerald-50 p-4 text-sm"
+    >
+      <p className="font-medium text-emerald-900">{messages.credentialShownOnce}</p>
+      <dl className="space-y-2">
+        <div>
+          <dt className="text-emerald-800">{messages.email}</dt>
+          <dd className="ltr-isolate font-mono break-all select-all">{credential.email}</dd>
+        </div>
+        <div>
+          <dt className="text-emerald-800">{messages.temporaryPassword}</dt>
+          <dd className="ltr-isolate font-mono text-base break-all select-all">
+            {credential.password}
+          </dd>
+        </div>
+      </dl>
+    </div>
   );
 }
 

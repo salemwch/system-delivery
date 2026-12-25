@@ -6,6 +6,7 @@ import { QueuePlanner } from "@/components/queue-planner";
 import { RouteDelay, RouteProgress } from "@/components/route-progress";
 import {
   EmptyState,
+  FilterSelect,
   INPUT_CLASS,
   LINK_BUTTON_CLASS,
   NextPage,
@@ -191,21 +192,13 @@ export default async function DispatchPage({
               aria-label={t.search}
               className={INPUT_CLASS}
             />
-            <select
+            <FilterSelect
               name="hubId"
-              defaultValue={query.hubId ?? ""}
-              aria-label={t.hub}
-              className={INPUT_CLASS}
-            >
-              <option value="">
-                {t.hub}: {t.all}
-              </option>
-              {choices.hubs.map((hub) => (
-                <option key={hub.value} value={hub.value}>
-                  {hub.label}
-                </option>
-              ))}
-            </select>
+              label={t.hub}
+              all={`${t.hub}: ${t.all}`}
+              value={query.hubId}
+              options={choices.hubs}
+            />
             <input
               name="city"
               defaultValue={query.city}

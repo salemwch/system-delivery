@@ -4,6 +4,7 @@ import { notFound } from "next/navigation";
 import {
   DataTable,
   EmptyState,
+  FilterSelect,
   INPUT_CLASS,
   LINK_BUTTON_CLASS,
   Money,
@@ -72,32 +73,20 @@ export default async function ShipmentsPage({
           aria-label={t.search}
           className={INPUT_CLASS}
         />
-        <select
+        <FilterSelect
           name="status"
-          defaultValue={query.status ?? ""}
-          aria-label={messages.status}
-          className={INPUT_CLASS}
-        >
-          <option value="">{t.allStatuses}</option>
-          {optionsOf("shipment", locale).map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
-        <select
+          label={messages.status}
+          all={t.allStatuses}
+          value={query.status}
+          options={optionsOf("shipment", locale)}
+        />
+        <FilterSelect
           name="merchantId"
-          defaultValue={query.merchantId ?? ""}
-          aria-label={t.merchant}
-          className={INPUT_CLASS}
-        >
-          <option value="">{t.allMerchants}</option>
-          {merchants.map((option) => (
-            <option key={option.value} value={option.value}>
-              {option.label}
-            </option>
-          ))}
-        </select>
+          label={t.merchant}
+          all={t.allMerchants}
+          value={query.merchantId}
+          options={merchants}
+        />
         <button type="submit" className={LINK_BUTTON_CLASS}>
           {t.apply}
         </button>

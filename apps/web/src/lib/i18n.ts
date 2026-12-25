@@ -1,12 +1,10 @@
-export type Locale = "ar" | "fr" | "en";
+export const LOCALES = ["ar", "fr", "en"] as const;
+export type Locale = (typeof LOCALES)[number];
 const DEFAULT_LOCALE: Locale = "fr";
 
 export function toLocale(value: string): Locale {
   const lower = value.toLowerCase();
-  if (lower === "ar" || lower === "fr" || lower === "en") {
-    return lower;
-  }
-  return DEFAULT_LOCALE;
+  return LOCALES.find((locale) => locale === lower) ?? DEFAULT_LOCALE;
 }
 
 export function directionOf(locale: Locale): "rtl" | "ltr" {
@@ -351,7 +349,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     assignAccountManager: "إسناد المسؤول التجاري",
     portalLogin: "حساب بوابة التاجر",
     createPortalLogin: "إنشاء حساب للتاجر",
-    credentialShownOnce: "تُعرض كلمة المرور مرة واحدة فقط. سلّمها للتاجر الآن.",
+    credentialShownOnce: "تُعرض كلمة المرور مرة واحدة فقط. سلّمها لصاحبها الآن.",
     temporaryPassword: "كلمة المرور المؤقتة",
     performance: "الأداء",
     totalShipments: "إجمالي الطرود",
@@ -629,7 +627,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     portalLogin: "Accès portail commerçant",
     createPortalLogin: "Créer l'accès du commerçant",
     credentialShownOnce:
-      "Le mot de passe n'est affiché qu'une seule fois. Remettez-le au commerçant maintenant.",
+      "Le mot de passe n'est affiché qu'une seule fois. Transmettez-le maintenant.",
     temporaryPassword: "Mot de passe temporaire",
     performance: "Performance",
     totalShipments: "Total des colis",
@@ -911,7 +909,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     assignAccountManager: "Assign account manager",
     portalLogin: "Merchant portal login",
     createPortalLogin: "Create merchant login",
-    credentialShownOnce: "The password is shown once. Hand it to the merchant now.",
+    credentialShownOnce: "The password is shown once. Hand it over now.",
     temporaryPassword: "Temporary password",
     performance: "Performance",
     totalShipments: "Total shipments",

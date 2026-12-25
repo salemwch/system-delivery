@@ -3,6 +3,7 @@
 import Link from "next/link";
 import { usePathname } from "next/navigation";
 
+import { LOCALES } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 
 export interface NavItem {
@@ -86,7 +87,7 @@ export function Sidebar({
 
       <div className="border-t border-white/10 p-2">
         <div className="flex gap-1">
-          {(["ar", "fr", "en"] as const).map((candidate) => (
+          {LOCALES.map((candidate) => (
             <Link
               key={candidate}
               href={pathname.replace(`/${locale}`, `/${candidate}`)}

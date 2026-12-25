@@ -44,6 +44,31 @@ export async function runCommand(
   return INITIAL_STATE;
 }
 
+/** What the API answers when it makes or resets a login. */
+export interface IssuedLogin {
+  readonly user: { readonly email: string };
+  /** Null when the caller chose the password. The console never does. */
+  readonly temporaryPassword: string | null;
+}
+
+/** The same, for a command that hands back a password to pass on. */
+export async function runForLogin(
+  locale: string,
+  command: () => Promise<IssuedLogin>,
+): Promise<FormState> {
+  let issued: IssuedLogin | null = null;
+  const state = await runCommand(locale, async () => {
+    issued = await command();
+  });
+  return withPassword(state, issued);
+}
+
+function withPassword(state: FormState, issued: IssuedLogin | null): FormState {
+  return issued === null || issued.temporaryPassword === null
+    ? state
+    : { ...state, credential: { email: issued.user.email, password: issued.temporaryPassword } };
+}
+
 export function refused(error: ApiError): FormState {
   const field = FIELD_FOR_ERROR[error.code];
   return field !== undefined && Object.keys(error.fieldErrors).length === 0

@@ -34,13 +34,18 @@ export interface DriverSummary {
   readonly employmentType: string;
   readonly homeHubId: string | null;
   readonly defaultVehicleId: string | null;
+  readonly licenceExpiryAt: string | null;
 }
 
 export interface VehicleSummary {
   readonly id: string;
   readonly plateNumber: string;
   readonly type: string;
+  readonly make: string | null;
+  readonly model: string | null;
   readonly status: string;
+  readonly insuranceExpiryAt: string | null;
+  readonly inspectionExpiryAt: string | null;
 }
 
 export interface MerchantSummary {
@@ -91,6 +96,7 @@ export interface HubSummary {
   readonly latitude: number;
   readonly longitude: number;
   readonly timezone: string;
+  readonly parentHubId: string | null;
   readonly status: string;
 }
 
@@ -103,6 +109,9 @@ export interface UserSummary {
   readonly status: string;
   readonly mfaEnabled: boolean;
   readonly merchantId: string | null;
+  /** The hubs this person works at. Empty means every hub. */
+  readonly hubScope: readonly string[];
+  readonly locale: string;
   readonly lastLoginAt: string | null;
   readonly createdAt: string;
 }
@@ -290,6 +299,10 @@ export async function fetchHubs(): Promise<PaginatedResult<HubSummary>> {
   return fetchPage<HubSummary>("/v1/hubs", null, 100);
 }
 
+export async function fetchHub(id: string): Promise<HubSummary> {
+  return apiFetch<HubSummary>(`/v1/hubs/${encodeURIComponent(id)}`);
+}
+
 /** One line of a select. */
 export interface Choice {
   readonly value: string;
@@ -319,9 +332,13 @@ export async function fetchVehicleChoices(): Promise<readonly Choice[]> {
 
 export async function fetchUsers(
   cursor?: string | null,
-  limit = 25,
+  filters: Readonly<Record<string, string>> = {},
 ): Promise<PaginatedResult<UserSummary>> {
-  return fetchPage<UserSummary>("/v1/users", cursor, limit);
+  return fetchPage<UserSummary>("/v1/users", cursor, 50, filters);
+}
+
+export async function fetchUser(id: string): Promise<UserSummary> {
+  return apiFetch<UserSummary>(`/v1/users/${encodeURIComponent(id)}`);
 }
 
 /** The tenant's commercials, for the account-manager picker. */

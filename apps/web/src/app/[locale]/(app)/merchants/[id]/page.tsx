@@ -1,11 +1,13 @@
 import Link from "next/link";
 
+import { ActionForm } from "@/components/action-form";
 import { AccountManagerForm } from "@/components/account-manager-form";
 import type { CommercialOption } from "@/components/account-manager-form";
 import { PickupAddressForm } from "@/components/pickup-address-form";
-import { PortalLoginForm } from "@/components/portal-login-form";
+import { Remarks } from "@/components/remarks";
 import { RequestPickupForm } from "@/components/request-pickup-form";
 import { timezone } from "@/lib/config";
+import { createPortalLogin } from "@/lib/merchant-actions";
 import { nextWorkingWindow } from "@/lib/pickup-window";
 import { BackLink, PageHeader, StatCard, StatusBadge } from "@/components/ui";
 import { formatMoney, formatRate } from "@/lib/format";
@@ -13,9 +15,7 @@ import { MESSAGES, toLocale } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
 import { hasPermission, requireSession } from "@/lib/session";
-import { NotePanel } from "@/components/note-panel";
-import { formatDateTime } from "@/lib/format";
-import { fetchCommercials, fetchMerchant, fetchMerchantStats, fetchNotesFor } from "@/lib/queries";
+import { fetchCommercials, fetchMerchant, fetchMerchantStats } from "@/lib/queries";
 import type { MerchantDetail, MerchantStats } from "@/lib/queries";
 
 /**
@@ -41,17 +41,12 @@ export default async function MerchantDetailPage({
 
   const session = await requireSession(locale);
   const canAssign = hasPermission(session, P.MERCHANT_ASSIGN_MANAGER);
-  const canReadNotes = hasPermission(session, P.NOTE_READ);
-  const canWriteNotes = hasPermission(session, P.NOTE_MANAGE);
 
-  const [merchant, stats, commercials, notes] = await Promise.all([
+  const [merchant, stats, commercials] = await Promise.all([
     fetchMerchant(id),
     fetchMerchantStats(id),
     // Only an OWNER can reassign, so only an OWNER pays for the user lookup.
     canAssign ? fetchCommercials() : Promise.resolve({ data: [], cursor: null }),
-    // Likewise: a COMMERCIAL holds neither note permission, so their page makes
-    // one fewer request rather than fetching something they may not see.
-    canReadNotes ? fetchNotesFor("MERCHANT", id) : Promise.resolve([]),
   ]);
 
   const defaultWindow = nextWorkingWindow(timezone());
@@ -126,7 +121,30 @@ export default async function MerchantDetailPage({
       {hasPermission(session, P.MERCHANT_ONBOARD) ? (
         <section className="space-y-3">
           <h2 className="text-lg font-semibold">{messages.portalLogin}</h2>
-          <PortalLoginForm merchantId={merchant.id} locale={locale} />
+          <div className="max-w-xl">
+            <ActionForm
+              action={createPortalLogin}
+              locale={locale}
+              submit={messages.createPortalLogin}
+              hidden={{ merchantId: merchant.id }}
+              inputs={[
+                { name: "fullName", label: messages.fullName, required: true, maxLength: 200 },
+                {
+                  name: "email",
+                  label: messages.email,
+                  kind: "email",
+                  required: true,
+                  maxLength: 254,
+                },
+                {
+                  name: "phone",
+                  label: messages.phone,
+                  kind: "tel",
+                  hint: messages.phoneHint,
+                },
+              ]}
+            />
+          </div>
         </section>
       ) : null}
 
@@ -142,22 +160,7 @@ export default async function MerchantDetailPage({
         </section>
       ) : null}
 
-      {canReadNotes ? (
-        <NotePanel
-          locale={locale}
-          subjectType="MERCHANT"
-          subjectId={id}
-          canWrite={canWriteNotes}
-          notes={notes.map((note) => ({
-            id: note.id,
-            body: note.body,
-            authorName: note.authorName,
-            pinned: note.pinned,
-            resolvedAt: note.resolvedAt,
-            writtenAt: formatDateTime(note.createdAt, locale, timezone()),
-          }))}
-        />
-      ) : null}
+      <Remarks subjectType="MERCHANT" subjectId={id} session={session} locale={locale} />
     </div>
   );
 }

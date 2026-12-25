@@ -7,7 +7,7 @@ import { ApiError, apiFetch } from "./api";
 import { text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
-import { toLocale } from "./i18n";
+import { LOCALES, toLocale } from "./i18n";
 
 /**
  * Général — the courier's own name, timezone and languages.
@@ -17,8 +17,6 @@ import { toLocale } from "./i18n";
  * currency is stamped on every shipment, invoice and ledger entry ever written,
  * and changing it would reinterpret a year of amounts rather than convert them.
  */
-
-const LOCALES = ["ar", "fr", "en"] as const;
 
 const profileSchema = z.object({
   name: z.string().trim().min(1, "required").max(200),

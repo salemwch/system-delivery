@@ -359,6 +359,21 @@ export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
     "Ce numéro appartient déjà à un autre chauffeur.",
     "Another driver already has that phone number.",
   ],
+  DRIVER_HOLDS_CASH: [
+    "لم يسلّم هذا السائق كل ما حصّله. سوِّ نقده أولًا.",
+    "Ce chauffeur n'a pas soldé sa caisse. Réglez-la d'abord.",
+    "This driver has not settled their cash. Settle it first.",
+  ],
+  DRIVER_HOLDS_PARCELS: [
+    "ما زالت لدى هذا السائق طرود. سجّل دخولها إلى المركز أولًا.",
+    "Ce chauffeur a encore des colis. Faites-les d'abord entrer au hub.",
+    "This driver still holds parcels. Book them in at a hub first.",
+  ],
+  DRIVER_HAS_OPEN_ROUTE: [
+    "لدى هذا السائق جولة لم تنتهِ. أنهِها أو أعطها لسائق آخر.",
+    "Ce chauffeur a une tournée non terminée. Terminez-la ou confiez-la à un autre.",
+    "This driver has an unfinished route. Finish it or give it to someone else.",
+  ],
   DRIVER_SHIFT_OPEN: [
     "لدى هذا السائق وردية مفتوحة.",
     "Ce chauffeur a un service en cours.",
@@ -383,6 +398,31 @@ export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
     "لا يمكن أن يتبع المركز أحد فروعه.",
     "Un hub ne peut pas dépendre de l'un de ses propres hubs.",
     "A hub cannot sit under one of its own hubs.",
+  ],
+  HUB_HOLDS_PARCELS: [
+    "ما زالت في هذا المركز طرود. انقلها أولًا.",
+    "Ce hub contient encore des colis. Transférez-les d'abord.",
+    "This hub still holds parcels. Move them first.",
+  ],
+  HUB_HAS_OPEN_MANIFESTS: [
+    "ما زال هناك بيان نقل من هذا المركز أو إليه.",
+    "Un manifeste part encore de ce hub ou y arrive.",
+    "A manifest is still leaving or reaching this hub.",
+  ],
+  HUB_HOLDS_CASH: [
+    "صندوق هذا المركز ليس فارغًا.",
+    "La caisse de ce hub n'est pas vide.",
+    "This hub's till is not empty.",
+  ],
+  USER_PHONE_TAKEN: [
+    "رقم الهاتف هذا مرتبط بحساب آخر.",
+    "Ce numéro ouvre déjà un autre compte.",
+    "That phone number already opens another account.",
+  ],
+  USER_CANNOT_DEMOTE_SELF: [
+    "لا يمكنك سحب صفة المالك من نفسك.",
+    "Vous ne pouvez pas vous retirer le rôle de propriétaire.",
+    "You cannot take the owner role away from yourself.",
   ],
   USER_CANNOT_DISABLE_SELF: [
     "لا يمكنك تعطيل حسابك.",

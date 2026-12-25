@@ -311,6 +311,33 @@ export function Tabs({
   );
 }
 
+/** One filter of a list, inside a plain GET form. Left empty, it does not filter. */
+export function FilterSelect({
+  name,
+  label,
+  all,
+  value,
+  options,
+}: {
+  name: string;
+  label: string;
+  /** What "no filter" is called. */
+  all: string;
+  value: string | undefined;
+  options: readonly { readonly value: string; readonly label: string }[];
+}) {
+  return (
+    <select name={name} defaultValue={value ?? ""} aria-label={label} className={INPUT_CLASS}>
+      <option value="">{all}</option>
+      {options.map((option) => (
+        <option key={option.value} value={option.value}>
+          {option.label}
+        </option>
+      ))}
+    </select>
+  );
+}
+
 /** The next page of a list, keeping its filters. Nothing at all on the last page. */
 export function NextPage({
   cursor,

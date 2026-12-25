@@ -35,6 +35,17 @@ export function pick(formData: FormData, ...fields: string[]): Record<string, st
   return picked;
 }
 
+/**
+ * The same for a form that edits something: a box somebody emptied is sent as
+ * null, which clears it, where leaving it out would keep the old value.
+ */
+export function pickOrClear(
+  formData: FormData,
+  ...fields: string[]
+): Record<string, string | null> {
+  return Object.fromEntries(fields.map((field) => [field, optional(formData, field) ?? null]));
+}
+
 /** One query parameter, left out when blank: a filter nobody set is not sent. */
 export function filled(key: string, value: string | undefined): Record<string, string> {
   return spread(key, value?.trim() === "" ? undefined : value?.trim());
