@@ -36,6 +36,8 @@ Reference for implementation pitfalls discovered during the build. Read the sect
 - **A Valkey consumer group created with `XGROUP CREATE … $` starts at the stream TAIL.** In tests you MUST `ensureGroup()` BEFORE the event is XADDed, or the group's read position is already past it.
 - **Consumer retry/DLQ needs XPENDING, not XAUTOCLAIM, for the delivery count.** `XPENDING … IDLE <ms> - + <n>` returns `[id, consumer, idle, deliveries]`. The consumer sweeps XPENDING, XCLAIMs to retry, and dead-letters those at max deliveries.
 - **The event stream consumer runs as `dp_app` and sets tenant context PER EVENT** from the envelope's `tenantId`. The worker carries BOTH a `dp_relay` pool (relay) and a `dp_app` pool (consumer).
+- **A subscribe-only connection takes `enableReadyCheck: false`** (`SUBSCRIBER_OPTIONS`). ioredis checks readiness with INFO, which a subscribed connection refuses, so a subscribe in that instant drops the connection.
+- **Tests get Valkey from `createTestValkey()`, never from `process.env["VALKEY_URL"] ?? "redis://localhost:6379"`.** With a local `.env` the fallback works; in CI every test waits out its timeout and the run is cancelled without a word.
 
 ## Shipment / Dispatch
 

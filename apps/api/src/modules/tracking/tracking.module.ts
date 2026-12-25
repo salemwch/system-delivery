@@ -14,7 +14,7 @@ import { NetworkModule } from "../network/index.js";
 import { PlatformModule } from "../platform/index.js";
 import { DriverPositionController, TelemetryController } from "./api/telemetry.controller.js";
 import { RealtimePublishingModule } from "./realtime/realtime-publishing.module.js";
-import { RealtimeGateway } from "./realtime/realtime.gateway.js";
+import { RealtimeGateway, SUBSCRIBER_OPTIONS } from "./realtime/realtime.gateway.js";
 import { GeofenceMonitor } from "./telemetry/geofence-monitor.js";
 import { PresenceService } from "./telemetry/presence.service.js";
 import { TelemetryService } from "./telemetry/telemetry.service.js";
@@ -66,7 +66,7 @@ import { REALTIME_SUBSCRIBER, TELEMETRY_POSTGRES_CLIENT } from "./tracking.token
       provide: REALTIME_SUBSCRIBER,
       inject: [AppConfigService, PinoLogger],
       useFactory: (config: AppConfigService, logger: PinoLogger): Redis => {
-        const client = new Redis(config.get("VALKEY_URL"), { maxRetriesPerRequest: null });
+        const client = new Redis(config.get("VALKEY_URL"), SUBSCRIBER_OPTIONS);
         // ⚠️ Throttled like the shared client, and named DIFFERENTLY on purpose.
         // Both connect to the same Valkey, so an outage fires both handlers at
         // once; identical `component` values would make one outage read as two.

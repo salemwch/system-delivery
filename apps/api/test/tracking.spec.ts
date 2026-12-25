@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 import postgres from "postgres";
 import type { Sql } from "postgres";
-import { Redis } from "ioredis";
 import type { PinoLogger } from "nestjs-pino";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
@@ -31,6 +30,8 @@ import {
 import type { TestDatabase } from "./database.harness.js";
 import { driverService } from "./fleet.harness.js";
 import { nextCode, nextPhone } from "./unique.stub.js";
+import { createTestValkey } from "./valkey.harness.js";
+import type { TestValkey } from "./valkey.harness.js";
 
 /** A config stub — the real AppConfigService demands a fully valid environment. */
 function testConfig(overrides: Record<string, unknown> = {}) {
@@ -60,7 +61,7 @@ describe("tracking", () => {
   let database: TestDatabase;
   let db: DatabaseService;
   let telemetrySql: Sql;
-  let valkey: Redis;
+  let valkey: TestValkey;
 
   let telemetry: TelemetryService;
   let writer: TelemetryWriter;
@@ -226,7 +227,7 @@ describe("tracking", () => {
     database = await createTestDatabase();
     db = new DatabaseService(database.app);
     telemetrySql = postgres(database.appUrl, { max: 2, prepare: false, onnotice: () => undefined });
-    valkey = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379");
+    valkey = await createTestValkey();
 
     const outbox = new OutboxService();
     const addresses = new AddressService(db, new ManualGeocodingProvider());
@@ -237,15 +238,15 @@ describe("tracking", () => {
     shifts = new ShiftService(db, outbox);
 
     writer = new TelemetryWriter(telemetrySql, testConfig(), testLogger());
-    presence = new PresenceService(valkey, testConfig());
-    monitor = new GeofenceMonitor(db, outbox, valkey);
+    presence = new PresenceService(valkey.client, testConfig());
+    monitor = new GeofenceMonitor(db, outbox, valkey.client);
     telemetry = new TelemetryService(
       writer,
       presence,
       monitor,
       shifts,
-      new RealtimePublisher(valkey, testLogger()),
-      valkey,
+      new RealtimePublisher(valkey.client, testLogger()),
+      valkey.client,
       testConfig(),
     );
   }, 240_000);
@@ -257,9 +258,9 @@ describe("tracking", () => {
     await writer.flush();
     await deleteTenants(database.migrator, createdTenants);
     for (const tenantId of createdTenants) {
-      const keys = await valkey.keys(`tenant:${tenantId}:*`);
+      const keys = await valkey.client.keys(`tenant:${tenantId}:*`);
       if (keys.length > 0) {
-        await valkey.del(...keys);
+        await valkey.client.del(...keys);
       }
     }
     createdTenants = [];
@@ -267,7 +268,7 @@ describe("tracking", () => {
 
   afterAll(async () => {
     await telemetrySql.end({ timeout: 5 });
-    await valkey.quit();
+    await valkey.close();
     await database.close();
   });
 
@@ -901,7 +902,7 @@ describe("tracking", () => {
       expect(await presence.lastKnown(tenantId, randomUUID())).toBeNull();
 
       const driverId = randomUUID();
-      await valkey.set(`tenant:${tenantId}:driver:${driverId}:pos`, "{not json");
+      await valkey.client.set(`tenant:${tenantId}:driver:${driverId}:pos`, "{not json");
       // A malformed cache entry must degrade to "offline", never crash the board.
       expect(await presence.lastKnown(tenantId, driverId)).toBeNull();
     });

@@ -8,7 +8,10 @@ import { TokenService } from "../src/modules/identity/application/token.service.
 import type { Principal } from "../src/modules/identity/application/token.service.js";
 import { permissionsForRoles } from "../src/modules/identity/domain/permissions.js";
 import type { Role } from "../src/modules/identity/domain/permissions.js";
-import { RealtimeGateway } from "../src/modules/tracking/realtime/realtime.gateway.js";
+import {
+  RealtimeGateway,
+  SUBSCRIBER_OPTIONS,
+} from "../src/modules/tracking/realtime/realtime.gateway.js";
 import { RealtimePublisher } from "../src/modules/tracking/realtime/realtime.publisher.js";
 import { RealtimeConnection } from "../src/modules/tracking/realtime/realtime-connection.js";
 import type { Socket } from "../src/modules/tracking/realtime/realtime-connection.js";
@@ -18,6 +21,8 @@ import type { ServerMessage } from "../src/modules/tracking/realtime/protocol.js
 import { DatabaseService } from "../src/shared/database/database.service.js";
 import { createTenant, createTestDatabase, deleteTenants } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { createTestValkey } from "./valkey.harness.js";
+import type { TestValkey } from "./valkey.harness.js";
 import { stubConfig, testSigningKey } from "./config.stub.js";
 
 function testLogger(): PinoLogger {
@@ -60,7 +65,7 @@ describe("realtime", () => {
   let tokens: TokenService;
   let gateway: RealtimeGateway;
   let publisher: RealtimePublisher;
-  let valkey: Redis;
+  let valkey: TestValkey;
   let subscriber: Redis;
   let createdTenants: string[] = [];
 
@@ -96,12 +101,11 @@ describe("realtime", () => {
   beforeAll(async () => {
     database = await createTestDatabase();
     db = new DatabaseService(database.app);
-    const url = process.env["VALKEY_URL"] ?? "redis://localhost:6379";
-    valkey = new Redis(url);
-    subscriber = new Redis(url, { maxRetriesPerRequest: null });
+    valkey = await createTestValkey();
+    subscriber = new Redis(valkey.url, SUBSCRIBER_OPTIONS);
     tokens = new TokenService(stubConfig());
     gateway = new RealtimeGateway(tokens, db, subscriber, testLogger());
-    publisher = new RealtimePublisher(valkey, testLogger());
+    publisher = new RealtimePublisher(valkey.client, testLogger());
   }, 240_000);
 
   afterEach(async () => {
@@ -112,7 +116,7 @@ describe("realtime", () => {
   afterAll(async () => {
     gateway.onApplicationShutdown();
     await subscriber.quit();
-    await valkey.quit();
+    await valkey.close();
     await database.close();
   });
 
@@ -560,9 +564,7 @@ describe("realtime", () => {
       // A second gateway with its own subscriber connection stands in for a
       // second API replica: the driver's ping lands on one, the dispatcher's
       // socket lives on the other.
-      const otherSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
-        maxRetriesPerRequest: null,
-      });
+      const otherSubscriber = new Redis(valkey.url, SUBSCRIBER_OPTIONS);
       const otherInstance = new RealtimeGateway(tokens, db, otherSubscriber, testLogger());
       otherInstance.onModuleInit();
 
@@ -599,9 +601,7 @@ describe("realtime", () => {
     it("never delivers one tenant's positions to another tenant's socket", async () => {
       const tenantA = await seedTenant("rt-fanout-a");
       const tenantB = await seedTenant("rt-fanout-b");
-      const otherSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
-        maxRetriesPerRequest: null,
-      });
+      const otherSubscriber = new Redis(valkey.url, SUBSCRIBER_OPTIONS);
       const instance = new RealtimeGateway(tokens, db, otherSubscriber, testLogger());
       instance.onModuleInit();
 
@@ -660,9 +660,7 @@ describe("realtime", () => {
 
     it("closes every socket with 'going away' on shutdown", async () => {
       const tenantId = await seedTenant("rt-shutdown");
-      const otherSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
-        maxRetriesPerRequest: null,
-      });
+      const otherSubscriber = new Redis(valkey.url, SUBSCRIBER_OPTIONS);
       const instance = new RealtimeGateway(tokens, db, otherSubscriber, testLogger());
       instance.onModuleInit();
 

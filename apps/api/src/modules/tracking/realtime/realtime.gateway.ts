@@ -2,6 +2,7 @@ import { Inject, Injectable } from "@nestjs/common";
 import type { OnApplicationShutdown, OnModuleInit } from "@nestjs/common";
 import { sql } from "drizzle-orm";
 import { Redis } from "ioredis";
+import type { RedisOptions } from "ioredis";
 import { PinoLogger } from "nestjs-pino";
 
 import { DatabaseService, asTenantId } from "../../../shared/database/index.js";
@@ -13,6 +14,19 @@ import type { ServerMessage } from "./protocol.js";
 import { CLOSE_UNAUTHORIZED, RealtimeConnection } from "./realtime-connection.js";
 import type { Socket } from "./realtime-connection.js";
 import { eventChannel, positionChannel } from "./realtime.publisher.js";
+
+/**
+ * How the gateway's own Valkey connection is opened.
+ *
+ * ⚠️ No ready check. It is an INFO sent on connecting, and a connection that has
+ * already subscribed refuses it: a dispatcher opening the board in that instant
+ * had the connection dropped under them. It would only tell whether Valkey has
+ * loaded its data, and a subscription reads none.
+ */
+export const SUBSCRIBER_OPTIONS = {
+  maxRetriesPerRequest: null,
+  enableReadyCheck: false,
+} as const satisfies RedisOptions;
 
 /** Emitted once per second per client. Fixed by docs/05 §10, not tunable. */
 const TICK_MS = 1_000;
