@@ -267,7 +267,7 @@ The design that separates a real logistics platform from a prototype.
 **Invariants enforced in-database:**
 - Every `transaction_id` group sums to zero per currency (deferred constraint or trigger).
 - `ledger_entries` is append-only — corrections are new reversing entries, never updates. Financial records that can be edited are not records.
-- `balance_minor` is reconciled by a scheduled job against the sum of entries; drift raises a P1 alert.
+- `balance_minor` is reconciled by a scheduled job against the sum of entries; drift raises a P1 alert (`BooksCheckService`, every night: `nightly.alert` with rule `ledger.balance_drift`).
 
 Example — driver collects 500.00 MAD COD:
 `DEBIT driver_cash 50000` / `CREDIT merchant_payable 50000`.
@@ -425,6 +425,18 @@ Retention is a **legal, privacy, and cost** decision simultaneously. Driver loca
 **GDPR erasure mechanics.** A deletion request cannot simply `DELETE` — financial and custody records carry legal retention obligations. Approach: PII fields are encrypted with a per-data-subject key; erasure destroys the key, rendering PII unrecoverable while leaving the transactional skeleton (amounts, timestamps, status history) intact and auditable. This satisfies both obligations simultaneously and is why envelope encryption appears in the security design.
 
 **Automation:** every policy above is an executed, monitored job — not a documented intention. A retention policy that is never run is a liability that grows daily. Each job reports rows affected to metrics, and a *failure to run* alerts.
+
+**As built.** TimescaleDB drops raw positions itself (migration 0018). Everything else short-lived goes in the nightly job of `core-worker` (migration 0057, `RetentionService`):
+
+| Rows | Deleted after |
+|---|---|
+| `outbox`, published | 7 days |
+| `processed_events` | 30 days: longer than an event can come back |
+| `notification_log` | 90 days |
+| `refresh_tokens` | 30 days past expiry |
+| `otp_codes` | 7 days past expiry |
+
+The periods are in the database function, not in a parameter, and `dp_app` still has no `DELETE` on these tables. The classes kept for two years or more (recipient PII, POD media, custody events, audit) have **no job yet**: nothing can be that old before 2028, and deleting PII needs the answer to MVP-O3 first.
 
 ---
 

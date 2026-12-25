@@ -4,6 +4,7 @@
   "dictionaryDefinitions": [],
   "ignorePaths": ["node_modules/**", ".git/**", "dist/**", "build/**", "*.lock", "pnpm-lock.yaml"],
   "words": [
+    "tftpl",
     "uninsertable",
     "réclamation",
     "réclamations",

@@ -1068,20 +1068,20 @@ Invariants that span aggregates. Each is enforced by a database constraint, a do
 | # | Invariant | Enforced by |
 |---|---|---|
 | I1 | Every `LedgerEntry` group by `transactionId` sums to zero per currency | Deferred DB constraint |
-| I2 | `LedgerAccount.balanceMinor` equals `SUM(entries)` | Scheduled reconciliation job → P1 alert on drift |
+| I2 | `LedgerAccount.balanceMinor` equals `SUM(entries)` | Nightly job (`BooksCheckService`) → P1 alert on drift |
 | I3 | A `DELIVERED` shipment has exactly one `POD` | Domain service + DB check |
 | I4 | A `DELIVERED` COD shipment has a `COD_COLLECTED` ledger transaction | Same transaction as the delivery |
-| I5 | Sum of unremitted `COD_COLLECTED` per driver equals `DRIVER_CASH` balance | Reconciliation job |
+| I5 | Sum of unremitted `COD_COLLECTED` per driver equals `DRIVER_CASH` balance | Nightly job (`BooksCheckService`) |
 | I6 | Leg *n*'s destination equals leg *n+1*'s origin | Domain service on write |
 | I7 | A driver has at most one `OPEN` shift | Partial unique index |
 | I8 | A driver has at most one `IN_PROGRESS` route | Partial unique index |
 | I9 | A vehicle is in at most one `OPEN` shift | Partial unique index |
-| I10 | `shipment.status` always equals the projection of its events | Written in one transaction; verified by an audit job |
+| I10 | `shipment.status` always equals the projection of its events | Written in one transaction; verified by a nightly job (`ProjectionCheckService`) |
 | I11 | Location data exists only for periods covered by an `OPEN` shift | Server-side rejection + retention job |
 | I12 | Every tenant-scoped row is reachable only under its own `tenantId` | Forced RLS + blocking CI test suite |
 | I13 | A shipment appears in at most one settlement | Unique index |
 | I14 | `Manifest` contents are unchanged after `SEALED` | Domain service + DB trigger |
-| I15 | `COD_ENABLED` is off ⟹ no non-zero `DRIVER_CASH` balance and no un-settled COD shipment for that tenant | Domain service on disable + reconciliation job |
+| I15 | `COD_ENABLED` is off ⟹ no non-zero `DRIVER_CASH` balance and no un-settled COD shipment for that tenant | `FeatureService` refuses (`COD_IN_PROGRESS`) + nightly job |
 | I16 | A feature is enabled ⟹ all its declared prerequisite features are enabled | Domain service on enable |
 | I17 | No business logic branches on a literal `tenantId` | **ESLint rule failing CI** — the whole point of `TenantFeature` |
 | I18 | The identifier `customer` never appears in schema, code, or API field names | **Semgrep rule failing CI** — Tenant / Merchant / Recipient are three distinct concepts (§1.1) |

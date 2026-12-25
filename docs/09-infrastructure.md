@@ -72,6 +72,8 @@ Every service ships as a Docker image built identically for every environment.
 - SBOM generated and stored per build.
 - Images tagged with the git SHA; `latest` is never deployed.
 
+**As built** (`/Dockerfile`): one recipe, target `api` for `core-api`, `core-worker` and the migrations, target `web` for the three Next.js sites. About 380 MB and 330 MB unpacked, 80 MB to download. CI builds and scans all four on every pull request.
+
 **`core-api` and `core-worker` are the same image with different entrypoints** — one build, one test suite, no drift between the API and the background workers.
 
 ---
@@ -106,6 +108,8 @@ flowchart TB
     V1 & V2 & V3 --> VK[("Managed Valkey<br/>persistence enabled")]
     V1 & V2 --> S3[("Spaces / S3<br/>POD media")]
 ```
+
+**As built** (`infra/deploy/`): each application droplet runs Traefik, `core-api` ×2, `core-worker`, and the three sites. GPS intake and the outbox relay are inside `core-api` and `core-worker` (ADR-005), so the `tracking-gateway`, `outbox-relay` and `optimization-service` boxes above are V2. `release.sh` replaces one container at a time and returns to the previous release if a new one does not become healthy. Steps and secrets: [staging-deployment.md](./staging-deployment.md).
 
 Rationale: two application VMs give redundancy and rolling deploys; the compute VM isolates OSRM's large memory footprint and the solver's CPU burn from the API path. Databases are managed — **we do not operate PostgreSQL by hand at MVP.** Total: 3 VMs plus two managed data services.
 
@@ -191,6 +195,8 @@ Non-negotiable, because [ADR-004](./architecture-blueprint.md#54-event-driven-ar
 | Oldest unpublished outbox row age | A stalled relay is silent and severe | >60 s = P1 |
 | Event consumer lag per group | Primary health signal of the event system | >5 min = P2 |
 | DLQ depth per consumer | Poison messages | >0 = P2 |
+| Log line `nightly.alert` | The books, or a parcel's status, do not add up (I2, I4, I5, I10, I15) | Any `ledger.*` or `cod.*` rule = P1, `shipment.*` = P2 |
+| Log line `nightly.failed` | Retention or the books check did not run after four attempts | Any = P2 |
 | GPS ingest rate vs expected (per tenant) | A drop means drivers lost tracking — invisible in system metrics | −40 % vs 7-day baseline = P2 |
 | Drivers online vs drivers on shift | Detects app crashes and battery-kill in the field | >10 % gap = P2 |
 | Optimization fallback-invocation rate | The solver is silently degrading route quality | >5 % = P2 |

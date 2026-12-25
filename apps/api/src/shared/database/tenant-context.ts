@@ -25,7 +25,7 @@ export function asTenantId(value: string): TenantId {
  * that somehow runs without a tenant context matches zero rows rather than
  * every row — fail closed, not open.
  */
-export const NO_TENANT = asTenantId("00000000-0000-0000-0000-000000000000");
+const NO_TENANT = asTenantId("00000000-0000-0000-0000-000000000000");
 
 /**
  * The same default, set by each connection for itself: a managed cluster lets
