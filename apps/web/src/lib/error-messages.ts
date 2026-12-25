@@ -285,6 +285,21 @@ export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
     "Cette fonction n'est pas activée pour votre société.",
     "This feature is not switched on for your company.",
   ],
+  COD_IN_PROGRESS: [
+    "لا يمكن إيقاف الدفع عند الاستلام الآن: ما زالت هناك مبالغ لدى السائقين أو طرود لم يُسدَّد ثمنها للتجار.",
+    "Le paiement à la livraison ne peut pas être désactivé pour l'instant : des livreurs ont encore des espèces, ou des colis ne sont pas encore réglés aux commerçants.",
+    "Cash on delivery cannot be turned off yet: drivers still hold cash, or parcels have not been paid out to their merchants.",
+  ],
+  FEATURE_DEPENDENCY_MISSING: [
+    "فعّلوا أولاً الخاصية التي تعتمد عليها هذه الخاصية.",
+    "Activez d'abord la fonction dont celle-ci dépend.",
+    "Switch on the feature this one depends on first.",
+  ],
+  FEATURE_STILL_REQUIRED: [
+    "خاصية أخرى مفعّلة تعتمد على هذه. أوقفوا تلك أولاً.",
+    "Une autre fonction activée dépend de celle-ci. Désactivez-la d'abord.",
+    "Another feature that is on depends on this one. Switch that one off first.",
+  ],
 
   // Custody
   SHIPMENT_NOT_FOUND: [

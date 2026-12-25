@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { and, eq, sql } from "drizzle-orm";
 
 import { DatabaseService } from "../../../shared/database/index.js";
-import type { TenantId } from "../../../shared/database/index.js";
+import type { TenantId, TenantTransaction } from "../../../shared/database/index.js";
 import { BusinessRuleError, FeatureNotEntitledError } from "../../../shared/errors/index.js";
 import { FEATURE_DEPENDENCIES } from "../domain/feature-keys.js";
 import type { FeatureKey } from "../domain/feature-keys.js";
@@ -113,6 +113,9 @@ export class FeatureService {
     }
 
     await this.database.withTenant(async (tx) => {
+      if (key === "COD_ENABLED" && !enabled) {
+        await this.refuseWhileCashIsOut(tx);
+      }
       // Upsert: a tenant provisioned before a flag existed has no row for it,
       // and an operator toggling it must not get a silent no-op.
       await tx
@@ -131,6 +134,25 @@ export class FeatureService {
         context: { featureKey: key },
       });
     }, tenantId);
+  }
+
+  /**
+   * I15: with cash on delivery off, nothing collects, hands over or pays out. Cash
+   * still on the road would stay in the ledger with no screen left to move it.
+   */
+  private async refuseWhileCashIsOut(tx: TenantTransaction): Promise<void> {
+    const rows = await tx.execute<{ drivers: number; parcels: number }>(sql`
+      select (select count(*)::int from ledger_accounts
+               where account_type = 'DRIVER_CASH' and balance_minor <> 0) as drivers,
+             (select count(*)::int from shipments
+               where cod_status in ('PENDING', 'COLLECTED', 'REMITTED')) as parcels`);
+    const { drivers = 0, parcels = 0 } = rows[0] ?? {};
+    if (drivers > 0 || parcels > 0) {
+      throw new BusinessRuleError(
+        "COD_IN_PROGRESS",
+        `Cash on delivery cannot be turned off yet: ${drivers} driver(s) hold cash and ${parcels} parcel(s) are not paid out.`,
+      );
+    }
   }
 
   async enabledKeys(tenantId: TenantId): Promise<FeatureKey[]> {

@@ -7,6 +7,7 @@ import { ExpenseController } from "./api/expense.controller.js";
 import { InvoiceController } from "./api/invoice.controller.js";
 import { RemittanceController } from "./api/remittance.controller.js";
 import { SettlementController } from "./api/settlement.controller.js";
+import { BooksCheckService } from "./application/books-check.service.js";
 import { CodCollectionService } from "./application/cod-collection.service.js";
 import { DriverCashService } from "./application/driver-cash.service.js";
 import { LedgerService } from "./application/ledger.service.js";
@@ -49,6 +50,7 @@ import { SettlementService } from "./application/settlement.service.js";
     InvoiceService,
     ExpenseService,
     PaymentNoteService,
+    BooksCheckService,
   ],
   exports: [
     LedgerService,
@@ -61,6 +63,7 @@ import { SettlementService } from "./application/settlement.service.js";
     InvoiceService,
     ExpenseService,
     PaymentNoteService,
+    BooksCheckService,
   ],
 })
 export class FinanceModule {}

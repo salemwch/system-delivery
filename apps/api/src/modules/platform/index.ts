@@ -20,6 +20,15 @@ export {
   slaTemplateSchema,
   workingHoursSchema,
 } from "./domain/operating-dtos.js";
+export { NightlyJobs } from "./application/nightly-jobs.service.js";
+export { RetentionService } from "./application/retention.service.js";
+export {
+  NIGHTLY_CONNECTION,
+  NIGHTLY_LOGGER,
+  NIGHTLY_TASKS,
+  alertFor,
+} from "./domain/nightly-task.js";
+export type { NightlyAlert, NightlyResult, NightlyTask } from "./domain/nightly-task.js";
 export { DeadLetterService } from "./application/dead-letter.service.js";
 export { WORKLOAD_QUEUES, WorkloadService } from "./application/workload.service.js";
 export type { WorkloadCounts, WorkloadQueue } from "./application/workload.service.js";

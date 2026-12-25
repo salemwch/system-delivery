@@ -7,21 +7,32 @@ import postgres from "postgres";
 import type { Sql } from "postgres";
 
 import { DispatchEventHandler, DispatchModule } from "./modules/dispatch/index.js";
-import { FinanceModule, LedgerEventHandler } from "./modules/finance/index.js";
+import { BooksCheckService, FinanceModule, LedgerEventHandler } from "./modules/finance/index.js";
 import { NotificationEventHandler, NotificationModule } from "./modules/notification/index.js";
 import {
   EVENT_PUBLISHER,
   EventStreamConsumer,
+  NIGHTLY_CONNECTION,
+  NIGHTLY_LOGGER,
+  NIGHTLY_TASKS,
+  NightlyJobs,
   OutboxRelayService,
   PlatformModule,
   RELAY_DATABASE,
   RELAY_LOGGER,
+  RetentionService,
   ValkeyStreamEventPublisher,
 } from "./modules/platform/index.js";
-import type { ConsumerLogger, EventHandler, RelayLogger } from "./modules/platform/index.js";
+import type {
+  ConsumerLogger,
+  EventHandler,
+  NightlyTask,
+  RelayLogger,
+} from "./modules/platform/index.js";
 import {
   CodStatusEventHandler,
   PickupScanEventHandler,
+  ProjectionCheckService,
   ShipmentModule,
 } from "./modules/shipment/index.js";
 import { RealtimeEventHandler, RealtimePublishingModule } from "./modules/tracking/index.js";
@@ -224,9 +235,27 @@ const CONSUMERS = [
     ...CONSUMERS.flatMap((consumer) => consumer.providers),
     {
       provide: STREAM_CLIENTS,
-      inject: CONSUMERS.map((consumer) => consumer.client),
+      inject: [...CONSUMERS.map((consumer) => consumer.client), NIGHTLY_CONNECTION],
       useFactory: (...clients: Redis[]): readonly Redis[] => clients,
     },
+
+    {
+      provide: NIGHTLY_CONNECTION,
+      inject: [AppConfigService, PinoLogger],
+      useFactory: (config: AppConfigService, logger: PinoLogger): Redis =>
+        makeStreamClient(config, logger, "nightly-jobs"),
+    },
+    {
+      provide: NIGHTLY_LOGGER,
+      inject: [PinoLogger],
+      useFactory: (logger: PinoLogger): ConsumerLogger => taggedLogger(logger, "nightly-jobs"),
+    },
+    {
+      provide: NIGHTLY_TASKS,
+      inject: [RetentionService, BooksCheckService, ProjectionCheckService],
+      useFactory: (...tasks: NightlyTask[]): readonly NightlyTask[] => tasks,
+    },
+    NightlyJobs,
   ],
 })
 export class WorkerModule implements OnApplicationShutdown {

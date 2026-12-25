@@ -190,6 +190,22 @@ export function targetStatusFor(
   return inPlace ? null : EVENT_TARGET_STATUS[eventType];
 }
 
+const EVENT_SET: ReadonlySet<string> = new Set<string>(SHIPMENT_EVENT_TYPES);
+
+function isShipmentEventType(value: string): value is ShipmentEventType {
+  return EVENT_SET.has(value);
+}
+
+/** The status a parcel with exactly these events, in this order, should have. */
+export function statusAfter(eventTypes: readonly string[]): ShipmentStatus {
+  return eventTypes.reduce<ShipmentStatus>((status, eventType) => {
+    if (!isShipmentEventType(eventType)) {
+      throw new Error(`Unknown shipment event "${eventType}"`);
+    }
+    return targetStatusFor(eventType, status) ?? status;
+  }, "CREATED");
+}
+
 /** The source statuses in which an annotation (no-transition) event is valid. */
 const ANNOTATION_SOURCES: Readonly<Record<string, ReadonlySet<ShipmentStatus>>> = {
   assigned: PLANNED_IN_PLACE,

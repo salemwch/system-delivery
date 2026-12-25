@@ -10,6 +10,7 @@
 export { FinanceModule } from "./finance.module.js";
 export { LedgerService } from "./application/ledger.service.js";
 export type { PostingLine, PostTransactionInput } from "./application/ledger.service.js";
+export { BooksCheckService } from "./application/books-check.service.js";
 export { CodCollectionService } from "./application/cod-collection.service.js";
 export { LedgerEventHandler } from "./application/ledger-event.handler.js";
 export { RemittanceService } from "./application/remittance.service.js";
