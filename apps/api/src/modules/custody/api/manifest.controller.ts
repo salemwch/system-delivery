@@ -1,15 +1,28 @@
-import { Body, Controller, Get, HttpCode, HttpStatus, Param, Post, Query } from "@nestjs/common";
-import { z } from "zod";
+import {
+  Body,
+  Controller,
+  Delete,
+  Get,
+  HttpCode,
+  HttpStatus,
+  Param,
+  Post,
+  Query,
+} from "@nestjs/common";
+import type { z } from "zod";
 
 import { zodBody } from "../../../shared/http/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
+import type { CustodyContext } from "../application/custody-context.js";
 import { HubScanService } from "../application/hub-scan.service.js";
 import type { InboundBatchResult, InboundScanResult } from "../application/hub-scan.service.js";
 import { ManifestService } from "../application/manifest.service.js";
 import type {
   BatchScanResult,
   DiscrepancyReport,
+  ManifestItemView,
+  ManifestSummary,
   ReceiptSummary,
 } from "../application/manifest.service.js";
 import {
@@ -24,16 +37,6 @@ import {
   resolveDiscrepancySchema,
   sealManifestSchema,
 } from "../domain/dtos.js";
-import type { Manifest } from "../domain/schema.js";
-
-const listQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(200).optional(),
-  cursor: z.string().min(1).optional(),
-  status: z.string().min(1).optional(),
-  type: z.string().min(1).optional(),
-  fromHubId: z.string().min(1).optional(),
-  toHubId: z.string().min(1).optional(),
-});
 
 interface ManifestResponse {
   readonly id: string;
@@ -45,6 +48,11 @@ interface ManifestResponse {
   readonly fromDriverId: string | null;
   readonly toDriverId: string | null;
   readonly vehicleId: string | null;
+  readonly fromHubName: string | null;
+  readonly toHubName: string | null;
+  readonly fromDriverName: string | null;
+  readonly toDriverName: string | null;
+  readonly vehiclePlate: string | null;
   readonly itemCount: number;
   readonly discrepancyCount: number;
   readonly sealedAt: string | null;
@@ -66,6 +74,8 @@ interface PageResponse<T> {
 interface ManifestItemResponse {
   readonly shipmentId: string;
   readonly trackingNumber: string;
+  readonly recipientName: string;
+  readonly destinationCity: string | null;
   readonly scanStatus: string;
   /** Device clock — when the operator physically scanned the parcel. */
   readonly scannedAt: string | null;
@@ -100,27 +110,26 @@ export class ManifestController {
     @Body(zodBody(openManifestSchema)) body: z.infer<typeof openManifestSchema>,
     @CurrentPrincipal() principal: Principal,
   ): Promise<ManifestResponse> {
-    return toResponse(await this.manifests.open(body, { actorId: principal.userId }));
+    const { id } = await this.manifests.open(body, contextOf(principal));
+    return this.show(id, principal);
   }
 
   @Get("by-code/:code")
   @RequirePermissions("manifest:read")
-  async getByCode(@Param("code") code: string): Promise<ManifestResponse> {
-    return toResponse(await this.manifests.getByCode(code));
+  async getByCode(
+    @Param("code") code: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<ManifestResponse> {
+    return toResponse(await this.manifests.getByCode(code, contextOf(principal)));
   }
 
   @Get()
   @RequirePermissions("manifest:read")
-  async list(@Query() query: unknown): Promise<PageResponse<ManifestResponse>> {
-    const parsed = listQuerySchema.parse(query);
-    const page = await this.manifests.list({
-      ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
-      ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
-      ...(parsed.status === undefined ? {} : { status: parsed.status }),
-      ...(parsed.type === undefined ? {} : { type: parsed.type }),
-      ...(parsed.fromHubId === undefined ? {} : { fromHubId: parsed.fromHubId }),
-      ...(parsed.toHubId === undefined ? {} : { toHubId: parsed.toHubId }),
-    });
+  async list(
+    @Query() query: unknown,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<PageResponse<ManifestResponse>> {
+    const page = await this.manifests.list(query, contextOf(principal));
     return {
       data: page.items.map(toResponse),
       page: { nextCursor: page.nextCursor, hasMore: page.nextCursor !== null },
@@ -129,30 +138,30 @@ export class ManifestController {
 
   @Get(":id/items")
   @RequirePermissions("manifest:read")
-  async items(@Param("id") id: string): Promise<{ data: readonly ManifestItemResponse[] }> {
-    const items = await this.manifests.getItems(id);
-    return {
-      data: items.map((i) => ({
-        shipmentId: i.shipmentId,
-        trackingNumber: i.trackingNumber,
-        scanStatus: i.scanStatus,
-        scannedAt: i.scannedAt?.toISOString() ?? null,
-        recordedAt: i.recordedAt?.toISOString() ?? null,
-        scannedByUserId: i.scannedByUserId,
-      })),
-    };
+  async items(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<{ data: readonly ManifestItemResponse[] }> {
+    const items = await this.manifests.getItems(id, contextOf(principal));
+    return { data: items.map(toItemResponse) };
   }
 
   @Get(":id/discrepancies")
   @RequirePermissions("manifest:read")
-  async discrepancies(@Param("id") id: string): Promise<DiscrepancyReport> {
-    return this.manifests.getDiscrepancies(id);
+  async discrepancies(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<DiscrepancyReport> {
+    return this.manifests.getDiscrepancies(id, contextOf(principal));
   }
 
   @Get(":id")
   @RequirePermissions("manifest:read")
-  async getById(@Param("id") id: string): Promise<ManifestResponse> {
-    return toResponse(await this.manifests.getById(id));
+  async getById(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<ManifestResponse> {
+    return this.show(id, principal);
   }
 
   @Post(":id/items")
@@ -161,16 +170,21 @@ export class ManifestController {
   async addItem(
     @Param("id") id: string,
     @Body(zodBody(addManifestItemSchema)) body: z.infer<typeof addManifestItemSchema>,
+    @CurrentPrincipal() principal: Principal,
   ): Promise<ManifestItemResponse> {
-    const item = await this.manifests.addItem(id, body);
-    return {
-      shipmentId: item.shipmentId,
-      trackingNumber: item.trackingNumber,
-      scanStatus: item.scanStatus,
-      scannedAt: null,
-      recordedAt: null,
-      scannedByUserId: null,
-    };
+    return toItemResponse(await this.manifests.addItem(id, body, contextOf(principal)));
+  }
+
+  /** Repeating it answers 404: the parcel is off the manifest either way. */
+  @Delete(":id/items/:shipmentId")
+  @HttpCode(HttpStatus.NO_CONTENT)
+  @RequirePermissions("manifest:seal")
+  async removeItem(
+    @Param("id") id: string,
+    @Param("shipmentId") shipmentId: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<void> {
+    await this.manifests.removeItem(id, shipmentId, contextOf(principal));
   }
 
   @Post(":id/seal")
@@ -181,7 +195,8 @@ export class ManifestController {
     @Body(zodBody(sealManifestSchema)) body: z.infer<typeof sealManifestSchema>,
     @CurrentPrincipal() principal: Principal,
   ): Promise<ManifestResponse> {
-    return toResponse(await this.manifests.seal(id, body, { actorId: principal.userId }));
+    await this.manifests.seal(id, body, contextOf(principal));
+    return this.show(id, principal);
   }
 
   @Post(":id/dispatch")
@@ -192,7 +207,8 @@ export class ManifestController {
     @Body(zodBody(dispatchManifestSchema)) body: z.infer<typeof dispatchManifestSchema>,
     @CurrentPrincipal() principal: Principal,
   ): Promise<ManifestResponse> {
-    return toResponse(await this.manifests.dispatch(id, body, { actorId: principal.userId }));
+    await this.manifests.dispatch(id, body, contextOf(principal));
+    return this.show(id, principal);
   }
 
   /**
@@ -208,7 +224,7 @@ export class ManifestController {
     @Body(zodBody(receiveScanBatchSchema)) body: z.infer<typeof receiveScanBatchSchema>,
     @CurrentPrincipal() principal: Principal,
   ): Promise<BatchScanResult> {
-    return this.manifests.receiveScanBatch(id, body, { actorId: principal.userId });
+    return this.manifests.receiveScanBatch(id, body, contextOf(principal));
   }
 
   @Post(":id/receive")
@@ -219,7 +235,7 @@ export class ManifestController {
     @Body(zodBody(receiveScanSchema)) body: z.infer<typeof receiveScanSchema>,
     @CurrentPrincipal() principal: Principal,
   ): Promise<ScanResponse> {
-    const result = await this.manifests.receiveScan(id, body, { actorId: principal.userId });
+    const result = await this.manifests.receiveScan(id, body, contextOf(principal));
     return {
       shipmentId: result.shipmentId,
       trackingNumber: result.trackingNumber,
@@ -237,7 +253,7 @@ export class ManifestController {
     @Body(zodBody(finaliseReceiptSchema)) body: z.infer<typeof finaliseReceiptSchema>,
     @CurrentPrincipal() principal: Principal,
   ): Promise<DiscrepancyReport> {
-    return this.manifests.finaliseReceipt(id, body, { actorId: principal.userId });
+    return this.manifests.finaliseReceipt(id, body, contextOf(principal));
   }
 
   @Post(":id/discrepancies/resolve")
@@ -252,9 +268,7 @@ export class ManifestController {
     resolutionReason: string | null;
     resolvedAt: string | null;
   }> {
-    const row = await this.manifests.resolveDiscrepancy(id, body, {
-      actorId: principal.userId,
-    });
+    const row = await this.manifests.resolveDiscrepancy(id, body, contextOf(principal));
     return {
       trackingNumber: row.trackingNumber,
       resolutionReason: row.resolutionReason,
@@ -269,7 +283,12 @@ export class ManifestController {
     @Param("id") id: string,
     @CurrentPrincipal() principal: Principal,
   ): Promise<ManifestResponse> {
-    return toResponse(await this.manifests.reconcile(id, { actorId: principal.userId }));
+    await this.manifests.reconcile(id, contextOf(principal));
+    return this.show(id, principal);
+  }
+
+  private async show(id: string, principal: Principal): Promise<ManifestResponse> {
+    return toResponse(await this.manifests.getById(id, contextOf(principal)));
   }
 }
 
@@ -292,7 +311,7 @@ export class HubInboundController {
     @Body(zodBody(hubInboundScanBatchSchema)) body: z.infer<typeof hubInboundScanBatchSchema>,
     @CurrentPrincipal() principal: Principal,
   ): Promise<InboundBatchResult> {
-    return this.hubScans.scanBatch(hubId, body, { actorId: principal.userId });
+    return this.hubScans.scanBatch(hubId, body, contextOf(principal));
   }
 
   @Post()
@@ -303,11 +322,23 @@ export class HubInboundController {
     @Body(zodBody(hubInboundScanSchema)) body: z.infer<typeof hubInboundScanSchema>,
     @CurrentPrincipal() principal: Principal,
   ): Promise<InboundScanResult> {
-    return this.hubScans.scan(hubId, body, { actorId: principal.userId });
+    return this.hubScans.scan(hubId, body, contextOf(principal));
   }
 }
 
-function toResponse(m: Manifest): ManifestResponse {
+function contextOf(principal: Principal): CustodyContext {
+  return { actorId: principal.userId, hubScope: principal.hubScope };
+}
+
+function toItemResponse(item: ManifestItemView): ManifestItemResponse {
+  return {
+    ...item,
+    scannedAt: item.scannedAt?.toISOString() ?? null,
+    recordedAt: item.recordedAt?.toISOString() ?? null,
+  };
+}
+
+function toResponse(m: ManifestSummary): ManifestResponse {
   return {
     id: m.id,
     code: m.code,
@@ -318,6 +349,11 @@ function toResponse(m: Manifest): ManifestResponse {
     fromDriverId: m.fromDriverId,
     toDriverId: m.toDriverId,
     vehicleId: m.vehicleId,
+    fromHubName: m.fromHubName,
+    toHubName: m.toHubName,
+    fromDriverName: m.fromDriverName,
+    toDriverName: m.toDriverName,
+    vehiclePlate: m.vehiclePlate,
     itemCount: m.itemCount,
     discrepancyCount: m.discrepancyCount,
     sealedAt: m.sealedAt?.toISOString() ?? null,

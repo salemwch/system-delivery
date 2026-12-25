@@ -1,5 +1,19 @@
 import { Injectable } from "@nestjs/common";
-import { and, asc, count, desc, eq, isNull, lt, sql } from "drizzle-orm";
+import {
+  and,
+  asc,
+  count,
+  desc,
+  eq,
+  getTableColumns,
+  inArray,
+  isNull,
+  lt,
+  notInArray,
+  or,
+  sql,
+} from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 
 import type { TenantTransaction } from "../../../shared/database/index.js";
 import { DatabaseService, TenantContext } from "../../../shared/database/index.js";
@@ -15,6 +29,7 @@ import { HubService } from "../../network/index.js";
 import { FeatureService, OutboxService } from "../../platform/index.js";
 import { ShipmentService, checkTransition, toShipmentStatus } from "../../shipment/index.js";
 import type { Shipment, ShipmentEventType } from "../../shipment/index.js";
+import { isBookedInAt } from "../domain/booked-in.js";
 import {
   addManifestItemSchema,
   dispatchManifestSchema,
@@ -35,26 +50,35 @@ import {
   travelsInTransit,
 } from "../domain/manifest-status.js";
 import type { ManifestStatus, ManifestType } from "../domain/manifest-status.js";
+import type { AddManifestItemInput } from "../domain/dtos.js";
 import { manifestDiscrepancies, manifestItems, manifests } from "../domain/schema.js";
 import type { Manifest, ManifestDiscrepancy } from "../domain/schema.js";
 
+import {
+  assertReceives,
+  assertSees,
+  assertSends,
+  assertWorksAt,
+  receivingHubOf,
+} from "./custody-context.js";
+import type { CustodyContext } from "./custody-context.js";
+
 const CODE_ALLOCATION_RETRIES = 5;
 
-interface CommandContext {
-  readonly actorId: string;
-}
+/** A parcel on one of these has left, or is about to. It cannot be on a second one. */
+const FINISHED: readonly ManifestStatus[] = ["RECEIVED", "RECONCILED"];
 
-export interface ListManifestsParams {
-  readonly limit?: number;
-  readonly cursor?: string;
-  readonly status?: string;
-  readonly type?: string;
-  readonly fromHubId?: string;
-  readonly toHubId?: string;
+/** A manifest with the names a person reads instead of ids. */
+export interface ManifestSummary extends Manifest {
+  readonly fromHubName: string | null;
+  readonly toHubName: string | null;
+  readonly fromDriverName: string | null;
+  readonly toDriverName: string | null;
+  readonly vehiclePlate: string | null;
 }
 
 export interface ManifestPage {
-  readonly items: readonly Manifest[];
+  readonly items: readonly ManifestSummary[];
   readonly nextCursor: string | null;
 }
 
@@ -119,6 +143,8 @@ export interface DiscrepancyReport {
 export interface ManifestItemView {
   readonly shipmentId: string;
   readonly trackingNumber: string;
+  readonly recipientName: string;
+  readonly destinationCity: string | null;
   readonly scanStatus: string;
   readonly scannedAt: Date | null;
   readonly recordedAt: Date | null;
@@ -193,7 +219,7 @@ export class ManifestService {
 
   // ── Commands ───────────────────────────────────────────────────────────────
 
-  async open(input: unknown, ctx: CommandContext): Promise<Manifest> {
+  async open(input: unknown, ctx: CustodyContext): Promise<Manifest> {
     const dto = parseWithZod(openManifestSchema, input);
     const type = toManifestType(dto.type);
     await this.assertEntitled(type);
@@ -208,6 +234,7 @@ export class ManifestService {
         `A ${type} manifest must reference at least one hub`,
       );
     }
+    assertWorksAt(ctx, anchorHubId);
     const anchorHub = await this.hubs.getById(anchorHubId);
 
     for (let attempt = 0; attempt < CODE_ALLOCATION_RETRIES; attempt += 1) {
@@ -251,73 +278,89 @@ export class ManifestService {
    * rather than a local copy of the rules — a transition validated in two places
    * eventually disagrees with itself (context-map §3.5).
    *
-   * Takes no actor: loading is only possible while OPEN, and the accountable act
-   * is the seal, which records `sealedByUserId`. Attributing each box to whoever
-   * happened to scan it onto an open pallet would be noise, not an audit trail.
+   * Nobody is recorded against the box: loading is only possible while OPEN, and
+   * the accountable act is the seal, which records `sealedByUserId`.
    */
-  async addItem(id: string, input: unknown): Promise<ManifestItemView> {
+  async addItem(id: string, input: unknown, ctx: CustodyContext): Promise<ManifestItemView> {
     const dto = parseWithZod(addManifestItemSchema, input);
-    const shipment = await this.shipments.getById(dto.shipmentId);
+    const shipment = await this.requireParcel(dto);
 
     return this.database.withTenant(async (tx) => {
       const tenantId = TenantContext.requireTenantId();
       const manifest = await lockManifest(tx, id);
+      assertSends(ctx, manifest);
       const type = toManifestType(manifest.type);
       await this.assertEntitled(type);
+      assertOpen(manifest);
 
-      if (toManifestStatus(manifest.status) !== "OPEN") {
-        // Rule 1: adding to a sealed manifest breaks the custody chain — a new
-        // manifest is opened instead. The I14 trigger enforces this as well.
-        throw new BusinessRuleError(
-          "MANIFEST_NOT_OPEN",
-          `Manifest ${manifest.code} is ${manifest.status}; its contents are immutable (invariant I14)`,
+      // Two people scanning the same box onto two manifests take turns here, and
+      // the second finds it already spoken for.
+      await tx.execute(sql`select 1 from shipments where id = ${shipment.id} for update`);
+      const elsewhere = await tx
+        .select({ id: manifests.id, code: manifests.code })
+        .from(manifestItems)
+        .innerJoin(manifests, eq(manifests.id, manifestItems.manifestId))
+        .where(
+          and(
+            eq(manifestItems.shipmentId, shipment.id),
+            notInArray(manifests.status, [...FINISHED]),
+          ),
+        );
+      if (elsewhere[0] !== undefined) {
+        throw new ConflictError(
+          "SHIPMENT_ALREADY_ON_MANIFEST",
+          `Shipment ${shipment.trackingNumber} is already on manifest ${elsewhere[0].code}`,
         );
       }
 
-      const check = checkTransition(toShipmentStatus(shipment.status), entryEventFor(type));
-      if (check.kind !== "allowed") {
-        // `requires_override` carries no reason — it is the in-custody
-        // cancellation path, which a manifest never takes.
-        const why =
-          check.kind === "rejected"
-            ? check.reason
-            : `it is ${shipment.status} and would need an override`;
+      const refusal = whyNotOn(manifest, shipment);
+      if (refusal !== null) {
         throw new BusinessRuleError(
           "SHIPMENT_NOT_ELIGIBLE_FOR_MANIFEST",
-          `Shipment ${shipment.trackingNumber} cannot join a ${type} manifest: ${why}`,
+          `Shipment ${shipment.trackingNumber} cannot join a ${type} manifest: ${refusal}`,
         );
       }
 
-      try {
-        await tx.insert(manifestItems).values({
-          tenantId,
-          manifestId: id,
-          shipmentId: shipment.id,
-          trackingNumber: shipment.trackingNumber,
-        });
-      } catch (error: unknown) {
-        if (isUniqueViolation(error, "manifest_items_manifest_shipment_uq")) {
-          throw new ConflictError(
-            "SHIPMENT_ALREADY_ON_MANIFEST",
-            `Shipment ${shipment.trackingNumber} is already on manifest ${manifest.code}`,
-          );
-        }
-        throw error;
-      }
-
+      await tx.insert(manifestItems).values({
+        tenantId,
+        manifestId: id,
+        shipmentId: shipment.id,
+        trackingNumber: shipment.trackingNumber,
+      });
       await tx
         .update(manifests)
         .set({ itemCount: sql`${manifests.itemCount} + 1`, updatedAt: new Date() })
         .where(eq(manifests.id, id));
 
-      return {
-        shipmentId: shipment.id,
-        trackingNumber: shipment.trackingNumber,
-        scanStatus: "EXPECTED",
-        scannedAt: null,
-        recordedAt: null,
-        scannedByUserId: null,
-      };
+      const added = await selectItemViews(tx, id, shipment.id);
+      if (added[0] === undefined) {
+        throw new Error("the added item is not readable");
+      }
+      return added[0];
+    });
+  }
+
+  /**
+   * Takes a parcel back off an OPEN manifest: the box scanned by mistake, or
+   * pulled off the pallet before the doors close. After the seal nothing leaves
+   * (rule 1); the trigger refuses it as well.
+   */
+  async removeItem(id: string, shipmentId: string, ctx: CustodyContext): Promise<void> {
+    await this.database.withTenant(async (tx) => {
+      const manifest = await lockManifest(tx, id);
+      assertSends(ctx, manifest);
+      assertOpen(manifest);
+      const removed = await tx
+        .delete(manifestItems)
+        .where(and(eq(manifestItems.manifestId, id), eq(manifestItems.shipmentId, shipmentId)))
+        .returning({ id: manifestItems.id });
+      if (removed.length === 0) {
+        throw new NotFoundError("Manifest item");
+      }
+      await tx
+        .update(manifests)
+        .set({ itemCount: sql`${manifests.itemCount} - 1`, updatedAt: new Date() })
+        .where(eq(manifests.id, id));
     });
   }
 
@@ -330,10 +373,11 @@ export class ManifestService {
    * driver in the field, so it records nothing — `loaded` would be both an
    * illegal transition and a lie about where the parcels are.
    */
-  async seal(id: string, input: unknown, ctx: CommandContext): Promise<Manifest> {
+  async seal(id: string, input: unknown, ctx: CustodyContext): Promise<Manifest> {
     parseWithZod(sealManifestSchema, input);
 
     const sealed = await this.transition(id, "SEALED", async (tx, manifest) => {
+      assertSends(ctx, manifest);
       const items = await selectItemIds(tx, manifest.id);
       if (items.length === 0) {
         // Rule 2: an empty manifest records no handover at all.
@@ -401,10 +445,11 @@ export class ManifestService {
    * manifest goes straight from SEALED to RECEIVED: its parcels become
    * OUT_FOR_DELIVERY when the route starts, which `RouteService` owns.
    */
-  async dispatch(id: string, input: unknown, ctx: CommandContext): Promise<Manifest> {
+  async dispatch(id: string, input: unknown, ctx: CustodyContext): Promise<Manifest> {
     const dto = parseWithZod(dispatchManifestSchema, input);
 
     const dispatched = await this.transition(id, "IN_TRANSIT", async (tx, manifest) => {
+      assertSends(ctx, manifest);
       const type = toManifestType(manifest.type);
       if (!travelsInTransit(type)) {
         throw new BusinessRuleError(
@@ -459,11 +504,11 @@ export class ManifestService {
   }
 
   /** Online single receipt scan. */
-  async receiveScan(id: string, input: unknown, ctx: CommandContext): Promise<ScanResult> {
+  async receiveScan(id: string, input: unknown, ctx: CustodyContext): Promise<ScanResult> {
     const dto = parseWithZod(receiveScanSchema, input);
 
     const { manifest, outcome, summary } = await this.database.withTenant(async (tx) => {
-      const locked = await lockReceivable(tx, id);
+      const locked = await lockReceivable(tx, id, ctx);
       const result = await this.applyScan(tx, locked, {
         trackingNumber: dto.trackingNumber,
         idempotencyKey: dto.idempotencyKey,
@@ -495,12 +540,12 @@ export class ManifestService {
   async receiveScanBatch(
     id: string,
     input: unknown,
-    ctx: CommandContext,
+    ctx: CustodyContext,
   ): Promise<BatchScanResult> {
     const dto = parseWithZod(receiveScanBatchSchema, input);
 
     const { manifest, results, applied, summary } = await this.database.withTenant(async (tx) => {
-      const locked = await lockReceivable(tx, id);
+      const locked = await lockReceivable(tx, id, ctx);
       const itemResults: ScanItemResult[] = [];
       const accepted: AppliedScan[] = [];
 
@@ -550,13 +595,14 @@ export class ManifestService {
   async finaliseReceipt(
     id: string,
     input: unknown,
-    ctx: CommandContext,
+    ctx: CustodyContext,
   ): Promise<DiscrepancyReport> {
     parseWithZod(finaliseReceiptSchema, input);
 
     let report: DiscrepancyReport | null = null;
 
     await this.transition(id, "RECEIVED", async (tx, manifest) => {
+      assertReceives(ctx, manifest);
       const tenantId = TenantContext.requireTenantId();
       const outstanding = await tx
         .select({
@@ -648,40 +694,60 @@ export class ManifestService {
     return report;
   }
 
-  /** Records the explanation for one discrepancy. Reason + actor + time, together. */
+  /**
+   * Records the explanation for one discrepancy. Reason + actor + time, together.
+   *
+   * A box nobody expected is standing in this hub whatever the system believes,
+   * so explaining it also books it in: until then it belonged to the hub that
+   * mis-sorted it, and no scan here could say otherwise.
+   */
   async resolveDiscrepancy(
     id: string,
     input: unknown,
-    ctx: CommandContext,
+    ctx: CustodyContext,
   ): Promise<ManifestDiscrepancy> {
     const dto = parseWithZod(resolveDiscrepancySchema, input);
-    return this.database.withTenant(async (tx) => {
-      const manifest = await lockManifest(tx, id);
-      const status = toManifestStatus(manifest.status);
+    const which = and(
+      eq(manifestDiscrepancies.manifestId, id),
+      eq(manifestDiscrepancies.trackingNumber, dto.trackingNumber),
+      isNull(manifestDiscrepancies.resolvedAt),
+    );
+    const { manifest, open } = await this.database.withTenant(async (tx) => {
+      const locked = await lockManifest(tx, id);
+      assertReceives(ctx, locked);
+      const status = toManifestStatus(locked.status);
       if (status !== "RECEIVED") {
         throw new BusinessRuleError(
           "MANIFEST_NOT_RECEIVED",
-          `Discrepancies can only be resolved on a RECEIVED manifest; ${manifest.code} is ${status}`,
+          `Discrepancies can only be resolved on a RECEIVED manifest; ${locked.code} is ${status}`,
         );
       }
+      const [row] = await tx.select().from(manifestDiscrepancies).where(which).limit(1);
+      if (row === undefined) {
+        throw new NotFoundError("Unresolved discrepancy");
+      }
+      return { manifest: locked, open: row };
+    });
 
-      const rows = await tx
+    // Booked in first: if this fails the discrepancy stays open and is retried.
+    if (open.kind === "UNEXPECTED" && open.shipmentId !== null) {
+      await this.transferCustody(
+        manifest,
+        [{ shipmentId: open.shipmentId, scannedAt: open.raisedAt }],
+        ctx,
+      );
+    }
+
+    return this.database.withTenant(async (tx) => {
+      const [row] = await tx
         .update(manifestDiscrepancies)
         .set({
           resolutionReason: dto.reason,
           resolvedAt: new Date(),
           resolvedByUserId: ctx.actorId,
         })
-        .where(
-          and(
-            eq(manifestDiscrepancies.manifestId, id),
-            eq(manifestDiscrepancies.trackingNumber, dto.trackingNumber),
-            isNull(manifestDiscrepancies.resolvedAt),
-          ),
-        )
+        .where(which)
         .returning();
-
-      const row = rows[0];
       if (row === undefined) {
         throw new NotFoundError("Unresolved discrepancy");
       }
@@ -696,8 +762,9 @@ export class ManifestService {
    * RECONCILED. Every missing or unexpected parcel must carry a reason and an
    * actor first, so nothing is quietly written off.
    */
-  async reconcile(id: string, ctx: CommandContext): Promise<Manifest> {
+  async reconcile(id: string, ctx: CustodyContext): Promise<Manifest> {
     return this.transition(id, "RECONCILED", async (tx, manifest) => {
+      assertReceives(ctx, manifest);
       const unresolved = await countUnresolvedDiscrepancies(tx, manifest.id);
       if (unresolved > 0) {
         throw new BusinessRuleError(
@@ -733,65 +800,74 @@ export class ManifestService {
 
   // ── Queries ────────────────────────────────────────────────────────────────
 
-  async getById(id: string): Promise<Manifest> {
-    return this.database.withTenant(async (tx) => {
-      const rows = await tx.select().from(manifests).where(eq(manifests.id, id)).limit(1);
-      const row = rows[0];
-      if (row === undefined) throw new NotFoundError("Manifest");
-      return row;
-    });
+  async getById(id: string, ctx: CustodyContext): Promise<ManifestSummary> {
+    return this.requireOne(eq(manifests.id, id), ctx);
   }
 
-  async getByCode(code: string): Promise<Manifest> {
-    return this.database.withTenant(async (tx) => {
-      const rows = await tx.select().from(manifests).where(eq(manifests.code, code)).limit(1);
-      const row = rows[0];
-      if (row === undefined) throw new NotFoundError("Manifest");
-      return row;
-    });
+  async getByCode(code: string, ctx: CustodyContext): Promise<ManifestSummary> {
+    return this.requireOne(eq(manifests.code, code), ctx);
   }
 
-  async list(params: ListManifestsParams): Promise<ManifestPage> {
-    const dto = parseWithZod(listManifestsSchema, params);
+  async list(query: unknown, ctx: CustodyContext): Promise<ManifestPage> {
+    const dto = parseWithZod(listManifestsSchema, query);
     const limit = dto.limit ?? 50;
-    return this.database.withTenant(async (tx) => {
-      const conditions = [
-        ...(dto.status === undefined ? [] : [eq(manifests.status, dto.status)]),
-        ...(dto.type === undefined ? [] : [eq(manifests.type, dto.type)]),
-        ...(dto.fromHubId === undefined ? [] : [eq(manifests.fromHubId, dto.fromHubId)]),
-        ...(dto.toHubId === undefined ? [] : [eq(manifests.toHubId, dto.toHubId)]),
-        ...(dto.cursor === undefined ? [] : [lt(manifests.id, dto.cursor)]),
-      ];
-
-      const rows = await tx
-        .select()
-        .from(manifests)
-        .where(conditions.length > 0 ? and(...conditions) : undefined)
+    const mine = [...ctx.hubScope];
+    const rows = await this.database.withTenant((tx) =>
+      selectSummaries(
+        tx,
+        and(
+          dto.status === undefined ? undefined : eq(manifests.status, dto.status),
+          dto.type === undefined ? undefined : eq(manifests.type, dto.type),
+          dto.fromHubId === undefined ? undefined : eq(manifests.fromHubId, dto.fromHubId),
+          dto.toHubId === undefined ? undefined : eq(manifests.toHubId, dto.toHubId),
+          dto.cursor === undefined ? undefined : lt(manifests.id, dto.cursor),
+          mine.length === 0
+            ? undefined
+            : or(inArray(manifests.fromHubId, mine), inArray(manifests.toHubId, mine)),
+        ),
+      )
         .orderBy(desc(manifests.id))
-        .limit(limit + 1);
-
-      const hasMore = rows.length > limit;
-      const items = hasMore ? rows.slice(0, limit) : rows;
-      const last = items.at(-1);
-      return { items, nextCursor: hasMore && last !== undefined ? last.id : null };
-    });
+        .limit(limit + 1),
+    );
+    const hasMore = rows.length > limit;
+    const items = hasMore ? rows.slice(0, limit) : rows;
+    return { items, nextCursor: hasMore ? (items.at(-1)?.id ?? null) : null };
   }
 
-  async getItems(id: string): Promise<readonly ManifestItemView[]> {
-    return this.database.withTenant(async (tx) => {
-      await requireManifestExists(tx, id);
-      return selectItemViews(tx, id);
-    });
+  async getItems(id: string, ctx: CustodyContext): Promise<readonly ManifestItemView[]> {
+    await this.getById(id, ctx);
+    return this.database.withTenant((tx) => selectItemViews(tx, id));
   }
 
-  async getDiscrepancies(id: string): Promise<DiscrepancyReport> {
-    return this.database.withTenant(async (tx) => {
-      await requireManifestExists(tx, id);
-      return buildReport(tx, id);
-    });
+  async getDiscrepancies(id: string, ctx: CustodyContext): Promise<DiscrepancyReport> {
+    await this.getById(id, ctx);
+    return this.database.withTenant((tx) => buildReport(tx, id));
   }
 
   // ── Private ────────────────────────────────────────────────────────────────
+
+  private async requireOne(where: SQL, ctx: CustodyContext): Promise<ManifestSummary> {
+    const [row] = await this.database.withTenant((tx) => selectSummaries(tx, where));
+    if (row === undefined) {
+      throw new NotFoundError("Manifest");
+    }
+    assertSees(ctx, row);
+    return row;
+  }
+
+  private async requireParcel(dto: AddManifestItemInput): Promise<Shipment> {
+    if (dto.shipmentId !== undefined) {
+      return this.shipments.getById(dto.shipmentId);
+    }
+    const found =
+      dto.trackingNumber === undefined
+        ? null
+        : await this.shipments.findByTrackingNumber(dto.trackingNumber);
+    if (found === null) {
+      throw new NotFoundError("Shipment");
+    }
+    return found;
+  }
 
   /**
    * Moves custody of the scanned parcels to the receiving hub.
@@ -805,40 +881,56 @@ export class ManifestService {
    */
   private async transferCustody(
     manifest: Manifest,
-    scans: readonly AppliedScan[],
-    ctx: CommandContext,
+    scans: readonly Pick<AppliedScan, "shipmentId" | "scannedAt">[],
+    ctx: CustodyContext,
   ): Promise<void> {
-    if (scans.length === 0) {
+    // Handed to a driver, a parcel changes hands when the route leaves
+    // (RouteService.start), so the receipt has no hub to book it into.
+    const hubId = manifest.type === "DISPATCH" ? null : receivingHubOf(manifest);
+    if (scans.length === 0 || hubId === null) {
       return;
     }
-    const byId = await this.loadShipments(scans.map((s) => s.shipmentId));
-
-    for (const scan of scans) {
-      const shipment = byId.get(scan.shipmentId);
-      if (
-        shipment === undefined ||
-        checkTransition(toShipmentStatus(shipment.status), "arrived_at_hub").kind !== "allowed"
-      ) {
-        // Already at the hub (a replayed scan), or moved on by another path.
-        // Not an error: the parcel is where the operator says it is.
-        continue;
-      }
-      await this.shipments.recordEvent(
-        scan.shipmentId,
+    const byId = await this.loadShipments(scans.map((scan) => scan.shipmentId));
+    const record = (shipment: Shipment, key: string, event: Record<string, unknown>) =>
+      this.shipments.recordEvent(
+        shipment.id,
         {
-          eventType: "arrived_at_hub",
-          idempotencyKey: `manifest-recv:${manifest.id}:${scan.shipmentId}`,
-          occurredAt: scan.scannedAt,
-          ...(manifest.toHubId === null ? {} : { hubId: manifest.toHubId }),
+          ...event,
+          idempotencyKey: `${key}:${manifest.id}:${shipment.id}`,
           payload: {
             manifestId: manifest.id,
             manifestCode: manifest.code,
-            trackingNumber: scan.trackingNumber,
-            custodyTo: "HUB",
+            trackingNumber: shipment.trackingNumber,
+            ...(event["eventType"] === "arrived_at_hub" ? { custodyTo: "HUB" } : {}),
           },
         },
         { actor: { actorType: "HUB_OPERATOR", actorId: ctx.actorId } },
       );
+
+    for (const { shipmentId, scannedAt } of scans) {
+      const shipment = byId.get(shipmentId);
+      if (shipment === undefined || isBookedInAt(shipment, hubId)) {
+        continue; // Booked in already: the same scan, sent twice.
+      }
+      let status = toShipmentStatus(shipment.status);
+      if (status === "AT_HUB" && shipment.currentCustodyId !== null) {
+        // Still recorded at the hub it came from: the lorry left before anyone
+        // pressed "dispatch", or the parcel was never meant to be on it. It is
+        // here, so it left there.
+        await record(shipment, "dispatch", {
+          eventType: "departed",
+          occurredAt: scannedAt,
+          hubId: shipment.currentCustodyId,
+        });
+        status = "IN_TRANSIT";
+      }
+      if (checkTransition(status, "arrived_at_hub").kind === "allowed") {
+        await record(shipment, "manifest-recv", {
+          eventType: "arrived_at_hub",
+          occurredAt: scannedAt,
+          hubId,
+        });
+      }
     }
   }
 
@@ -854,10 +946,10 @@ export class ManifestService {
     manifest: Manifest,
     eventType: ShipmentEventType,
     keyPrefix: string,
-    ctx: CommandContext,
+    ctx: CustodyContext,
     payload: Record<string, unknown>,
   ): Promise<void> {
-    const items = await this.getItems(manifest.id);
+    const items = await this.getItems(manifest.id, ctx);
     if (items.length === 0) {
       return;
     }
@@ -1034,12 +1126,64 @@ export class ManifestService {
 // ── Helpers ──────────────────────────────────────────────────────────────────
 
 /**
- * The shipment event a parcel must legally be able to take to join this kind of
- * manifest — so an ineligible parcel is rejected at add time rather than failing
- * confusingly at seal.
+ * Why a parcel cannot join this manifest, or null when it can.
+ *
+ * It must be able to take the event the handover records, so an ineligible one
+ * is refused as it is scanned and not at the seal. And it must be in the hands
+ * of whoever is handing it over: a parcel standing in Sfax does not leave on a
+ * lorry from Tunis.
  */
-function entryEventFor(type: ManifestType): ShipmentEventType {
-  return originatesAtHub(type) ? "loaded" : "arrived_at_hub";
+function whyNotOn(manifest: Manifest, shipment: Shipment): string | null {
+  const fromHub = originatesAtHub(toManifestType(manifest.type));
+  const check = checkTransition(
+    toShipmentStatus(shipment.status),
+    fromHub ? "loaded" : "arrived_at_hub",
+  );
+  if (check.kind !== "allowed") {
+    // `requires_override` carries no reason: it is the in-custody cancellation
+    // path, which a manifest never takes.
+    return check.kind === "rejected"
+      ? check.reason
+      : `it is ${shipment.status} and would need an override`;
+  }
+  const giver = fromHub ? manifest.fromHubId : manifest.fromDriverId;
+  return shipment.currentCustodyId === giver
+    ? null
+    : `it is not held by the ${fromHub ? "hub" : "driver"} handing it over`;
+}
+
+function assertOpen(manifest: Manifest): void {
+  if (toManifestStatus(manifest.status) !== "OPEN") {
+    // Rule 1: a sealed manifest is a statement of what was handed over. A new
+    // one is opened instead. The I14 trigger enforces this as well.
+    throw new BusinessRuleError(
+      "MANIFEST_NOT_OPEN",
+      `Manifest ${manifest.code} is ${manifest.status}; its contents are immutable (invariant I14)`,
+    );
+  }
+}
+
+/** Manifests with their names. Cross-module names are RLS-filtered SQL (docs/04 §5). */
+function selectSummaries(tx: TenantTransaction, where: SQL | undefined) {
+  return tx
+    .select({
+      ...getTableColumns(manifests),
+      fromHubName: sql<
+        string | null
+      >`(select h.name from hubs h where h.id = manifests.from_hub_id)`,
+      toHubName: sql<string | null>`(select h.name from hubs h where h.id = manifests.to_hub_id)`,
+      fromDriverName: sql<
+        string | null
+      >`(select d.full_name from drivers d where d.id = manifests.from_driver_id)`,
+      toDriverName: sql<
+        string | null
+      >`(select d.full_name from drivers d where d.id = manifests.to_driver_id)`,
+      vehiclePlate: sql<
+        string | null
+      >`(select v.plate_number from vehicles v where v.id = manifests.vehicle_id)`,
+    })
+    .from(manifests)
+    .where(where);
 }
 
 interface OpenEndpoints {
@@ -1102,8 +1246,13 @@ async function lockManifest(tx: TenantTransaction, id: string): Promise<Manifest
 }
 
 /** Locks a manifest and asserts it is in a state where parcels can be received. */
-async function lockReceivable(tx: TenantTransaction, id: string): Promise<Manifest> {
+async function lockReceivable(
+  tx: TenantTransaction,
+  id: string,
+  ctx: CustodyContext,
+): Promise<Manifest> {
   const manifest = await lockManifest(tx, id);
+  assertReceives(ctx, manifest);
   const status = toManifestStatus(manifest.status);
   if (status !== "SEALED" && status !== "IN_TRANSIT") {
     throw new BusinessRuleError(
@@ -1112,15 +1261,6 @@ async function lockReceivable(tx: TenantTransaction, id: string): Promise<Manife
     );
   }
   return manifest;
-}
-
-async function requireManifestExists(tx: TenantTransaction, id: string): Promise<void> {
-  const rows = await tx
-    .select({ id: manifests.id })
-    .from(manifests)
-    .where(eq(manifests.id, id))
-    .limit(1);
-  if (rows[0] === undefined) throw new NotFoundError("Manifest");
 }
 
 async function selectItemIds(
@@ -1136,18 +1276,28 @@ async function selectItemIds(
 async function selectItemViews(
   tx: TenantTransaction,
   manifestId: string,
+  shipmentId?: string,
 ): Promise<ManifestItemView[]> {
   return tx
     .select({
       shipmentId: manifestItems.shipmentId,
       trackingNumber: manifestItems.trackingNumber,
+      recipientName: sql<string>`s.recipient_name`,
+      destinationCity: sql<string | null>`a.city`,
       scanStatus: manifestItems.scanStatus,
       scannedAt: manifestItems.scannedAt,
       recordedAt: manifestItems.recordedAt,
       scannedByUserId: manifestItems.scannedByUserId,
     })
     .from(manifestItems)
-    .where(eq(manifestItems.manifestId, manifestId))
+    .innerJoin(sql`shipments s`, sql`s.id = ${manifestItems.shipmentId}`)
+    .innerJoin(sql`addresses a`, sql`a.id = s.destination_address_id`)
+    .where(
+      and(
+        eq(manifestItems.manifestId, manifestId),
+        shipmentId === undefined ? undefined : eq(manifestItems.shipmentId, shipmentId),
+      ),
+    )
     .orderBy(asc(manifestItems.createdAt));
 }
 

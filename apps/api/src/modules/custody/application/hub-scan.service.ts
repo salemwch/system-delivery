@@ -7,11 +7,12 @@ import { HubService } from "../../network/index.js";
 import { FeatureService } from "../../platform/index.js";
 import { ShipmentService, checkTransition, toShipmentStatus } from "../../shipment/index.js";
 import type { Shipment } from "../../shipment/index.js";
+import { isBookedInAt } from "../domain/booked-in.js";
 import { hubInboundScanBatchSchema, hubInboundScanSchema } from "../domain/dtos.js";
+import { assertWorksAt } from "./custody-context.js";
+import type { CustodyContext } from "./custody-context.js";
 
-interface CommandContext {
-  readonly actorId: string;
-}
+type InboundRefusal = "SHIPMENT_NOT_FOUND" | "SHIPMENT_AT_ANOTHER_HUB" | "SHIPMENT_NOT_RECEIVABLE";
 
 export interface InboundScanResult {
   /** Null when the barcode resolved to no shipment at all. */
@@ -19,6 +20,8 @@ export interface InboundScanResult {
   readonly trackingNumber: string;
   readonly status: "ACCEPTED" | "REJECTED";
   readonly action: "ESCALATE_TO_DISPATCHER" | null;
+  /** Why it was refused, for a screen to say in the reader's language. */
+  readonly code: InboundRefusal | null;
   readonly reason: string | null;
   /** The shipment status after the scan — `AT_HUB` on success. */
   readonly shipmentStatus: string;
@@ -56,9 +59,10 @@ export class HubScanService {
     private readonly features: FeatureService,
   ) {}
 
-  async scan(hubId: string, input: unknown, ctx: CommandContext): Promise<InboundScanResult> {
+  async scan(hubId: string, input: unknown, ctx: CustodyContext): Promise<InboundScanResult> {
     const dto = parseWithZod(hubInboundScanSchema, input);
     await this.assertEntitled();
+    assertWorksAt(ctx, hubId);
     const hub = await this.hubs.getById(hubId);
 
     return this.record(hub.id, hub.code, dto.trackingNumber, dto.scannedAt ?? new Date(), ctx);
@@ -70,9 +74,10 @@ export class HubScanService {
    * Per-item verdicts, never all-or-nothing — a driver unloading a van should
    * not lose forty good scans because one label was unreadable.
    */
-  async scanBatch(hubId: string, input: unknown, ctx: CommandContext): Promise<InboundBatchResult> {
+  async scanBatch(hubId: string, input: unknown, ctx: CustodyContext): Promise<InboundBatchResult> {
     const dto = parseWithZod(hubInboundScanBatchSchema, input);
     await this.assertEntitled();
+    assertWorksAt(ctx, hubId);
     const hub = await this.hubs.getById(hubId);
 
     const results: InboundScanItemResult[] = [];
@@ -102,14 +107,18 @@ export class HubScanService {
     hubCode: string,
     trackingNumber: string,
     occurredAt: Date,
-    ctx: CommandContext,
+    ctx: CustodyContext,
   ): Promise<InboundScanResult> {
     const shipment = await this.shipments.findByTrackingNumber(trackingNumber);
     if (shipment === null) {
-      return rejected(trackingNumber, `No shipment matches tracking number ${trackingNumber}`);
+      return rejected(
+        "SHIPMENT_NOT_FOUND",
+        trackingNumber,
+        `No shipment matches tracking number ${trackingNumber}`,
+      );
     }
 
-    if (shipment.currentCustodyType === "HUB" && shipment.currentCustodyId === hubId) {
+    if (isBookedInAt(shipment, hubId)) {
       // Already booked in here — a repeated scan, not a problem.
       return accepted(shipment, trackingNumber);
     }
@@ -118,6 +127,7 @@ export class HubScanService {
     if (check.kind !== "allowed") {
       if (shipment.status === "AT_HUB") {
         return rejected(
+          "SHIPMENT_AT_ANOTHER_HUB",
           trackingNumber,
           `Shipment ${trackingNumber} is booked in at another hub and was never sent on from there`,
           shipment,
@@ -128,6 +138,7 @@ export class HubScanService {
           ? check.reason
           : `it is ${shipment.status} and would need an override`;
       return rejected(
+        "SHIPMENT_NOT_RECEIVABLE",
         trackingNumber,
         `Shipment ${trackingNumber} cannot be booked into a hub: ${why}`,
         shipment,
@@ -167,12 +178,14 @@ function accepted(shipment: Shipment, trackingNumber: string): InboundScanResult
     trackingNumber,
     status: "ACCEPTED",
     action: null,
+    code: null,
     reason: null,
     shipmentStatus: shipment.status,
   };
 }
 
 function rejected(
+  code: InboundRefusal,
   trackingNumber: string,
   reason: string,
   shipment: Shipment | null = null,
@@ -182,6 +195,7 @@ function rejected(
     trackingNumber,
     status: "REJECTED",
     action: "ESCALATE_TO_DISPATCHER",
+    code,
     reason,
     shipmentStatus: shipment?.status ?? "UNKNOWN",
   };

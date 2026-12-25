@@ -10,8 +10,8 @@ export { ManifestService } from "./application/manifest.service.js";
 export { HubScanService } from "./application/hub-scan.service.js";
 
 export type {
-  ListManifestsParams,
   ManifestPage,
+  ManifestSummary,
   ManifestItemView,
   ReceiptSummary,
   AppliedScan,

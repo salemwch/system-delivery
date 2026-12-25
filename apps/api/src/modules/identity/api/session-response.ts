@@ -1,4 +1,5 @@
 import type { AuthSession } from "../application/auth.service.js";
+import type { Principal } from "../application/token.service.js";
 
 /**
  * The ONE shape every endpoint that mints a session returns.
@@ -27,6 +28,8 @@ export interface SessionResponse {
     readonly tenantId: string;
     readonly roles: readonly string[];
     readonly permissions: readonly string[];
+    /** The hubs this person works at. Empty means every hub. */
+    readonly hubScope: readonly string[];
   };
 }
 
@@ -37,17 +40,22 @@ export interface SessionResponse {
  * which would send an empty object where the client expects a list and silently
  * leave every UI gate closed.
  */
+export function toSessionUser(principal: Principal): SessionResponse["user"] {
+  return {
+    id: principal.userId,
+    tenantId: principal.tenantId,
+    roles: principal.roles,
+    permissions: [...principal.permissions],
+    hubScope: principal.hubScope,
+  };
+}
+
 export function toSessionResponse(session: AuthSession): SessionResponse {
   return {
     status: "AUTHENTICATED",
     accessToken: session.accessToken,
     expiresIn: session.expiresIn,
     refreshToken: session.refreshToken,
-    user: {
-      id: session.principal.userId,
-      tenantId: session.principal.tenantId,
-      roles: session.principal.roles,
-      permissions: [...session.principal.permissions],
-    },
+    user: toSessionUser(session.principal),
   };
 }
