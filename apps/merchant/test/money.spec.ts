@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { formatMoney, formatWeight, parseMoney } from "../src/lib/format";
+import { formatMoney, formatPeriod, formatWeight, parseMoney } from "../src/lib/format";
 import { EVENT_LABELS, LOCALES, MESSAGES, STATUS_LABELS, toLocale } from "../src/lib/i18n";
 
 /**
@@ -140,5 +140,16 @@ describe("localisation", () => {
       expect(STATUS_LABELS.ar[status]).toBeDefined();
       expect(STATUS_LABELS.en[status]).toBeDefined();
     }
+  });
+});
+
+describe("the days a payment covers", () => {
+  it("reads as dates in each language", () => {
+    expect(formatPeriod("2026-12-01", "2026-12-07", "fr")).toMatch(/^1\s?–\s?7 déc\. 2026$/u);
+    expect(formatPeriod("2026-11-30", "2026-12-06", "ar")).toContain("ديسمبر");
+  });
+
+  it("names a single day once", () => {
+    expect(formatPeriod("2026-12-25", "2026-12-25", "en")).toBe("25 Dec 2026");
   });
 });

@@ -162,3 +162,15 @@ export function EmptyState({
     </div>
   );
 }
+
+/** The way up. The arrow is drawn once and mirrored, so it points back in Arabic too. */
+export function BackLink({ href, label }: { href: string; label: string }) {
+  return (
+    <Link href={href} className="text-sm text-brand">
+      <span aria-hidden="true" className="inline-block rtl:rotate-180">
+        ←
+      </span>{" "}
+      {label}
+    </Link>
+  );
+}

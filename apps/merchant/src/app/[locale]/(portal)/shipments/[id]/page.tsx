@@ -1,7 +1,5 @@
-import Link from "next/link";
-
 import { CancelShipmentForm } from "@/components/cancel-shipment-form";
-import { SECONDARY_BUTTON_CLASS, StatusBadge } from "@/components/ui";
+import { BackLink, SECONDARY_BUTTON_CLASS, StatusBadge } from "@/components/ui";
 import { orNotFound } from "@/lib/api";
 import { timezone } from "@/lib/config";
 import { inLocale } from "@/lib/copy";
@@ -59,9 +57,7 @@ export default async function ShipmentDetailPage({
       ) : null}
 
       <header>
-        <Link href={`/${locale}/shipments`} className="text-sm text-brand">
-          ← {messages.back}
-        </Link>
+        <BackLink href={`/${locale}/shipments`} label={messages.back} />
         <div className="mt-2 flex items-start justify-between gap-3">
           <div className="min-w-0">
             <h1 className="truncate text-xl font-bold">{shipment.recipientName}</h1>
@@ -92,7 +88,9 @@ export default async function ShipmentDetailPage({
 
           <dt className="text-slate-600">{messages.parcelDetails}</dt>
           <dd className="font-medium">
-            {shipment.parcelCount} · {formatWeight(shipment.weightGrams, locale)}
+            {shipment.parcelCount}
+            {/* Zero is a weight nobody entered, not a parcel that weighs nothing. */}
+            {shipment.weightGrams === 0 ? null : ` · ${formatWeight(shipment.weightGrams, locale)}`}
           </dd>
 
           <dt className="text-slate-600">{messages.created}</dt>

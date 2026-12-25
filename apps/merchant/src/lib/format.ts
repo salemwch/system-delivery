@@ -138,3 +138,13 @@ export function formatWeight(grams: number, locale: Locale): string {
   const kg = (grams / 1000).toFixed(grams % 1000 === 0 ? 0 : 1);
   return locale === "ar" ? `${kg} كغ` : `${kg} kg`;
 }
+
+/** From one calendar day (`YYYY-MM-DD`) to another, the same wherever it is read. */
+export function formatPeriod(from: string, to: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(LOCALE_TAGS[locale], {
+    timeZone: "UTC",
+    day: "numeric",
+    month: "short",
+    year: "numeric",
+  }).formatRange(new Date(`${from}T00:00:00Z`), new Date(`${to}T00:00:00Z`));
+}

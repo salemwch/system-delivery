@@ -1,7 +1,7 @@
 import Link from "next/link";
 
 import { translate } from "@/lib/copy";
-import { formatDate, moneyText } from "@/lib/format";
+import { formatDate, formatPeriod, moneyText } from "@/lib/format";
 import type { Locale } from "@/lib/i18n";
 import { PAYMENTS } from "@/lib/payments-copy";
 import type { Payment } from "@/lib/queries";
@@ -24,7 +24,7 @@ export function PaymentRow({
       <div className="min-w-0">
         <p className="text-sm font-semibold">
           {payment.paidAt === null
-            ? `${t.period} ${payment.periodFrom} → ${payment.periodTo}`
+            ? `${t.period} ${formatPeriod(payment.periodFrom, payment.periodTo, locale)}`
             : `${t.paidOn} ${formatDate(payment.paidAt, locale, timeZone)}`}
         </p>
         <p className="ltr-isolate truncate font-mono text-xs text-slate-500">{payment.code}</p>

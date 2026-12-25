@@ -1,11 +1,12 @@
 import Link from "next/link";
 import { notFound } from "next/navigation";
+import type { ReactNode } from "react";
 
-import { SECONDARY_BUTTON_CLASS } from "@/components/ui";
+import { BackLink, SECONDARY_BUTTON_CLASS } from "@/components/ui";
 import { orNotFound } from "@/lib/api";
 import { timezone } from "@/lib/config";
 import { translate } from "@/lib/copy";
-import { formatDate, moneyText } from "@/lib/format";
+import { formatDate, formatPeriod, moneyText } from "@/lib/format";
 import { toLocale } from "@/lib/i18n";
 import { PAYMENTS } from "@/lib/payments-copy";
 import { fetchPayment, fetchPaymentLines } from "@/lib/queries";
@@ -31,13 +32,16 @@ export default async function PaymentPage({
   if (payment.status !== "PAID" && payment.status !== "APPROVED") {
     notFound();
   }
-  const money = (minor: string): string =>
-    moneyText(minor, payment.currencyExponent, payment.currency, locale);
+  const money = (minor: string): ReactNode => (
+    <span className="ltr-isolate">
+      {moneyText(minor, payment.currencyExponent, payment.currency, locale)}
+    </span>
+  );
   const method = payment.paymentMethod;
   const methods: Readonly<Record<string, string>> = t;
 
-  const facts: readonly (readonly [string, string | null])[] = [
-    [t.period, `${payment.periodFrom} → ${payment.periodTo}`],
+  const facts: readonly (readonly [string, ReactNode])[] = [
+    [t.period, formatPeriod(payment.periodFrom, payment.periodTo, locale)],
     [t.gross, money(payment.grossCodAmountMinor)],
     [t.fees, payment.deliveryFeesMinor === "0" ? null : money(payment.deliveryFeesMinor)],
     [t.adjustments, payment.adjustmentsMinor === "0" ? null : money(payment.adjustmentsMinor)],
@@ -49,12 +53,7 @@ export default async function PaymentPage({
   return (
     <div className="space-y-6">
       <header>
-        <Link href={`/${locale}/payments`} className="text-sm text-brand">
-          <span aria-hidden="true" className="inline-block rtl:rotate-180">
-            ←
-          </span>{" "}
-          {t.title}
-        </Link>
+        <BackLink href={`/${locale}/payments`} label={t.title} />
         <h1 className="mt-2 text-xl font-bold">
           {t.payment} <span className="ltr-isolate font-mono text-base">{payment.code}</span>
         </h1>
@@ -62,9 +61,7 @@ export default async function PaymentPage({
 
       <section className="rounded-xl border border-brand/30 bg-brand-soft p-4">
         <p className="text-sm text-slate-600">{payment.status === "PAID" ? t.net : t.netDue}</p>
-        <p className="ltr-isolate mt-1 text-2xl font-bold tabular-nums">
-          {money(payment.netPayableMinor)}
-        </p>
+        <p className="mt-1 text-2xl font-bold tabular-nums">{money(payment.netPayableMinor)}</p>
       </section>
 
       <section className="rounded-xl border border-slate-200 bg-white p-4">
@@ -73,7 +70,7 @@ export default async function PaymentPage({
             value === null ? null : (
               <div key={label} className="contents">
                 <dt className="text-slate-600">{label}</dt>
-                <dd className="ltr-isolate font-medium">{value}</dd>
+                <dd className="font-medium">{value}</dd>
               </div>
             ),
           )}
@@ -113,9 +110,7 @@ export default async function PaymentPage({
                       : formatDate(line.collectedAt, locale, timeZone)}
                 </p>
               </div>
-              <span className="ltr-isolate font-semibold tabular-nums">
-                {money(line.amountMinor)}
-              </span>
+              <span className="font-semibold tabular-nums">{money(line.amountMinor)}</span>
             </li>
           ))}
         </ul>
