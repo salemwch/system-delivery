@@ -12,6 +12,7 @@ Reference for implementation pitfalls discovered during the build. Read the sect
 - **Direct migrator reads of tenant-scoped tables return 0 rows** without tenant context. Use `withTenantContext()` in tests.
 - **`exactOptionalPropertyTypes`:** never assign `undefined` to an optional prop — spread conditionally.
 - **Never re-export a `@Module` from a `shared/` barrel that also exports a service/token.** `AppConfigModule`'s decorator runs `NestConfigModule.forRoot({ validate })` at evaluation time, which validates the env synchronously. When the barrel re-exported it, importing `DatabaseService`/`AppConfigService`/`VALKEY_CLIENT` dragged that in and threw under test (no real env) — silently exiting CI 1 on an unhandled rejection. Barrels export services/tokens; composition roots import the `Module` from its file directly. Validation fires at bootstrap only.
+- **Configuration is read when a module file LOADS.** `NestConfigModule.forRoot` runs as `app.module.ts` is imported, so a test that statically imports `AppModule` and then sets `DATABASE_URL` connects to the developer's `.env` database. `test/app.harness.ts` sets the environment first and imports the module after. Use `startTestApp()`: it is the real application over HTTP, with `deliverEvents()` standing in for the worker.
 
 ## Database / Drizzle / PostGIS
 
@@ -23,6 +24,9 @@ Reference for implementation pitfalls discovered during the build. Read the sect
 - **Zone boundaries are GeoJSON in, GeoJSON out.** Write with `ST_SetSRID(ST_Multi(ST_GeomFromGeoJSON(…)), 4326)::geography`; read with `ST_AsGeoJSON(boundary)::json`. Containment: `ST_Covers` ordered by `ST_Area ASC`; nearest-hub: `<->` KNN.
 - **`ON CONFLICT` cannot use a PARTIAL unique index as its arbiter** without repeating the predicate. Use plain unique constraints when they work.
 - **`route_stops.(route_id, sequence)` unique is `DEFERRABLE INITIALLY DEFERRED`.** Re-optimisation rewrites every stop's sequence in one tx; a non-deferred unique would trip on intermediate state.
+- **`${column}` inside a correlated subquery binds to the INNER table.** In a single-table select Drizzle writes a column without its table name, so `(select d.full_name from drivers d where d.id = ${codRemittances.driverId})` compares the driver with itself. Write the outer column out: `cod_remittances.driver_id`.
+- **A migration file must not contain `BEGIN`/`COMMIT`.** The runner wraps each file in one transaction; an inner COMMIT ends it early and a later failure leaves half a migration. (0053 has them and is locked by its checksum: do not copy it.)
+- **"Today" is the tenant's day.** Compare a timestamp with a calendar day through `onLocalDays` / `localToday` (`shared/database`). `T00:00:00Z` starts a Tunisian day at one in the morning, and the last deliveries of an evening land on the wrong report.
 
 ## Outbox / Relay / Valkey
 
@@ -51,6 +55,9 @@ Reference for implementation pitfalls discovered during the build. Read the sect
 - **Ledger idempotency is `ledger_entries.source_event_id`** (partial-unique, independent of `processed_events`). A malformed money event THROWS (→DLQ), never skips — losing a financial record is never acceptable.
 - **Finance accounts are created LAZILY by owner**, not atomically with the driver/hub/merchant. `LedgerService.ensureAccount` find-or-creates on first money movement (`ON CONFLICT DO NOTHING` + re-read).
 - **`currencies` is a GLOBAL reference table** (no `tenant_id`, no RLS, app read-only) — the one non-tenant-scoped table besides `tenants`.
+- **Lock order in finance: handover row → driver's cash account → hub account; collection rows → merchant payable → bank.** Take the driver's account with `LedgerService.lockBalance` before touching `cod_collections`. The other order deadlocks a handover against the event consumer.
+- **Which parcels a sum of cash belongs to is `cod_collections`** (0054), never the phone's `shipmentIds` list and never `shipments.cod_status`. Record or reverse a collection only through `CodCollectionService`, so the row and its ledger posting commit together.
+- **Join `shipments` in any count over `shipment_events`.** The event table is tenant-wide; only the parcel's policy narrows a merchant or a commercial. Without the join a merchant's dashboard counted every delivery of the courier.
 
 ## Observability / OTel
 
@@ -75,7 +82,7 @@ Reference for implementation pitfalls discovered during the build. Read the sect
 - **The driver app's native config fails late.** The `expo-splash-screen` plugin with no `image` prebuilds fine and then breaks `processDebugResources` (`drawable/splashscreen_logo not found`): configure it only together with an image asset. `npx expo install` writes `~` ranges: re-pin to the exact version it resolved. Every new native library needs `expo prebuild --platform android --clean` (it deletes `local.properties`: restore `cmake.dir`) and a rebuild; a Metro reload is not enough.
 - **Metro in this monorepo serves the driver bundle at `/apps/driver/index.bundle`**, not `/index.bundle` (its root is the workspace). `curl "http://localhost:8081/apps/driver/index.bundle?platform=android&dev=true"` → 200 proves every module resolves without a phone.
 - **A stop settles only through `RouteService.settleStopsForShipment`**, called after each sync item. A route cannot be completed while a stop is PENDING/ARRIVED, so a new path that records a delivery outcome (an online driver route, a hub action) must call it too, or the driver's route stays open forever.
-- **The cash handover is not idempotent.** `POST /v1/finance/remittances` takes no key: the app sends it once and, on a lost answer, tells the driver to check with the hub. Never put it in the outbox until the endpoint takes an idempotency key.
+- **Send the cash handover with an `idempotencyKey`.** `POST /v1/finance/remittances` replays the recorded handover for the same key and request, and answers 422 for a reused key. Without a key a lost answer cannot be told from a lost request.
 - **`DEV_LOG_SMS_BODIES=true` is the free dev SMS inbox**, and only that: the console provider then logs each SMS recipient and body (driver sign-in codes included). The config refuses it with `NODE_ENV=production`. Test data for the phone: `pnpm --filter @delivery/api dev:field-day`.
 - **Importing `testcontainers` replaces `fetch`'s transport.** It installs its own, newer undici as Node's global dispatcher, which refuses an explicit `content-length` header beside a Buffer body (`invalid content-length header`). In CI every spec imports it (the database harness falls back to a container), so a test that sends `content-length` itself fails there and passes locally. Let `fetch` derive the length from the body, as a phone does. Production never imports it.
 - **A `bigint` in a response body is a 500.** Fastify serializes a schemaless response with `JSON.stringify`, which throws `Do not know how to serialize a BigInt`. `GET /v1/routes/:id/manifest` returned the service view (`codAmountMinor: bigint`) and failed on every call, `0n` included, while every service test passed. Money leaves as a decimal string with its currency and exponent (`manifest-response.ts`, shipment `toResponse`). A new response type carrying money needs an HTTP test.

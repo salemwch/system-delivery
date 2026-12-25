@@ -16,17 +16,15 @@ import { MerchantService } from "../src/modules/directory/application/merchant.s
 import { RecipientService } from "../src/modules/directory/application/recipient.service.js";
 import { RecipientController } from "../src/modules/directory/api/recipient.controller.js";
 import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
-import { FinanceController } from "../src/modules/finance/api/finance.controller.js";
+import { RemittanceController } from "../src/modules/finance/api/remittance.controller.js";
+import { CodCollectionService } from "../src/modules/finance/application/cod-collection.service.js";
 import { DriverController } from "../src/modules/fleet/api/driver.controller.js";
 import { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import { ShiftController } from "../src/modules/fleet/api/shift.controller.js";
 import { ShiftService } from "../src/modules/fleet/application/shift.service.js";
 import type { ShiftContext } from "../src/modules/fleet/application/shift.service.js";
 import { LedgerService } from "../src/modules/finance/application/ledger.service.js";
-import { PaymentNoteService } from "../src/modules/finance/application/payment-note.service.js";
-import { ReconciliationService } from "../src/modules/finance/application/reconciliation.service.js";
 import { RemittanceService } from "../src/modules/finance/application/remittance.service.js";
-import { SettlementService } from "../src/modules/finance/application/settlement.service.js";
 import { AuthController } from "../src/modules/identity/api/auth.controller.js";
 import { WorkloadController } from "../src/modules/identity/api/workload.controller.js";
 import { AuthGuard } from "../src/modules/identity/api/auth.guard.js";
@@ -42,6 +40,7 @@ import { permissionsForRoles } from "../src/modules/identity/domain/permissions.
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { FeatureService } from "../src/modules/platform/application/feature.service.js";
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
+import { TenantService } from "../src/modules/platform/application/tenant.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
 import { HubService } from "../src/modules/network/application/hub.service.js";
 import { WorkloadService } from "../src/modules/platform/application/workload.service.js";
@@ -83,6 +82,7 @@ import {
   createTenant,
   createTestDatabase,
   deleteTenants,
+  seedHub,
   withTenantContext,
 } from "./database.harness.js";
 import { jpegFixture } from "./media.fixtures.js";
@@ -289,7 +289,7 @@ describe("driver authorization over HTTP", () => {
         AuthController,
         ShipmentController,
         RecipientController,
-        FinanceController,
+        RemittanceController,
         DriverController,
         ShiftController,
         AddressBookController,
@@ -320,12 +320,12 @@ describe("driver authorization over HTTP", () => {
         OutboxService,
         WorkloadService,
         LedgerService,
+        CodCollectionService,
         RemittanceService,
+        TenantService,
+        OperatingConfigService,
         DriverService,
         unused(HubService),
-        unused(SettlementService),
-        unused(ReconciliationService),
-        unused(PaymentNoteService),
         ShipmentStatsService,
         AddressBookService,
         unused(ParcelStateService),
@@ -482,8 +482,20 @@ describe("driver authorization over HTTP", () => {
   });
 
   describe("a DRIVER remitting COD cash (driver identity, 9318622 release review)", () => {
+    let hubId: string;
+    beforeAll(async () => {
+      hubId = await seedHub(database.migrator, tenant);
+    });
+
+    /** More than the driver holds, so it says why (domain §3.13 rule 5). */
     function remittance(driverId: string): object {
-      return { driverId, hubId: randomUUID(), declaredAmountMinor: "1000", currency: "TND" };
+      return {
+        driverId,
+        hubId,
+        declaredAmountMinor: "1000",
+        currency: "TND",
+        notes: "Repaying an earlier shortfall",
+      };
     }
 
     it("is refused a colleague's driverId with 403 that names nothing about them", async () => {

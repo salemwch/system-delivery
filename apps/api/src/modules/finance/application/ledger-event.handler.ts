@@ -2,9 +2,9 @@ import { Injectable } from "@nestjs/common";
 
 import { DatabaseService, asTenantId } from "../../../shared/database/index.js";
 import { BusinessRuleError } from "../../../shared/errors/index.js";
+import { payloadBigint, payloadString, payloadUuid } from "../../platform/index.js";
 import type { ConsumedEvent, EventHandler } from "../../platform/index.js";
-import type { AccountRef } from "./ledger.service.js";
-import { LedgerService } from "./ledger.service.js";
+import { CodCollectionService } from "./cod-collection.service.js";
 
 /** The consumer group this handler owns — stable, durable state in Valkey. */
 const CONSUMER_GROUP = "ledger";
@@ -24,9 +24,9 @@ const HANDLED_EVENTS: ReadonlySet<string> = new Set<string>(["cod.collected"]);
  * silently skipped: it THROWS, so a malformed `cod.collected` is retried and then
  * dead-lettered for a human — losing a financial record is never acceptable.
  *
- * `cod.collected` → DEBIT driver_cash, CREDIT merchant_payable (domain §3.15). The
- * ledger's own `hasPostedForEvent` guard makes a redelivery a clean no-op, so cash
- * is never double-counted even if the handler and its ack commit separately.
+ * `cod.collected` → DEBIT driver_cash, CREDIT merchant_payable (domain §3.15), and
+ * the collection's row. A parcel is recorded once, so a redelivery is a clean no-op
+ * even if the handler and its ack commit separately.
  */
 @Injectable()
 export class LedgerEventHandler implements EventHandler {
@@ -34,7 +34,7 @@ export class LedgerEventHandler implements EventHandler {
 
   constructor(
     private readonly database: DatabaseService,
-    private readonly ledger: LedgerService,
+    private readonly collections: CodCollectionService,
   ) {}
 
   handles(eventType: string): boolean {
@@ -46,74 +46,37 @@ export class LedgerEventHandler implements EventHandler {
       return;
     }
 
-    const driverId = uuidOf(event.payload["driverId"]);
-    const currency = strOf(event.payload["currency"]);
-    const amountMinor = bigintOf(event.payload["amountMinor"]);
-    if (driverId === null || currency === null || amountMinor === null || amountMinor <= 0n) {
-      // A COD collection with no driver/currency/amount is a producer bug, not a
-      // benign miss. Fail loudly so it retries and dead-letters, never vanishes.
+    const shipmentId = payloadUuid(event.payload["shipmentId"]);
+    const driverId = payloadUuid(event.payload["driverId"]);
+    const currency = payloadString(event.payload["currency"]);
+    const amountMinor = payloadBigint(event.payload["amountMinor"]);
+    if (
+      shipmentId === null ||
+      driverId === null ||
+      currency === null ||
+      amountMinor === null ||
+      amountMinor <= 0n
+    ) {
+      // A producer bug, not a benign miss: cash that names no parcel could never
+      // be handed over or paid out. Fail loudly so it retries and dead-letters.
       throw new BusinessRuleError(
         "COD_EVENT_MALFORMED",
-        `cod.collected ${event.eventId} is missing driverId/currency/amountMinor`,
+        `cod.collected ${event.eventId} is missing shipmentId/driverId/currency/amountMinor`,
       );
     }
 
-    // The party the collected cash is owed to. With no merchant on the shipment,
-    // it accrues to a tenant-level payable so the transaction always balances.
-    const merchantId = uuidOf(event.payload["merchantId"]);
-    const creditAccount: AccountRef =
-      merchantId === null
-        ? { ownerType: "TENANT", ownerId: event.tenantId, accountType: "MERCHANT_PAYABLE" }
-        : { ownerType: "MERCHANT", ownerId: merchantId, accountType: "MERCHANT_PAYABLE" };
-    const shipmentId = uuidOf(event.payload["shipmentId"]);
-
     await this.database.withTenant(async (tx) => {
-      if (await this.ledger.hasPostedForEvent(tx, event.tenantId, event.eventId)) {
-        return; // already posted — idempotent no-op
-      }
-      await this.ledger.postTransaction(tx, {
+      // False means already recorded (a redelivery, or a handover got here first).
+      await this.collections.record(tx, {
         tenantId: event.tenantId,
-        entryType: "COD_COLLECTED",
+        shipmentId,
+        driverId,
+        merchantId: payloadUuid(event.payload["merchantId"]),
+        amountMinor,
         currency,
+        collectedAt: event.occurredAt,
         sourceEventId: event.eventId,
-        occurredAt: event.occurredAt,
-        description: "COD collected on delivery",
-        lines: [
-          {
-            account: { ownerType: "DRIVER", ownerId: driverId, accountType: "DRIVER_CASH" },
-            direction: "DEBIT",
-            amountMinor,
-          },
-          { account: creditAccount, direction: "CREDIT", amountMinor },
-        ],
-        ...(shipmentId === null ? {} : { shipmentId }),
       });
     }, asTenantId(event.tenantId));
   }
-}
-
-function strOf(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
-}
-
-/** A UUID-shaped string, or null. Keeps a malformed id from reaching a uuid column. */
-function uuidOf(value: unknown): string | null {
-  return typeof value === "string" &&
-    /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(value)
-    ? value
-    : null;
-}
-
-/** Parses the string-encoded minor-unit amount from the envelope (bigint over JSON). */
-function bigintOf(value: unknown): bigint | null {
-  if (typeof value === "bigint") {
-    return value;
-  }
-  if (typeof value === "number" && Number.isInteger(value)) {
-    return BigInt(value);
-  }
-  if (typeof value === "string" && /^-?\d+$/.test(value)) {
-    return BigInt(value);
-  }
-  return null;
 }

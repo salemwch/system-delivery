@@ -10,6 +10,7 @@ import { ShipmentController } from "./api/shipment.controller.js";
 import { TrackingController } from "./api/tracking.controller.js";
 import { AddressBookService } from "./application/address-book.service.js";
 import { BulkShipmentService } from "./application/bulk-shipment.service.js";
+import { CodStatusEventHandler } from "./application/cod-status-event.handler.js";
 import { PickupScanEventHandler } from "./application/pickup-scan-event.handler.js";
 import { DocumentService } from "./application/document.service.js";
 import { LabelService } from "./application/label.service.js";
@@ -55,6 +56,7 @@ import { TrackingService } from "./application/tracking.service.js";
     LabelService,
     DocumentService,
     PickupScanEventHandler,
+    CodStatusEventHandler,
     PodMediaService,
   ],
   exports: [
@@ -63,6 +65,7 @@ import { TrackingService } from "./application/tracking.service.js";
     ShipmentEventService,
     TrackingService,
     PickupScanEventHandler,
+    CodStatusEventHandler,
   ],
 })
 export class ShipmentModule {}

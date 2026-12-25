@@ -73,8 +73,9 @@ export type ShipmentEventType = (typeof SHIPMENT_EVENT_TYPES)[number];
 export type ActorType = "DRIVER" | "DISPATCHER" | "HUB_OPERATOR" | "SYSTEM" | "API_CLIENT";
 export type CustodyType = "MERCHANT" | "DRIVER" | "HUB";
 
-/** COD lifecycle (docs/02-domain-model.md §5.2). */
 /**
+ * COD lifecycle (docs/02-domain-model.md §5.2).
+ *
  * `NOT_APPLICABLE` means there never was a COD (I6 ties it to a zero amount).
  * `CANCELLED` means there was one and it will never be collected — the parcel
  * came back or was cancelled. The two are not interchangeable: only the second
@@ -82,6 +83,14 @@ export type CustodyType = "MERCHANT" | "DRIVER" | "HUB";
  */
 export type CodStatus =
   "NOT_APPLICABLE" | "PENDING" | "COLLECTED" | "REMITTED" | "SETTLED" | "CANCELLED";
+
+/** Collected from the recipient and not yet paid to the merchant. */
+export const COD_OWED_STATUSES: readonly string[] = ["COLLECTED", "REMITTED"] satisfies CodStatus[];
+/** Collected from the recipient and kept, wherever that cash is now. */
+export const COD_COLLECTED_STATUSES: readonly string[] = [
+  ...COD_OWED_STATUSES,
+  "SETTLED" satisfies CodStatus,
+];
 
 /** The actor that produced an event — from the authenticated context, never the body. */
 export interface EventActor {

@@ -11,6 +11,7 @@ import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure
 import {
   AuditService,
   OperatingConfigService,
+  TenantService,
   OutboxService,
 } from "../src/modules/platform/index.js";
 import { ParcelStateService } from "../src/modules/shipment/application/parcel-state.service.js";
@@ -173,7 +174,12 @@ describe("parcel state report", () => {
         new OperatingConfigService(db),
         new AuditService(db),
       );
-      parcelState = new ParcelStateService(db, merchants, new CurrencyService(db));
+      parcelState = new ParcelStateService(
+        db,
+        merchants,
+        new CurrencyService(db),
+        new TenantService(db, outbox, new OperatingConfigService(db), audit),
+      );
     }, 240_000);
 
     afterAll(async () => {

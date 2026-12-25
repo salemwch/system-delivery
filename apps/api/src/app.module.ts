@@ -14,7 +14,11 @@ import { NoteModule } from "./modules/note/index.js";
 import { NotificationEventHandler, NotificationModule } from "./modules/notification/index.js";
 import { PickupModule } from "./modules/pickup/index.js";
 import { PlatformModule, REPLAY_HANDLERS } from "./modules/platform/index.js";
-import { PickupScanEventHandler, ShipmentModule } from "./modules/shipment/index.js";
+import {
+  CodStatusEventHandler,
+  PickupScanEventHandler,
+  ShipmentModule,
+} from "./modules/shipment/index.js";
 import { SupportModule } from "./modules/support/index.js";
 import { TrackingModule } from "./modules/tracking/index.js";
 import { AppConfigModule } from "./shared/config/config.module.js";
@@ -129,12 +133,18 @@ import { DatabaseModule } from "./shared/database/database.module.js";
      */
     {
       provide: REPLAY_HANDLERS,
-      inject: [NotificationEventHandler, PickupScanEventHandler, LedgerEventHandler],
+      inject: [
+        NotificationEventHandler,
+        PickupScanEventHandler,
+        LedgerEventHandler,
+        CodStatusEventHandler,
+      ],
       useFactory: (
         notification: NotificationEventHandler,
         pickupScan: PickupScanEventHandler,
         ledger: LedgerEventHandler,
-      ) => [notification, pickupScan, ledger],
+        codStatus: CodStatusEventHandler,
+      ) => [notification, pickupScan, ledger, codStatus],
     },
   ],
 })

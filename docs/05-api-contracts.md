@@ -63,6 +63,13 @@ Clients branch on `code`, **never** on `detail` text (which is localised).
 | `POD_REQUIRED` | 422 | Delivery attempted without proof |
 | `COD_AMOUNT_MISMATCH` | 422 | Collected ≠ expected without an allowed reason |
 | `VARIANCE_REASON_REQUIRED` | 422 | Remittance variance without explanation |
+| `NOTHING_TO_REMIT` | 422 | No collected cash to hand over |
+| `OVER_REMITTANCE_REASON_REQUIRED` | 422 | More declared than expected, with no reason in `notes` |
+| `REMITTANCE_NOT_SUBMITTED` / `REMITTANCE_INVALID_TRANSITION` | 409 | The handover was already counted, disputed or resolved |
+| `ADJUSTMENT_EXCEEDS_DIFFERENCE` | 422 | Write-off above what no parcel explains |
+| `NOTHING_TO_SETTLE` | 422 | No unsettled COD has reached a hub in the period |
+| `SETTLEMENT_STALE` | 409 | A parcel changed after the draft: cancel and draft again |
+| `COD_ALREADY_REVERSED` / `COD_HANDOVER_IN_PROGRESS` | 409 | Refund refused: already done, or its cash is being counted |
 | `CAPACITY_EXCEEDED` | 422 | Vehicle capacity violated |
 | `GEOCODE_CONFIDENCE_TOO_LOW` | 422 | Address unusable for auto-dispatch |
 | `RATE_LIMITED` | 429 | With `Retry-After` |
@@ -752,74 +759,137 @@ Finalise → `200`
 
 ## 7. Finance
 
+Every amount is a decimal **string** of minor units, because a JSON number loses precision and a `bigint` cannot be serialized at all. `date`, `from`, `to` and the settlement period are days on the **tenant's own calendar**.
+
 ### `GET /v1/finance/drivers/{id}/cash`
+
+**Auth.** `cod:remit_receive`. `?currency` defaults to the tenant's.
+
 ```json
 {
-  "driverId": "018f7a99-...",
-  "balance": { "amountMinor": 486500, "currency": "TND", "currencyExponent": 3 },
+  "driverId": "018f7a99-...", "fullName": "Karim Trabelsi", "employeeCode": "D-014",
+  "balance": { "amountMinor": "486500", "currency": "TND", "currencyExponent": 3 },
+  "pendingMinor": "0",
+  "carriedMinor": "500",
   "unremittedCollections": [
     { "shipmentId": "018f7b22-...", "trackingNumber": "CTN-8K3M-92XQ",
-      "amountMinor": 12500, "collectedAt": "2026-07-23T14:02:11Z" }
+      "amountMinor": "12500", "collectedAt": "2026-07-23T14:02:11Z" }
   ],
+  "unremittedCount": 27,
   "oldestCollectionAt": "2026-07-23T09:12:00Z",
   "remittanceOverdue": false
 }
 ```
+`pendingMinor` is declared and waiting to be counted. `carriedMinor` is what no parcel explains: an old shortage (positive) or surplus (negative). At most 200 collections are listed, oldest first; `unremittedCount` is always the full number. Overdue means older than the tenant's `remittanceSlaHours` (billing settings, 24 by default).
+
+### `POST /v1/finance/drivers/{id}/cash-adjustments`
+
+**Auth.** `ledger:adjust`, never the driver's own login. Writes off a difference; audited.
+
+```json
+{ "direction": "SHORTAGE", "amountMinor": "500", "reason": "Agreed with the driver", "idempotencyKey": "..." }
+```
+→ `200` with the body of `GET …/cash`. **Errors.** `422 ADJUSTMENT_EXCEEDS_DIFFERENCE` (more than `carriedMinor`).
 
 ### `POST /v1/finance/remittances`
 
-**Auth.** `cod:collect` (Driver; Owner holds every permission). A driver may name only their own driver record in `driverId`; any other id, or a DRIVER login with no driver record, is `403 FORBIDDEN` and records nothing. The error says nothing about the named driver (domain §3.13 rule 9).
+**Auth.** `cod:collect` (Driver; Owner holds every permission). A driver may name only their own driver record in `driverId`; any other id, or a DRIVER login with no driver record, is `403 FORBIDDEN` and records nothing. The error says nothing about the named driver (domain §3.13 rule 12).
 
 ```json
-{ "driverId": "018f7a99-...", "hubId": "018f7b00-...", "declaredAmountMinor": 486500, "currency": "TND" }
+{ "driverId": "018f7a99-...", "hubId": "018f7b00-...", "declaredAmountMinor": "486500", "currency": "TND",
+  "idempotencyKey": "...", "notes": "..." }
 ```
 → `201`
 ```json
-{ "id": "018fb000-...", "code": "RMT-20260723-0044", "status": "SUBMITTED",
-  "expectedAmountMinor": 486500, "declaredAmountMinor": 486500,
-  "currency": "TND", "currencyExponent": 3, "shipmentCount": 27 }
+{ "id": "018fb000-...", "code": "RM-20260723-7F3A21", "status": "SUBMITTED",
+  "driverId": "018f7a99-...", "driverName": "Karim Trabelsi", "driverCode": "D-014",
+  "hubId": "018f7b00-...", "hubName": "Hub Tunis",
+  "expectedAmountMinor": "486500", "declaredAmountMinor": "486500", "countedAmountMinor": null,
+  "varianceMinor": "0", "varianceDirection": null,
+  "currency": "TND", "currencyExponent": 3,
+  "shipmentCount": 27, "shipmentIds": ["..."],
+  "shipments": [ { "shipmentId": "...", "trackingNumber": "...", "amountMinor": "12500", "collectedAt": "...", "reversed": false } ],
+  "recentVariances": { "count": 0, "netMinor": "0" } }
 ```
+**Errors.** `422 NOTHING_TO_REMIT` · `422 OVER_REMITTANCE_REASON_REQUIRED` (declared above expected without `notes`) · `422 IDEMPOTENCY_KEY_REUSED`.
+
+### `GET /v1/finance/remittances` · `/{id}`
+
+**Auth.** `cod:remit_receive`, limited to the caller's hubs. Filters: `status` (or `OPEN`: submitted and disputed), `driverId`, `hubId`, `from`, `to`. `recentVariances` is this driver's counted differences over the last 30 days.
 
 ### `POST /v1/finance/remittances/{id}/confirm`
 
-**Auth.** Hub Operator, Finance, Owner — **not** the submitting driver.
+**Auth.** `cod:remit_receive` — **never** the driver whose cash it is.
 
 ```json
-{ "countedAmountMinor": 486000, "varianceReason": "SHORT_500_MILLIMES_DRIVER_ACKNOWLEDGED", "notes": "Driver to repay next shift" }
+{ "countedAmountMinor": "486000", "varianceReason": "Short 500, driver acknowledged", "notes": "Repays next shift" }
 ```
-→ `200`
+→ `200`: the handover, plus
 ```json
 {
-  "id": "018fb000-...", "status": "CONFIRMED",
-  "expectedAmountMinor": 486500,
-  "declaredAmountMinor": 486500,
-  "countedAmountMinor": 486000,
-  "varianceMinor": -500,
+  "status": "CONFIRMED",
+  "countedAmountMinor": "486000",
+  "varianceMinor": "-500",
   "varianceDirection": "SHORTAGE",
-  "currency": "TND", "currencyExponent": 3,
   "ledgerTransactionId": "018fb100-...",
-  "driverBalanceAfter": { "amountMinor": 500, "currency": "TND", "currencyExponent": 3 },
-  "fraudFlagRaised": true
+  "driverBalanceAfter": { "amountMinor": "500", "currency": "TND", "currencyExponent": 3 }
 }
 ```
 
 **Notes.** **All three amounts appear in the response.** `-500` minor units on a 3-decimal currency is **0.500 TND**, not 5.00. `driverBalanceAfter` is `500` because the shortfall remains the driver's liability until repaid or written off — the ledger never silently absorbs a discrepancy.
 
 **Emits.** `cod.cash_remitted`, `cod.variance_detected`
-**Errors.** `422 VARIANCE_REASON_REQUIRED`
+**Errors.** `422 VARIANCE_REASON_REQUIRED` · `409 REMITTANCE_NOT_SUBMITTED`
+
+### `POST /v1/finance/remittances/{id}/dispute` · `/resolve`
+
+Dispute (`cod:remit_receive`): `{ "reason": "...", "countedAmountMinor?": "480000" }`. Nothing is posted. Resolve (`ledger:adjust`): `{ "countedAmountMinor": "486000", "resolution": "..." }`; posts and answers exactly as a confirmation. **Errors.** `409 REMITTANCE_INVALID_TRANSITION`.
 
 ### `GET /v1/finance/cash-in-field`
+
+**Auth.** `ledger:read`.
+
 ```json
 {
-  "total": { "amountMinor": 4820000, "currency": "TND", "currencyExponent": 3 },
-  "byDriver": [ { "driverId": "018f7a99-...", "fullName": "Karim Trabelsi",
-                  "amountMinor": 486500, "oldestCollectionAt": "2026-07-23T09:12:00Z", "overdue": false } ],
+  "total": { "amountMinor": "4820000", "currency": "TND", "currencyExponent": 3 },
+  "owedToMerchants": { "amountMinor": "9130000", "currency": "TND", "currencyExponent": 3 },
+  "byDriver": [ { "driverId": "018f7a99-...", "fullName": "Karim Trabelsi", "employeeCode": "D-014",
+                  "amountMinor": "486500", "pendingMinor": "0", "carriedMinor": "0",
+                  "oldestCollectionAt": "2026-07-23T09:12:00Z", "overdue": false } ],
   "asOf": "2026-07-23T18:30:00Z"
 }
 ```
 **Notes.** Read **synchronously from the ledger**, never from an eventually-consistent projection. This is money.
 
-### `POST /v1/finance/settlements` · `/approve` · `/mark-paid`
+### `GET /v1/finance/reconciliation?date&currency`
+
+**Auth.** `ledger:read`. `date` defaults to today.
+
+```json
+{
+  "date": "2026-07-23", "currency": "TND", "currencyExponent": 3,
+  "collectedMinor": "4820000", "collectedCount": 212,
+  "remittedMinor": "4819500", "varianceMinor": "-500", "shortageMinor": "500", "surplusMinor": "0",
+  "reversedMinor": "0", "outstandingMinor": "0", "outstandingCount": 0,
+  "reconciled": false
+}
+```
+`outstanding` is what was collected **on that day** and no hub has counted yet. `reconciled` is true when nothing is outstanding and the counts matched.
+
+### Settlements — `GET` · `POST /v1/finance/settlements` · `GET /eligible` · `/{id}` · `/{id}/shipments` · `/{id}/payment-note` · `POST /{id}/approve` · `/mark-paid` · `/cancel`
+
+| Route | Auth |
+|---|---|
+| `GET` list, one, `/shipments`, `/payment-note` | `settlement:read`. A merchant: their own, from `APPROVED` on |
+| `GET /eligible`, `POST` (draft), `/cancel` | `settlement:draft` |
+| `/approve` | `settlement:approve`, FINANCE or OWNER, never the drafter |
+| `/mark-paid` | `settlement:mark_paid` |
+
+`GET /eligible` lists who can be paid: `settleableMinor` (at a hub), `awaitingMinor` (collected, not counted yet), `recoverableMinor` (paid out, then refunded: comes off the next payment) and `oldestDay`.
+
+Draft: `{ "merchantId", "periodFrom", "periodTo", "currency", "deliveryFeesMinor?" }`. Every other amount is computed.
+
+**Errors.** `422 NOTHING_TO_SETTLE` · `422 SETTLEMENT_FEES_EXCEED_GROSS` · `409 SETTLEMENT_NOT_DRAFT` / `_NOT_APPROVED` / `_NOT_CANCELLABLE` · `409 SETTLEMENT_STALE`.
 
 Approve is rejected with `403 FORBIDDEN` when the approver created the draft — separation of duties, enforced in the domain service, not the controller.
 

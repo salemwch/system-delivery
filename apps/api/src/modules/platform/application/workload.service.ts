@@ -11,6 +11,7 @@ export const WORKLOAD_QUEUES = [
   "amendments",
   "support",
   "expenses",
+  "remittances",
   "lowStock",
   "addressCorrections",
 ] as const;
@@ -19,7 +20,7 @@ export type WorkloadCounts = Readonly<Record<WorkloadQueue, number>>;
 
 /**
  * One scalar subquery per queue. Each is an indexed count over a partial index
- * (`notes_tenant_open_idx`, `expenses_pending_idx`, `address_corrections_pending_idx`
+ * (`notes_tenant_open_idx`, `expenses_pending_idx`, `cod_remittances_open_idx`
  * and the rest), so the statement is a handful of index-only scans.
  *
  * Fixed fragments, never built from input: the caller chooses WHICH of these
@@ -32,6 +33,8 @@ const COUNT_SQL: Readonly<Record<WorkloadQueue, SQL>> = {
   support: sql`(select count(*)::int from support_tickets
                  where status in ('OPEN', 'PENDING_MERCHANT'))`,
   expenses: sql`(select count(*)::int from expenses where status = 'DRAFT')`,
+  remittances: sql`(select count(*)::int from cod_remittances
+                     where status in ('SUBMITTED', 'DISPUTED'))`,
   lowStock: sql`(select count(*)::int
                    from inventory_levels l
                    join inventory_items i on i.id = l.item_id
@@ -69,6 +72,7 @@ export class WorkloadService {
       amendments: 0,
       support: 0,
       expenses: 0,
+      remittances: 0,
       lowStock: 0,
       addressCorrections: 0,
     };

@@ -1,5 +1,5 @@
 import { Inject, Module } from "@nestjs/common";
-import type { OnApplicationShutdown } from "@nestjs/common";
+import type { OnApplicationShutdown, Provider, Type } from "@nestjs/common";
 import { drizzle } from "drizzle-orm/postgres-js";
 import { Redis } from "ioredis";
 import { LoggerModule, PinoLogger } from "nestjs-pino";
@@ -17,8 +17,12 @@ import {
   RELAY_LOGGER,
   ValkeyStreamEventPublisher,
 } from "./modules/platform/index.js";
-import type { ConsumerLogger, RelayLogger } from "./modules/platform/index.js";
-import { PickupScanEventHandler, ShipmentModule } from "./modules/shipment/index.js";
+import type { ConsumerLogger, EventHandler, RelayLogger } from "./modules/platform/index.js";
+import {
+  CodStatusEventHandler,
+  PickupScanEventHandler,
+  ShipmentModule,
+} from "./modules/shipment/index.js";
 import { AppConfigModule } from "./shared/config/config.module.js";
 import { AppConfigService } from "./shared/config/index.js";
 import { DatabaseModule } from "./shared/database/database.module.js";
@@ -48,12 +52,7 @@ const RELAY_POSTGRES_CLIENT = Symbol("RELAY_POSTGRES_CLIENT");
  * block would abort every idle poll. `maxRetriesPerRequest: null` is ioredis's
  * blocking-safe setting.
  */
-const NOTIFICATION_STREAM_CLIENT = Symbol("NOTIFICATION_STREAM_CLIENT");
-const LEDGER_STREAM_CLIENT = Symbol("LEDGER_STREAM_CLIENT");
-const PICKUP_SCAN_STREAM_CLIENT = Symbol("PICKUP_SCAN_STREAM_CLIENT");
-const NOTIFICATION_CONSUMER = Symbol("NOTIFICATION_CONSUMER");
-const LEDGER_CONSUMER = Symbol("LEDGER_CONSUMER");
-const PICKUP_SCAN_CONSUMER = Symbol("PICKUP_SCAN_CONSUMER");
+const STREAM_CLIENTS = Symbol("STREAM_CLIENTS");
 
 /** A Valkey connection tuned for blocking stream reads (see the symbols above). */
 function makeStreamClient(config: AppConfigService, logger: PinoLogger, component: string): Redis {
@@ -81,6 +80,59 @@ function taggedLogger(logger: PinoLogger, component: string): ConsumerLogger {
   };
 }
 
+/** The wiring of one consumer group: its own connection and its own read loop. */
+function streamConsumer(
+  name: string,
+  handler: Type<EventHandler>,
+): { readonly client: symbol; readonly providers: Provider[] } {
+  const client = Symbol(`${name}-stream-client`);
+  return {
+    client,
+    providers: [
+      {
+        provide: client,
+        inject: [AppConfigService, PinoLogger],
+        useFactory: (config: AppConfigService, logger: PinoLogger): Redis =>
+          makeStreamClient(config, logger, `${name}-consumer`),
+      },
+      {
+        provide: Symbol(`${name}-consumer`),
+        inject: [client, DatabaseService, handler, AppConfigService, PinoLogger],
+        useFactory: (
+          valkey: Redis,
+          database: DatabaseService,
+          eventHandler: EventHandler,
+          config: AppConfigService,
+          logger: PinoLogger,
+        ): EventStreamConsumer =>
+          new EventStreamConsumer(
+            valkey,
+            database,
+            eventHandler,
+            taggedLogger(logger, `event-consumer:${name}`),
+            config,
+          ),
+      },
+    ],
+  };
+}
+
+/**
+ * Every consumer group this process runs. Adding one here is not enough on its
+ * own: add its handler to `REPLAY_HANDLERS` in app.module.ts too, or a dead
+ * letter of its events cannot be replayed.
+ */
+const CONSUMERS = [
+  // Shipment events → recipient SMS.
+  streamConsumer("notification", NotificationEventHandler),
+  // cod.collected → double-entry postings.
+  streamConsumer("ledger", LedgerEventHandler),
+  // A scanned parcel → driver custody on the shipment.
+  streamConsumer("pickup-scan", PickupScanEventHandler),
+  // Cash counted, paid out or given back → the parcel's COD status.
+  streamConsumer("cod-status", CodStatusEventHandler),
+];
+
 /**
  * The core-worker composition root (docs/01-mvp-scope.md §2 — same image,
  * queue-consumer entrypoint).
@@ -90,11 +142,9 @@ function taggedLogger(logger: PinoLogger, component: string): ConsumerLogger {
  * Consumers write tenant-scoped tables as dp_app (via the global DatabaseModule),
  * setting tenant context per event, so RLS holds on the async path too.
  *
- * At MVP three consumer groups run here: `notification` (customer SMS), `ledger`
- * (the double-entry COD postings), and `pickup-scan` (a scanned parcel becomes
- * driver custody on the shipment). Each is an independent group with its own
- * Valkey position and its own connection, so a slow or failing consumer never
- * blocks the others — or the relay.
+ * Each entry of {@link CONSUMERS} is an independent group with its own Valkey
+ * position and its own connection, so a slow or failing consumer never blocks the
+ * others — or the relay.
  */
 @Module({
   imports: [
@@ -159,117 +209,24 @@ function taggedLogger(logger: PinoLogger, component: string): ConsumerLogger {
     },
     OutboxRelayService,
 
-    // ── Event-stream consumers ────────────────────────────────────────────────
-    // One dedicated blocking connection + one EventStreamConsumer per group.
+    ...CONSUMERS.flatMap((consumer) => consumer.providers),
     {
-      provide: NOTIFICATION_STREAM_CLIENT,
-      inject: [AppConfigService, PinoLogger],
-      useFactory: (config: AppConfigService, logger: PinoLogger): Redis =>
-        makeStreamClient(config, logger, "notification-consumer"),
-    },
-    {
-      provide: LEDGER_STREAM_CLIENT,
-      inject: [AppConfigService, PinoLogger],
-      useFactory: (config: AppConfigService, logger: PinoLogger): Redis =>
-        makeStreamClient(config, logger, "ledger-consumer"),
-    },
-    {
-      provide: PICKUP_SCAN_STREAM_CLIENT,
-      inject: [AppConfigService, PinoLogger],
-      useFactory: (config: AppConfigService, logger: PinoLogger): Redis =>
-        makeStreamClient(config, logger, "pickup-scan-consumer"),
-    },
-    {
-      // The notification consumer: shipment events → customer SMS.
-      provide: NOTIFICATION_CONSUMER,
-      inject: [
-        NOTIFICATION_STREAM_CLIENT,
-        DatabaseService,
-        NotificationEventHandler,
-        AppConfigService,
-        PinoLogger,
-      ],
-      useFactory: (
-        valkey: Redis,
-        database: DatabaseService,
-        handler: NotificationEventHandler,
-        config: AppConfigService,
-        logger: PinoLogger,
-      ): EventStreamConsumer =>
-        new EventStreamConsumer(
-          valkey,
-          database,
-          handler,
-          taggedLogger(logger, "event-consumer:notification"),
-          config,
-        ),
-    },
-    {
-      // The ledger consumer: cod.collected → double-entry postings (finance).
-      provide: LEDGER_CONSUMER,
-      inject: [
-        LEDGER_STREAM_CLIENT,
-        DatabaseService,
-        LedgerEventHandler,
-        AppConfigService,
-        PinoLogger,
-      ],
-      useFactory: (
-        valkey: Redis,
-        database: DatabaseService,
-        handler: LedgerEventHandler,
-        config: AppConfigService,
-        logger: PinoLogger,
-      ): EventStreamConsumer =>
-        new EventStreamConsumer(
-          valkey,
-          database,
-          handler,
-          taggedLogger(logger, "event-consumer:ledger"),
-          config,
-        ),
-    },
-    {
-      // The pickup-scan consumer: a scanned parcel → driver custody on the shipment.
-      provide: PICKUP_SCAN_CONSUMER,
-      inject: [
-        PICKUP_SCAN_STREAM_CLIENT,
-        DatabaseService,
-        PickupScanEventHandler,
-        AppConfigService,
-        PinoLogger,
-      ],
-      useFactory: (
-        valkey: Redis,
-        database: DatabaseService,
-        handler: PickupScanEventHandler,
-        config: AppConfigService,
-        logger: PinoLogger,
-      ): EventStreamConsumer =>
-        new EventStreamConsumer(
-          valkey,
-          database,
-          handler,
-          taggedLogger(logger, "event-consumer:pickup-scan"),
-          config,
-        ),
+      provide: STREAM_CLIENTS,
+      inject: CONSUMERS.map((consumer) => consumer.client),
+      useFactory: (...clients: Redis[]): readonly Redis[] => clients,
     },
   ],
 })
 export class WorkerModule implements OnApplicationShutdown {
   constructor(
     @Inject(RELAY_POSTGRES_CLIENT) private readonly relayClient: Sql,
-    @Inject(NOTIFICATION_STREAM_CLIENT) private readonly notificationStream: Redis,
-    @Inject(LEDGER_STREAM_CLIENT) private readonly ledgerStream: Redis,
-    @Inject(PICKUP_SCAN_STREAM_CLIENT) private readonly pickupScanStream: Redis,
+    @Inject(STREAM_CLIENTS) private readonly streams: readonly Redis[],
   ) {}
 
   async onApplicationShutdown(): Promise<void> {
     // Consumers have already stopped their loops (onModuleDestroy) by now, so the
     // connections are idle. Close the relay pool and every consumer connection.
     await this.relayClient.end({ timeout: 5 });
-    await this.notificationStream.quit();
-    await this.ledgerStream.quit();
-    await this.pickupScanStream.quit();
+    await Promise.all(this.streams.map((stream) => stream.quit()));
   }
 }

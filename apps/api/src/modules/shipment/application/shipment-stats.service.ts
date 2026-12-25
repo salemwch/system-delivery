@@ -1,10 +1,12 @@
 import { Injectable } from "@nestjs/common";
-import { eq, sql, and, gte, lt } from "drizzle-orm";
+import { and, eq, inArray, sql } from "drizzle-orm";
 
-import { DatabaseService } from "../../../shared/database/index.js";
+import { DatabaseService, localToday, onLocalDays } from "../../../shared/database/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
 import { roundTo } from "../../../shared/math/index.js";
+import { TenantService } from "../../platform/index.js";
 import { shipments, shipmentEvents } from "../domain/schema.js";
+import { COD_COLLECTED_STATUSES, COD_OWED_STATUSES } from "../domain/shipment-status.js";
 
 interface StatusCount {
   readonly status: string;
@@ -19,8 +21,14 @@ export interface DashboardStats {
   readonly todayFailed: number;
   readonly deliveryRate: number;
   readonly avgAttemptsPerDelivery: number;
+  /** Everything collected at the door and kept: owed plus settled. */
   readonly codCollectedMinor: string;
+  /** On parcels not delivered yet. */
   readonly codPendingMinor: string;
+  /** Collected, and not yet paid to the merchant. */
+  readonly codOwedMinor: string;
+  /** Paid to the merchant. */
+  readonly codSettledMinor: string;
   readonly currency: string;
   /**
    * ISO 4217 minor-unit exponent, read from the `currencies` table.
@@ -64,15 +72,23 @@ export class ShipmentStatsService {
   constructor(
     private readonly database: DatabaseService,
     private readonly currencies: CurrencyService,
+    private readonly tenants: TenantService,
   ) {}
 
-  async dashboard(currency: string): Promise<DashboardStats> {
+  /** The currency asked for, or the one this courier works in. */
+  private async currencyOr(currency: string | undefined): Promise<string> {
+    return currency ?? (await this.tenants.profile()).defaultCurrency;
+  }
+
+  async dashboard(requested?: string): Promise<DashboardStats> {
+    const { timezone, defaultCurrency } = await this.tenants.profile();
+    const currency = requested ?? defaultCurrency;
     // Resolved before the transaction opens: the exponent is process-cached
     // reference data, and holding a transaction open across it would be waste.
     const currencyExponent = await this.currencies.exponentOf(currency);
     return this.database.withTenant(async (tx) => {
-      const todayStart = todayUtc();
-      const tomorrowStart = tomorrowUtc();
+      const today = localToday(timezone);
+      const day = { from: today, to: today };
 
       const statusRows = await tx
         .select({
@@ -89,43 +105,34 @@ export class ShipmentStatsService {
         byStatus.push({ status: row.status, count: row.count });
       }
 
-      const todayRows = await tx
+      const createdRows = await tx
+        .select({ count: sql<number>`count(*)::int` })
+        .from(shipments)
+        .where(onLocalDays(shipments.createdAt, day, timezone));
+      const todayCreated = createdRows[0]?.count ?? 0;
+
+      // ⚠️ Joined to `shipments` even though every column is on the event: the
+      // event table is tenant-wide, and only the parcel's own policy narrows a
+      // merchant (I24) or a commercial (I25) to their own. Without the join a
+      // merchant's dashboard counted the whole courier's deliveries.
+      const outcomeRows = await tx
         .select({
-          status: shipments.status,
+          eventType: shipmentEvents.eventType,
           count: sql<number>`count(*)::int`,
         })
-        .from(shipments)
-        .where(and(gte(shipments.createdAt, todayStart), lt(shipments.createdAt, tomorrowStart)))
-        .groupBy(shipments.status);
-
-      let todayCreated = 0;
-      for (const r of todayRows) {
-        todayCreated += r.count;
-      }
-
-      const todayDeliveredRows = await tx
-        .select({ count: sql<number>`count(*)::int` })
         .from(shipmentEvents)
+        .innerJoin(shipments, eq(shipments.id, shipmentEvents.shipmentId))
         .where(
           and(
-            eq(shipmentEvents.eventType, "delivered"),
-            gte(shipmentEvents.occurredAt, todayStart),
-            lt(shipmentEvents.occurredAt, tomorrowStart),
+            inArray(shipmentEvents.eventType, ["delivered", "delivery_failed"]),
+            onLocalDays(shipmentEvents.occurredAt, day, timezone),
           ),
-        );
-      const todayDelivered = todayDeliveredRows[0]?.count ?? 0;
-
-      const todayFailedRows = await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(shipmentEvents)
-        .where(
-          and(
-            eq(shipmentEvents.eventType, "delivery_failed"),
-            gte(shipmentEvents.occurredAt, todayStart),
-            lt(shipmentEvents.occurredAt, tomorrowStart),
-          ),
-        );
-      const todayFailed = todayFailedRows[0]?.count ?? 0;
+        )
+        .groupBy(shipmentEvents.eventType);
+      const outcome = (type: string): number =>
+        outcomeRows.find((row) => row.eventType === type)?.count ?? 0;
+      const todayDelivered = outcome("delivered");
+      const todayFailed = outcome("delivery_failed");
 
       const deliveredTotal = byStatus.find((s) => s.status === "DELIVERED")?.count ?? 0;
       const terminalCount =
@@ -149,12 +156,11 @@ export class ShipmentStatsService {
         .where(eq(shipments.currency, currency))
         .groupBy(shipments.codStatus);
 
-      let codCollected = "0";
-      let codPending = "0";
-      for (const r of codRows) {
-        if (r.codStatus === "COLLECTED") codCollected = r.total;
-        if (r.codStatus === "PENDING") codPending = r.total;
-      }
+      const cod = (statuses: readonly string[]): string =>
+        codRows
+          .filter((row) => statuses.includes(row.codStatus))
+          .reduce((sum, row) => sum + BigInt(row.total), 0n)
+          .toString();
 
       return {
         totalShipments: total,
@@ -164,15 +170,18 @@ export class ShipmentStatsService {
         todayFailed,
         deliveryRate: roundTo(deliveryRate, 4),
         avgAttemptsPerDelivery,
-        codCollectedMinor: codCollected,
-        codPendingMinor: codPending,
+        codCollectedMinor: cod(COD_COLLECTED_STATUSES),
+        codPendingMinor: cod(["PENDING"]),
+        codOwedMinor: cod(COD_OWED_STATUSES),
+        codSettledMinor: cod(["SETTLED"]),
         currency,
         currencyExponent,
       };
     });
   }
 
-  async merchantStats(merchantId: string, currency: string): Promise<MerchantStats> {
+  async merchantStats(merchantId: string, requested?: string): Promise<MerchantStats> {
+    const currency = await this.currencyOr(requested);
     const currencyExponent = await this.currencies.exponentOf(currency);
     return this.database.withTenant(async (tx) => {
       const statusRows = await tx
@@ -226,38 +235,26 @@ export class ShipmentStatsService {
     });
   }
 
-  async driverStats(driverId: string, currency: string): Promise<DriverStats> {
+  async driverStats(driverId: string, requested?: string): Promise<DriverStats> {
+    const currency = await this.currencyOr(requested);
     const currencyExponent = await this.currencies.exponentOf(currency);
     return this.database.withTenant(async (tx) => {
-      const deliveredRows = await tx
-        .select({ count: sql<number>`count(distinct shipment_id)::int` })
+      // Joined to `shipments` for its row policies: see `dashboard`.
+      const countRows = await tx
+        .select({
+          delivered: sql<number>`(count(distinct ${shipmentEvents.shipmentId})
+            filter (where ${shipmentEvents.eventType} = 'delivered'))::int`,
+          failed: sql<number>`(count(distinct ${shipmentEvents.shipmentId})
+            filter (where ${shipmentEvents.eventType} = 'delivery_failed'))::int`,
+          attempted: sql<number>`(count(*)
+            filter (where ${shipmentEvents.eventType} = 'delivery_attempted'))::int`,
+        })
         .from(shipmentEvents)
-        .where(
-          and(eq(shipmentEvents.driverId, driverId), eq(shipmentEvents.eventType, "delivered")),
-        );
-      const totalDeliveries = deliveredRows[0]?.count ?? 0;
-
-      const failedRows = await tx
-        .select({ count: sql<number>`count(distinct shipment_id)::int` })
-        .from(shipmentEvents)
-        .where(
-          and(
-            eq(shipmentEvents.driverId, driverId),
-            eq(shipmentEvents.eventType, "delivery_failed"),
-          ),
-        );
-      const totalFailures = failedRows[0]?.count ?? 0;
-
-      const attemptRows = await tx
-        .select({ count: sql<number>`count(*)::int` })
-        .from(shipmentEvents)
-        .where(
-          and(
-            eq(shipmentEvents.driverId, driverId),
-            eq(shipmentEvents.eventType, "delivery_attempted"),
-          ),
-        );
-      const totalAttempts = attemptRows[0]?.count ?? 0;
+        .innerJoin(shipments, eq(shipments.id, shipmentEvents.shipmentId))
+        .where(eq(shipmentEvents.driverId, driverId));
+      const totalDeliveries = countRows[0]?.delivered ?? 0;
+      const totalFailures = countRows[0]?.failed ?? 0;
+      const totalAttempts = countRows[0]?.attempted ?? 0;
 
       const totalOutcomes = totalDeliveries + totalFailures;
       const deliveryRate = totalOutcomes > 0 ? totalDeliveries / totalOutcomes : 0;
@@ -333,14 +330,4 @@ export class ShipmentStatsService {
       };
     });
   }
-}
-
-function todayUtc(): Date {
-  const now = new Date();
-  return new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()));
-}
-
-function tomorrowUtc(): Date {
-  const today = todayUtc();
-  return new Date(today.getTime() + 86_400_000);
 }

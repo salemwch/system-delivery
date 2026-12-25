@@ -31,8 +31,13 @@ export const submitRemittanceSchema = z.strictObject({
   hubId: z.uuid(),
   declaredAmountMinor: amountMinor,
   currency: currencyCode,
-  /** The collections this remittance covers — informational; expected is ledger-derived. */
+  /**
+   * What the phone believes it is handing over. Kept for comparison only: the
+   * parcels a handover covers are the ones recorded with this driver, and the
+   * expected amount comes from the ledger.
+   */
   shipmentIds: z.array(z.uuid()).max(1000).optional(),
+  /** Required when declaring more than expected (domain §3.13 rule 5). */
   notes: z.string().trim().min(1).max(2000).optional(),
   idempotencyKey: z.uuid().optional(),
 });
@@ -49,11 +54,56 @@ export type ConfirmRemittanceDto = z.infer<typeof confirmRemittanceSchema>;
 /** Hub operator: flags a submitted remittance for investigation instead of confirming. */
 export const disputeRemittanceSchema = z.strictObject({
   reason: z.string().trim().min(1).max(2000),
+  /** What the counter has in hand, when it was counted. Provisional until resolved. */
+  countedAmountMinor: amountMinor.optional(),
 });
 export type DisputeRemittanceDto = z.infer<typeof disputeRemittanceSchema>;
 
-/** An ISO date (YYYY-MM-DD), used for a settlement window. */
-const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u, "must be an ISO date (YYYY-MM-DD)");
+/** Finance closes a disputed handover with the amount that was really there. */
+export const resolveRemittanceSchema = z.strictObject({
+  countedAmountMinor: amountMinor,
+  resolution: z.string().trim().min(1).max(2000),
+});
+
+/** A real calendar day, YYYY-MM-DD: "2026-02-30" is refused here, not by Postgres. */
+const isoDate = z.iso.date("must be an ISO date (YYYY-MM-DD)");
+
+const pageQuery = {
+  limit: z.coerce.number().int().min(1).max(200).optional(),
+  cursor: z.uuid().optional(),
+};
+
+/** `OPEN` is the hub's queue: everything not yet posted to the ledger. */
+export const listRemittancesSchema = z.strictObject({
+  ...pageQuery,
+  status: z.enum(["OPEN", "SUBMITTED", "CONFIRMED", "DISPUTED", "RESOLVED"]).optional(),
+  driverId: z.uuid().optional(),
+  hubId: z.uuid().optional(),
+  /** Submitted on these days, in the courier's own timezone. */
+  from: isoDate.optional(),
+  to: isoDate.optional(),
+});
+
+/** The currency defaults to the tenant's own (domain §3.13 rule 7). */
+export const currencyQuerySchema = z.strictObject({ currency: currencyCode.optional() });
+
+export const reconciliationQuerySchema = z.strictObject({
+  /** Defaults to today, in the courier's own timezone. */
+  date: isoDate.optional(),
+  currency: currencyCode.optional(),
+});
+
+/**
+ * Closes a difference no handover will: a shortage the courier forgives, or a
+ * surplus nobody can explain. Never a way to move collected cash.
+ */
+export const adjustDriverCashSchema = z.strictObject({
+  direction: z.enum(["SHORTAGE", "SURPLUS"]),
+  amountMinor: amountMinor.refine((value) => value > 0n, "must be greater than zero"),
+  currency: currencyCode.optional(),
+  reason: z.string().trim().min(1).max(2000),
+  idempotencyKey: z.uuid(),
+});
 
 /** Finance drafts a merchant settlement for a period. Gross is computed, not given. */
 export const createSettlementSchema = z
@@ -69,6 +119,19 @@ export const createSettlementSchema = z
     path: ["periodTo"],
   });
 export type CreateSettlementDto = z.infer<typeof createSettlementSchema>;
+
+export const listSettlementsSchema = z.strictObject({
+  ...pageQuery,
+  status: z.enum(["DRAFT", "APPROVED", "PAID", "DISPUTED", "CANCELLED"]).optional(),
+  merchantId: z.uuid().optional(),
+});
+
+export const listEligibleSchema = z.strictObject({
+  ...pageQuery,
+  currency: currencyCode.optional(),
+});
+
+export const listSettlementShipmentsSchema = z.strictObject(pageQuery);
 
 /** Finance records a settlement as paid (the ledger posts here, not on approval). */
 export const markSettlementPaidSchema = z.strictObject({
@@ -150,6 +213,8 @@ export const updateBillingSettingsSchema = z
     taxIdentifier: z.string().trim().min(1).max(50).nullable().optional(),
     legalAddress: z.string().trim().min(1).max(500).nullable().optional(),
     paymentTermsDays: z.number().int().min(0).max(365).optional(),
+    /** How long a driver may hold collected cash before it is overdue. */
+    remittanceSlaHours: z.number().int().min(1).max(720).optional(),
   })
   .refine((value) => Object.keys(value).length > 0, {
     message: "at least one field must be provided",

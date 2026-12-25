@@ -27,6 +27,13 @@ export type AccountType = (typeof ACCOUNT_TYPES)[number];
 export const OWNER_TYPES = ["DRIVER", "HUB", "MERCHANT", "TENANT"] as const;
 export type OwnerType = (typeof OWNER_TYPES)[number];
 
+/** Identifies the account a posting line touches; resolved to a row by owner. */
+export interface AccountRef {
+  readonly ownerType: OwnerType;
+  readonly ownerId: string;
+  readonly accountType: AccountType;
+}
+
 export const DIRECTIONS = ["DEBIT", "CREDIT"] as const;
 export type Direction = (typeof DIRECTIONS)[number];
 

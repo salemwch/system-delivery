@@ -355,7 +355,7 @@ export class ShipmentController {
   @RequirePermissions("shipment:read")
   async dashboard(@Query() query: unknown): Promise<DashboardStats> {
     const { currency } = statsQuerySchema.parse(query);
-    return this.stats.dashboard(currency ?? "TND");
+    return this.stats.dashboard(currency);
   }
 
   @Get("lookup/:trackingNumber")
@@ -389,7 +389,7 @@ export class ShipmentController {
     @Query() query: unknown,
   ): Promise<MerchantStats> {
     const { currency } = statsQuerySchema.parse(query);
-    return this.stats.merchantStats(merchantId, currency ?? "TND");
+    return this.stats.merchantStats(merchantId, currency);
   }
 
   @Get("driver/:driverId/stats")
@@ -399,7 +399,7 @@ export class ShipmentController {
     @Query() query: unknown,
   ): Promise<DriverStats> {
     const { currency } = statsQuerySchema.parse(query);
-    return this.stats.driverStats(driverId, currency ?? "TND");
+    return this.stats.driverStats(driverId, currency);
   }
 
   @Post("bulk")

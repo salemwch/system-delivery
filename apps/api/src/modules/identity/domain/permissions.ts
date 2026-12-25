@@ -145,6 +145,9 @@ export const PERMISSIONS = [
   "ledger:read",
   "ledger:adjust",
   "settlement:read",
+  // Preparing or cancelling a payment to a merchant. Separate from reading one,
+  // which merchants do for their own.
+  "settlement:draft",
   "settlement:approve",
   "settlement:mark_paid",
   /** Draft an invoice. Drafting is not issuing — a draft has no legal weight. */
@@ -383,6 +386,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     "ledger:read",
     "ledger:adjust",
     "settlement:read",
+    "settlement:draft",
     "settlement:approve",
     "settlement:mark_paid",
     "invoice:read",

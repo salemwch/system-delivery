@@ -9,11 +9,8 @@
  */
 export { FinanceModule } from "./finance.module.js";
 export { LedgerService } from "./application/ledger.service.js";
-export type {
-  AccountRef,
-  PostingLine,
-  PostTransactionInput,
-} from "./application/ledger.service.js";
+export type { PostingLine, PostTransactionInput } from "./application/ledger.service.js";
+export { CodCollectionService } from "./application/cod-collection.service.js";
 export { LedgerEventHandler } from "./application/ledger-event.handler.js";
 export { RemittanceService } from "./application/remittance.service.js";
 export type { RemittanceContext } from "./application/remittance.service.js";
@@ -44,15 +41,14 @@ export type {
 } from "./domain/expense-dtos.js";
 export type { InvoiceView, InvoicePage } from "./application/invoice.service.js";
 export { ReconciliationService } from "./application/reconciliation.service.js";
-export type {
-  CashInField,
-  DriverCashHolding,
-  DailyReconciliation,
-} from "./application/reconciliation.service.js";
+export type { CashInField, DailyReconciliation } from "./application/reconciliation.service.js";
+export { DriverCashService } from "./application/driver-cash.service.js";
 export {
   submitRemittanceSchema,
   confirmRemittanceSchema,
   disputeRemittanceSchema,
+  resolveRemittanceSchema,
+  listRemittancesSchema,
   createSettlementSchema,
   markSettlementPaidSchema,
   createInvoiceSchema,
@@ -86,6 +82,7 @@ export {
   asNormalBalance,
 } from "./domain/ledger.js";
 export type {
+  AccountRef,
   AccountType,
   OwnerType,
   Direction,
@@ -96,6 +93,7 @@ export type {
 export {
   ledgerAccounts,
   ledgerEntries,
+  codCollections,
   codRemittances,
   settlements,
   settlementShipments,
@@ -109,6 +107,7 @@ export type {
   NewLedgerAccount,
   LedgerEntry,
   NewLedgerEntry,
+  CodCollection,
   CodRemittance,
   NewCodRemittance,
   Settlement,

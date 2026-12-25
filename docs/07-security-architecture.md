@@ -152,12 +152,15 @@ Permissions are `resource:action` verbs. Roles are bundles. MVP has a **fixed** 
 | `cod:remit_receive` | ✅ | ❌ | ✅ | ✅ | ❌ |
 | `ledger:read` | ✅ | ❌ | ➖ own hub | ✅ | own |
 | `ledger:adjust` | ✅ audited | ❌ | ❌ | ✅ audited | ❌ |
-| `settlement:approve` | ✅ | ❌ | ❌ | ✅ | ❌ |
+| `settlement:draft` | ✅ | ❌ | ❌ | ✅ | ❌ |
+| `settlement:approve` `:mark_paid` | ✅ | ❌ | ❌ | ✅ | ❌ |
 | `user:manage` `:role_assign` | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `feature:manage` | ✅ | ❌ | ❌ | ❌ | ❌ |
 | `pii:export` | ✅ audited | ❌ | ❌ | ➖ audited | ❌ |
 
 ✅ granted · ➖ limited/audited · ❌ denied
+
+`settlement:read` is also held by `MERCHANT` (their own, once approved) and `COMMERCIAL` (their portfolio). Handovers, ledger accounts and ledger entries are closed to both, by permission and by row-level security (0054). `cod:remit_receive` is limited to the caller's hubs when they have a hub scope, and never covers their own cash.
 
 **Two deliberate decisions worth defending:**
 

@@ -83,8 +83,11 @@ export const AUDIT_ACTIONS = [
   "ledger.adjusted",
   "remittance.confirmed_with_variance",
   "remittance.disputed",
+  "remittance.resolved",
   "settlement.approved",
   "settlement.marked_paid",
+  // Frees its parcels for another settlement: who undid an approved payment.
+  "settlement.cancelled",
   "cod.amount_changed",
   // Approving a dépense moves real money out of a cash box or a bank account and
   // posts a ledger transaction. A rejection produces nothing anywhere else, so

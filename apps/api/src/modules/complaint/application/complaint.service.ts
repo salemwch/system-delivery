@@ -2,7 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { and, desc, eq, isNotNull, lt, lte, sql } from "drizzle-orm";
 
 import { AuditService, OutboxService } from "../../platform/index.js";
-import { LedgerService } from "../../finance/index.js";
+import { CodCollectionService } from "../../finance/index.js";
 import { ShipmentService } from "../../shipment/index.js";
 import {
   DatabaseService,
@@ -90,7 +90,7 @@ export class ComplaintService {
     private readonly database: DatabaseService,
     private readonly outbox: OutboxService,
     private readonly audit: AuditService,
-    private readonly ledger: LedgerService,
+    private readonly collections: CodCollectionService,
     private readonly shipments: ShipmentService,
   ) {}
 
@@ -424,14 +424,9 @@ export class ComplaintService {
   /**
    * Posts the reversing transaction for a COD dispute.
    *
-   * ⚠️ Reads the ORIGINAL COD_COLLECTED entries and mirrors them with the
-   * directions swapped, rather than recomputing from the shipment's COD amount.
-   * The amount actually collected may differ from the amount ordered — a partial
-   * collection, a later adjustment — and reversing a figure that was never
-   * posted leaves the ledger unbalanced against reality.
-   *
-   * Idempotent by `reversal_transaction_id`: a second attempt is refused rather
-   * than posting the money back twice.
+   * What is reversed, and out of whose cash box, is finance's to decide: see
+   * `CodCollectionService.reverse`. It also refuses a second reversal of the same
+   * parcel, which a second complaint about it could otherwise ask for.
    */
   private async reverseCod(
     tx: TenantTransaction,
@@ -457,41 +452,10 @@ export class ComplaintService {
       );
     }
 
-    const original = await this.ledger.entriesFor(tx, {
-      shipmentId: complaint.shipmentId,
-      entryType: "COD_COLLECTED",
-    });
-
-    if (original.length === 0) {
-      throw new BusinessRuleError(
-        "COMPLAINT_NO_COD_TO_REVERSE",
-        "No COD was collected for this shipment, so there is nothing to reverse.",
-      );
-    }
-
-    const tenantId = TenantContext.requireTenantId();
-    const currency = original[0]?.currency;
-    if (currency === undefined) {
-      throw new BusinessRuleError(
-        "COMPLAINT_NO_COD_TO_REVERSE",
-        "Original entries have no currency.",
-      );
-    }
-
-    return this.ledger.postTransaction(tx, {
-      tenantId,
-      entryType: "REVERSAL",
-      currency,
+    return this.collections.reverse(tx, {
       shipmentId: complaint.shipmentId,
       description: `COD reversed — complaint ${complaint.code}`,
-      ...(actor.userId === undefined ? {} : { createdByUserId: actor.userId }),
-      // Every original line, mirrored. Balanced by construction: the original
-      // was balanced, and swapping every direction preserves that.
-      lines: original.map((entry) => ({
-        account: entry.account,
-        direction: entry.direction === "DEBIT" ? ("CREDIT" as const) : ("DEBIT" as const),
-        amountMinor: entry.amountMinor,
-      })),
+      ...(actor.userId === undefined ? {} : { actorUserId: actor.userId }),
     });
   }
 

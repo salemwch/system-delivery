@@ -8,6 +8,7 @@ import { AddressService } from "../src/modules/directory/application/address.ser
 import { MerchantService } from "../src/modules/directory/application/merchant.service.js";
 import { RecipientService } from "../src/modules/directory/application/recipient.service.js";
 import { ManualGeocodingProvider } from "../src/modules/directory/infrastructure/manual-geocoding.provider.js";
+import { CodCollectionService } from "../src/modules/finance/application/cod-collection.service.js";
 import { LedgerService } from "../src/modules/finance/application/ledger.service.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
@@ -41,6 +42,7 @@ describe("complaints", () => {
   let shipments: ShipmentService;
   let merchants: MerchantService;
   let ledger: LedgerService;
+  let collections: CodCollectionService;
   let createdTenants: string[] = [];
 
   const STAFF = randomUUID();
@@ -122,39 +124,26 @@ describe("complaints", () => {
     return created.id;
   }
 
-  /** Posts the COD_COLLECTED transaction a delivery would produce. */
+  /** Records the collection a delivery would produce, and its ledger posting. */
   async function collectCod(
     tenantId: string,
     shipmentId: string,
     merchantId: string,
     amountMinor: bigint,
   ): Promise<void> {
-    const driverId = randomUUID();
-    await db.withTenant(async (tx) => {
-      await ledger.postTransaction(tx, {
-        tenantId,
-        entryType: "COD_COLLECTED",
-        currency: "TND",
-        shipmentId,
-        description: "COD collected on delivery",
-        lines: [
-          {
-            account: { ownerType: "DRIVER", ownerId: driverId, accountType: "DRIVER_CASH" },
-            direction: "DEBIT",
-            amountMinor,
-          },
-          {
-            account: {
-              ownerType: "MERCHANT",
-              ownerId: merchantId,
-              accountType: "MERCHANT_PAYABLE",
-            },
-            direction: "CREDIT",
-            amountMinor,
-          },
-        ],
-      });
-    }, asTenantId(tenantId));
+    await db.withTenant(
+      (tx) =>
+        collections.record(tx, {
+          tenantId,
+          shipmentId,
+          driverId: randomUUID(),
+          merchantId,
+          amountMinor,
+          currency: "TND",
+          collectedAt: new Date(),
+        }),
+      asTenantId(tenantId),
+    );
   }
 
   async function raise(
@@ -199,7 +188,8 @@ describe("complaints", () => {
       new AuditService(db),
     );
     ledger = new LedgerService(db);
-    complaints = new ComplaintService(db, outbox, audit, ledger, shipments);
+    collections = new CodCollectionService(ledger);
+    complaints = new ComplaintService(db, outbox, audit, collections, shipments);
   }, 240_000);
 
   afterEach(async () => {

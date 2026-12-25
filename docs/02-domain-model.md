@@ -647,29 +647,33 @@ OPEN → SEALED → IN_TRANSIT → RECEIVED → RECONCILED
 | `driverId` / `hubId` | UUID | |
 | `receivedByUserId` | UUID | Hub operator who counted it |
 | `status` | enum | `DRAFT` · `SUBMITTED` · `CONFIRMED` · `DISPUTED` · `RESOLVED` |
-| **`expectedAmountMinor`** | bigint | Sum of `CODCollected` not yet remitted. **System-computed** |
+| **`expectedAmountMinor`** | bigint | The driver's cash balance, less what is already in an open handover. **System-computed** |
 | **`declaredAmountMinor`** | bigint | What the driver says they are handing over |
 | **`countedAmountMinor?`** | bigint | What the hub operator actually counted |
 | **`varianceMinor`** | bigint | `counted − expected`. Signed |
 | `currency` | string(3) | |
-| `shipmentIds` | UUID[] | Which collections this covers |
+| `shipmentIds` | UUID[] | What the phone listed. Kept as sent, never used: what a handover covers is `CodCollection.remittanceId` |
 | `varianceReason?` | string | Mandatory when variance ≠ 0 |
 | `submittedAt?` / `confirmedAt?` | timestamptz | |
-| `notes?` | string | |
+| `notes?` | string | The driver's reason when handing over more than expected (rule 5) |
+| `resolution?` / `resolvedAt?` / `resolvedByUserId?` | string / timestamptz / UUID | How finance closed a dispute. Mandatory on `RESOLVED` |
 
 **Relationships.** Belongs to `Tenant`, `Driver`, `Hub`. References many `Shipment`. **Produces `LedgerEntry` records.**
 
 **Business rules**
 
 1. **Three separate amounts are recorded — expected, declared, counted.** Collapsing them into one destroys the ability to distinguish a driver's mistake from a hub's miscount from theft. This is the entire point of the entity.
-2. `expectedAmountMinor` is computed by the system from unremitted `CODCollected` events. It is never entered by a human.
+2. `expectedAmountMinor` is computed by the system from the ledger. It is never entered by a human, and the same cash is never expected in two open handovers. Collections the ledger consumer has not reached yet are recorded first, in the same transaction.
 3. **`varianceReason` is mandatory when `varianceMinor != 0`.** Unexplained variance cannot be confirmed.
 4. **Confirmation writes the ledger entries atomically** with the status change: credit driver cash, debit hub cash.
 5. **A driver cannot remit more than they hold.** `declaredAmountMinor > expectedAmountMinor` is permitted only with an explicit over-remittance reason (it happens — a driver may repay a prior shortfall).
 6. Remittances are **never deleted**. A wrong remittance is corrected by a reversing adjustment.
 7. All amounts share one currency — the tenant's. Mixed-currency remittance is out of scope until V3.
 8. `DISPUTED` freezes the driver's ability to take new COD shipments until resolved.
-9. **A driver remits only their own cash.** When the caller is a driver, `driverId` must be the driver record behind their own login (I26); a colleague's id, or a DRIVER login with no driver record, is refused without saying whether the other driver exists or what they hold. A remittance submitted in another driver's name would move that driver's cash balance and disclose their expected amount in the response.
+9. **Resolving a dispute posts like a confirmation.** Finance states the amount that was really there and why; the ledger moves by that amount.
+10. **Nobody counts their own cash.** Confirming, disputing, resolving or adjusting is refused to the login of the driver concerned, whatever other role it holds. A hub operator limited to certain hubs sees and counts only those hubs' handovers.
+11. **A shortfall is the driver's debt, never the merchant's loss.** Every parcel of a counted handover becomes payable in full, even when the count is short. The difference stays on the driver until repaid, or is written off by finance (`ledger.adjusted`) — and only up to what no parcel explains, so a write-off can never make a parcel's cash disappear.
+12. **A driver remits only their own cash.** When the caller is a driver, `driverId` must be the driver record behind their own login (I26); a colleague's id, or a DRIVER login with no driver record, is refused without saying whether the other driver exists or what they hold. A remittance submitted in another driver's name would move that driver's cash balance and disclose their expected amount in the response.
 
 **Lifecycle**
 
@@ -677,6 +681,22 @@ OPEN → SEALED → IN_TRANSIT → RECEIVED → RECONCILED
 DRAFT → SUBMITTED → CONFIRMED
                  ↘ DISPUTED → RESOLVED
 ```
+
+#### 3.13.1 CodCollection — which parcels the cash belongs to
+
+One row per parcel whose COD was collected, written in the same transaction as its ledger posting. The ledger says how much is where; this says **which parcels** that money is.
+
+| State | Recorded as |
+|---|---|
+| With the driver | no `remittanceId` |
+| Handed over, waiting to be counted | `remittanceId` |
+| At the hub: the merchant can be paid | `remittedAt` |
+| In a settlement | `settlementId` |
+| Handed back to the recipient (a COD dispute) | `reversedAt`; if it had been paid out, `recoverySettlementId` names the settlement that took it back |
+
+1. **One row per parcel** (unique). A redelivered event, or the consumer and a handover reaching a parcel together, record the cash once.
+2. **It is never a balance.** Every amount the business acts on still comes from the ledger.
+3. **A refund takes the cash from whoever holds it now**: the driver before a handover, the hub after the count. While a handover is waiting to be counted it is refused (`409 COD_HANDOVER_IN_PROGRESS`).
 
 ---
 
@@ -775,9 +795,9 @@ DRAFT → SUBMITTED → CONFIRMED
 | `code` | string | Unique per tenant |
 | `status` | enum | `DRAFT` · `APPROVED` · `PAID` · `DISPUTED` · `CANCELLED` |
 | `periodFrom` / `periodTo` | date | Settlement window |
-| `grossCodAmountMinor` | bigint | Total COD collected in period |
+| `grossCodAmountMinor` | bigint | COD collected in the period, counted at a hub, and in no other settlement |
 | `deliveryFeesMinor` | bigint | Courier's charges |
-| `adjustmentsMinor` | bigint | Signed |
+| `adjustmentsMinor` | bigint | Signed. Negative when cash already paid out was given back to a recipient |
 | **`netPayableMinor`** | bigint | `gross − fees + adjustments` |
 | `currency` | string(3) | |
 | `shipmentCount` | int | |
@@ -790,13 +810,16 @@ DRAFT → SUBMITTED → CONFIRMED
 
 **Business rules**
 
-1. **Only `REMITTED` COD is settleable.** Cash still in a driver's pocket has not been collected by the company and cannot be paid out.
+1. **Only `REMITTED` COD is settleable.** Cash still in a driver's pocket has not been collected by the company and cannot be paid out. Decided from `CodCollection.remittedAt`, and a database constraint.
 2. A shipment appears in **at most one** settlement. Enforced by a unique index on the settlement-line join.
 3. `netPayableMinor` is computed, never entered.
 4. **`APPROVED` requires a user with the `FINANCE` or `OWNER` role, and it must not be the user who created the draft** — separation of duties.
 5. Ledger entries post on `PAID`, not on `APPROVED`.
-6. **Negative `netPayableMinor` is valid** (fees exceed COD) and becomes a receivable, not a payment.
+6. **Negative `netPayableMinor` is valid** (fees exceed COD) and becomes a receivable, not a payment. **Not supported at MVP**: fees above the COD are refused and invoiced instead.
 7. Settlements are never deleted; `CANCELLED` before payment, reversed by adjustment after.
+8. **A settlement is paid only while its figures are true.** If a parcel in it is refunded after the draft, approval and payment are refused (`409 SETTLEMENT_STALE`): cancel and draft again.
+9. **A refund after payment comes off the next settlement**, whole parcels at a time and never below zero.
+10. **A merchant sees a settlement once it is approved.** A draft is not yet a promise to pay.
 
 **Lifecycle**
 
@@ -1128,11 +1151,14 @@ stateDiagram-v2
     COLLECTED --> REMITTED: handed to hub
     REMITTED --> SETTLED: merchant paid
     PENDING --> CANCELLED: shipment returned or cancelled
+    COLLECTED --> CANCELLED: refunded (COD dispute)
+    REMITTED --> CANCELLED: refunded (COD dispute)
+    SETTLED --> CANCELLED: refunded (COD dispute)
     SETTLED --> [*]
     CANCELLED --> [*]
 ```
 
-Each transition writes a ledger transaction. `codStatus` is a **projection of the ledger**, exactly as `shipment.status` is a projection of events — it is never the source of truth.
+Each transition writes a ledger transaction. `codStatus` is a **projection of the ledger**, exactly as `shipment.status` is a projection of events — it is never the source of truth. The shipment context advances it from `cod.cash_remitted`, `settlement.paid` and `complaint.resolved`.
 
 **⚠️ `CANCELLED`, not `NOT_APPLICABLE`, is the return/cancellation terminus — a correction to this diagram made during implementation (migration 0027).** As first drawn, `PENDING → NOT_APPLICABLE` contradicted invariant 6 above: that invariant ties `NOT_APPLICABLE` to a **zero amount**, and a returned parcel's `codAmountMinor` does not change, so the transition could not be made without violating the check constraint. Zeroing the amount instead is worse than the bug — it erases what the parcel was worth, which is the one number a merchant dispute is argued over months later. The two values now mean different things and are not interchangeable: `NOT_APPLICABLE` means there never was a COD; `CANCELLED` means there was one and it will never be collected.
 

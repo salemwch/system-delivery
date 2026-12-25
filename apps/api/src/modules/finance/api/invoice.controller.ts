@@ -99,6 +99,7 @@ interface BillingSettingsResponse {
   readonly vatRateBp: number;
   readonly stampDutyMinor: string;
   readonly paymentTermsDays: number;
+  readonly remittanceSlaHours: number;
   readonly legalName: string | null;
   readonly taxIdentifier: string | null;
   readonly legalAddress: string | null;
@@ -325,6 +326,7 @@ function toSettingsResponse(settings: BillingSettingsSource): BillingSettingsRes
     vatRateBp: settings.vatRateBp,
     stampDutyMinor: settings.stampDutyMinor.toString(),
     paymentTermsDays: settings.paymentTermsDays,
+    remittanceSlaHours: settings.remittanceSlaHours,
     legalName: settings.legalName,
     taxIdentifier: settings.taxIdentifier,
     legalAddress: settings.legalAddress,

@@ -39,6 +39,13 @@ export { AUDIT_ACTIONS, isAuditAction } from "./domain/audit-actions.js";
 export { updateTenantProfileSchema } from "./domain/tenant-dtos.js";
 export type { UpdateTenantProfileInput } from "./domain/tenant-dtos.js";
 export type { AuditAction } from "./domain/audit-actions.js";
+export {
+  payloadBigint,
+  payloadDate,
+  payloadString,
+  payloadUuid,
+  payloadUuids,
+} from "./domain/event-payload.js";
 
 export {
   OutboxRelayService,

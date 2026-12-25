@@ -16,8 +16,8 @@ import { ComplaintService } from "./application/complaint.service.js";
  *
  * Both are DOWNWARD or same-layer-sanctioned reads; the complaint module writes
  * nothing in either. It is the only module besides the finance consumers that
- * causes a ledger transaction, and it does so through `LedgerService`, the single
- * sanctioned writer.
+ * causes a ledger transaction, and it does so through `CodCollectionService`, so
+ * the parcel's collection and the ledger change together.
  */
 @Module({
   imports: [PlatformModule, ShipmentModule, FinanceModule],

@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
 
+import { payloadString } from "../../platform/index.js";
 import type { ConsumedEvent, EventHandler, NotificationChannel } from "../../platform/index.js";
 import { toLocale } from "../domain/templates.js";
 import type { Locale } from "../domain/templates.js";
@@ -165,7 +166,7 @@ export class NotificationEventHandler implements EventHandler {
       return null;
     }
 
-    const recipient = strOf(event.payload[route.recipientField]);
+    const recipient = payloadString(event.payload[route.recipientField]);
     if (recipient === null) {
       // No phone on file, or a driver whose app has never registered a device
       // token. Nothing to send, and nothing broken.
@@ -189,12 +190,8 @@ export class NotificationEventHandler implements EventHandler {
       recipient,
       // The recipient's own language, falling back to French. A Tunisian customer
       // who reads Arabic must not get French because the event omitted a locale.
-      locale: toLocale(strOf(event.payload["recipientLocale"]) ?? undefined),
+      locale: toLocale(payloadString(event.payload["recipientLocale"]) ?? undefined),
       params,
     };
   }
-}
-
-function strOf(value: unknown): string | null {
-  return typeof value === "string" && value.length > 0 ? value : null;
 }

@@ -7,6 +7,7 @@ import type { TenantTransaction } from "../../../shared/database/index.js";
 import { BusinessRuleError, NotFoundError } from "../../../shared/errors/index.js";
 import { parseWithZod } from "../../../shared/http/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
+import { FALLBACK_SETTINGS } from "../domain/billing-defaults.js";
 import { renderInvoiceDocument, toInvoiceLocale } from "../domain/invoice-document.js";
 import {
   NUMBER_PREFIX,
@@ -36,23 +37,6 @@ export interface InvoicePage {
 
 const DEFAULT_PAGE_SIZE = 50;
 const MAX_PAGE_SIZE = 200;
-
-/**
- * Defaults for a tenant that has never opened the billing settings.
- *
- * Carries the same SHAPE as a stored row, nulls included. A narrower object
- * would force every consumer to branch on whether the row exists — and the
- * document renderer, the response mapper and the party snapshot would each
- * invent their own way of doing it.
- */
-const FALLBACK_SETTINGS = {
-  vatRateBp: 1900,
-  stampDutyMinor: 1000n,
-  paymentTermsDays: 30,
-  legalName: null,
-  taxIdentifier: null,
-  legalAddress: null,
-} as const;
 
 /**
  * Factures and avoirs.
@@ -536,6 +520,10 @@ export class InvoiceService {
         resourceId: tenantId,
         changes: {
           vatRateBp: { from: before.vatRateBp, to: settings.vatRateBp },
+          remittanceSlaHours: {
+            from: before.remittanceSlaHours,
+            to: settings.remittanceSlaHours,
+          },
           stampDutyMinor: {
             from: before.stampDutyMinor.toString(),
             to: settings.stampDutyMinor.toString(),

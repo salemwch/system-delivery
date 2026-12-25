@@ -660,10 +660,10 @@ shipmentIds[], occurredAt
 ```
 DEBIT  hub_cash      countedAmountMinor
 CREDIT driver_cash   countedAmountMinor
-(if varianceMinor != 0, an additional balanced adjustment transaction)
+(a shortfall stays on driver_cash: it is the driver's debt until repaid or written off)
 ```
 
-**Notes.** **All three amounts travel together.** Expected, declared, and counted distinguish a driver's arithmetic error from a hub miscount from theft — collapsing them into one number destroys the platform's most important financial control.
+**Notes.** Emitted when a handover is confirmed **and** when a disputed one is resolved. `shipmentIds` are the parcels the system recorded for this driver, not a list the phone sent. **All three amounts travel together.** Expected, declared, and counted distinguish a driver's arithmetic error from a hub miscount from theft — collapsing them into one number destroys the platform's most important financial control.
 
 ---
 
@@ -703,8 +703,9 @@ shipmentCount, paymentMethod, paymentReference, paidAt
 
 **Ledger effect (on `paid`)**
 ```
-DEBIT  merchant_payable   netPayableMinor
-CREDIT bank               netPayableMinor
+DEBIT  merchant_payable    netPayableMinor + deliveryFeesMinor
+CREDIT bank                netPayableMinor
+CREDIT platform_revenue    deliveryFeesMinor
 ```
 
 **Notes.** Ledger entries post on **`paid`**, not `approved`. Approval is an intent; payment is the fact.
@@ -901,7 +902,7 @@ Commands are **intents that may be rejected**. Each is validated by its aggregat
 | P13 | `driver.shift_ended` | **Disable telemetry ingest**; expect remittance if COD held | Telemetry, Finance | Privacy control |
 | P14 | `driver.went_offline` | Alert dispatcher if active route has remaining stops | Dispatch | Debounced |
 | P15 | `route.completed` | If driver holds cash → prompt remittance | Finance | |
-| P16 | `cod.cash_remitted` | Mark covered shipments settlement-eligible | Finance | |
+| P16 | `cod.cash_remitted` | Mark covered shipments settlement-eligible | Finance | Same transaction as the count. The shipment context moves `codStatus` from the event |
 | P17 | `cod.variance_detected` | Create fraud review item; notify owner | Fraud | **Never auto-suspends** |
 | P18 | `manifest.discrepancy_raised` | Create exception; notify both hub managers | Dispatch | |
 | P19 | `settlement.paid` | Post ledger transaction; notify merchant | Ledger, Notifications | |

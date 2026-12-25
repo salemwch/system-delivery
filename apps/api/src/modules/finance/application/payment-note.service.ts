@@ -62,7 +62,8 @@ export class PaymentNoteService {
       return { settlement: row, merchantName: name };
     });
 
-    if (settlement.status === "DRAFT") {
+    // A cancelled one will never be paid, so nobody should sign for it.
+    if (settlement.status === "DRAFT" || settlement.status === "CANCELLED") {
       throw new NotFoundError("Settlement receipt");
     }
 

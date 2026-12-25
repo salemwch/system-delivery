@@ -20,6 +20,7 @@ const QUEUE_PERMISSION: Readonly<Record<WorkloadQueue, Permission>> = {
   amendments: "shipment:read",
   support: "support:read",
   expenses: "expense:read",
+  remittances: "cod:remit_receive",
   lowStock: "inventory:read",
   addressCorrections: "address:review",
 };
