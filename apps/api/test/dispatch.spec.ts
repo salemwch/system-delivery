@@ -2,10 +2,10 @@ import { randomBytes, randomUUID } from "node:crypto";
 
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
-import { RouteService } from "../src/modules/dispatch/application/route.service.js";
+import type { RouteStopService } from "../src/modules/dispatch/application/route-stop.service.js";
+import type { RouteService } from "../src/modules/dispatch/application/route.service.js";
 import { AssignmentService } from "../src/modules/dispatch/application/assignment.service.js";
 import type { DispatchContext } from "../src/modules/dispatch/application/route.service.js";
-import { HeuristicOptimizationProvider } from "../src/modules/dispatch/application/optimization.provider.js";
 import { ShipmentService } from "../src/modules/shipment/application/shipment.service.js";
 import { ShipmentEventService } from "../src/modules/shipment/application/shipment-event.service.js";
 import { MerchantService } from "../src/modules/directory/application/merchant.service.js";
@@ -17,7 +17,6 @@ import { DriverService } from "../src/modules/fleet/application/driver.service.j
 import { ShiftService } from "../src/modules/fleet/application/shift.service.js";
 import type { ShiftContext } from "../src/modules/fleet/application/shift.service.js";
 import { HubService } from "../src/modules/network/application/hub.service.js";
-import { FeatureService } from "../src/modules/platform/application/feature.service.js";
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
@@ -29,9 +28,11 @@ import {
   createTenant,
   createTestDatabase,
   deleteTenants,
+  enableFeatures,
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { dispatchServices } from "./dispatch.harness.js";
 
 /**
  * Dispatch module: routes, stops, the deterministic sequencer, publish/assign,
@@ -47,6 +48,7 @@ describe("dispatch", () => {
   let database: TestDatabase;
   let db: DatabaseService;
   let routesSvc: RouteService;
+  let stopsSvc: RouteStopService;
   let assignmentSvc: AssignmentService;
   let shipments: ShipmentService;
   let vehicles: VehicleService;
@@ -66,14 +68,8 @@ describe("dispatch", () => {
     return id;
   }
 
-  async function enableOptimization(tenantId: string): Promise<void> {
-    await withTenantContext(
-      database.migrator,
-      tenantId,
-      (tx) =>
-        tx`insert into tenant_features (tenant_id, feature_key, enabled, source)
-           values (${tenantId}, 'ROUTE_OPTIMIZATION_ENABLED', true, 'PLAN')`,
-    );
+  function enableOptimization(tenantId: string): Promise<void> {
+    return enableFeatures(database.migrator, tenantId, ["ROUTE_OPTIMIZATION_ENABLED"]);
   }
 
   async function outboxEventTypes(tenantId: string): Promise<string[]> {
@@ -183,7 +179,6 @@ describe("dispatch", () => {
     database = await createTestDatabase();
     db = new DatabaseService(database.app);
     const outbox = new OutboxService();
-    const features = new FeatureService(db, new AuditService(db));
     const addresses = new AddressService(db, new ManualGeocodingProvider());
     const merchants = new MerchantService(
       db,
@@ -209,18 +204,9 @@ describe("dispatch", () => {
       operatingConfig,
       new AuditService(db),
     );
-    const optimizer = new HeuristicOptimizationProvider();
-    routesSvc = new RouteService(
-      db,
-      outbox,
-      features,
-      optimizer,
-      shipments,
-      vehicles,
-      drivers,
-      hubs,
-      addresses,
-    );
+    const dispatch = dispatchServices(db, { shipments, vehicles, drivers, hubs, addresses });
+    routesSvc = dispatch.routes;
+    stopsSvc = dispatch.stops;
     assignmentSvc = new AssignmentService(shipments, drivers, hubs, addresses);
   }, 240_000);
 
@@ -473,8 +459,7 @@ describe("dispatch", () => {
       });
 
       for (const stopId of stopIds) {
-        await asTenant(tenantId, () => routesSvc.arriveAtStop(stopId));
-        await asTenant(tenantId, () => routesSvc.resolveStop(stopId, "COMPLETED"));
+        await asTenant(tenantId, () => stopsSvc.skip(routeId, stopId, { reason: "Rue barrée" }));
       }
       const completed = await asTenant(tenantId, () => routesSvc.complete(routeId));
       expect(completed.status).toBe("COMPLETED");
@@ -514,8 +499,8 @@ describe("dispatch", () => {
         throw new Error("expected a stop");
       }
       await expect(
-        asTenant(tenantId, () => routesSvc.resolveStop(stopId, "SKIPPED")),
-      ).rejects.toMatchObject({ code: "STOP_REASON_REQUIRED" });
+        asTenant(tenantId, () => stopsSvc.skip(routeId, stopId, { reason: "  " })),
+      ).rejects.toMatchObject({ code: "VALIDATION_FAILED" });
     });
   });
 

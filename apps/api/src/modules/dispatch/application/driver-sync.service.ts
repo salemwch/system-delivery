@@ -1,4 +1,5 @@
 import { Injectable } from "@nestjs/common";
+import { sql } from "drizzle-orm";
 import { PinoLogger } from "nestjs-pino";
 
 import { AddressCorrectionService } from "../../directory/index.js";
@@ -7,7 +8,7 @@ import { DEFAULT_FEATURES, FEATURE_KEYS, FeatureService } from "../../platform/i
 import type { FeatureKey } from "../../platform/index.js";
 import { ShipmentService } from "../../shipment/index.js";
 import type { CommandContext } from "../../shipment/index.js";
-import { NO_DRIVER, TenantContext } from "../../../shared/database/index.js";
+import { DatabaseService, NO_DRIVER, TenantContext } from "../../../shared/database/index.js";
 import { DomainError, ForbiddenError, NotFoundError } from "../../../shared/errors/index.js";
 import { parseWithZod, requestFingerprint } from "../../../shared/http/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
@@ -16,6 +17,8 @@ import type { ManifestResponse } from "./manifest-response.js";
 import { driverSyncSchema, syncItemSchema } from "../domain/sync-dtos.js";
 import type { SyncItem, SyncItemType } from "../domain/sync-dtos.js";
 import type { Route } from "../domain/schema.js";
+import { DispatchExceptionService } from "./exception.service.js";
+import { RouteStopService } from "./route-stop.service.js";
 import { RouteService } from "./route.service.js";
 
 /** What the app must do with an item the server did not accept (docs/08 §8.1). */
@@ -98,6 +101,9 @@ export class DriverSyncService {
     private readonly shipments: ShipmentService,
     private readonly corrections: AddressCorrectionService,
     private readonly routes: RouteService,
+    private readonly stops: RouteStopService,
+    private readonly exceptions: DispatchExceptionService,
+    private readonly database: DatabaseService,
     private readonly features: FeatureService,
     private readonly currencies: CurrencyService,
     private readonly logger: PinoLogger,
@@ -120,7 +126,11 @@ export class DriverSyncService {
     const held = new Set<string>();
     const results: SyncItemResult[] = [];
     for (const raw of dto.pendingEvents) {
-      results.push(await this.apply(raw, caller, ctx, held));
+      const result = await this.apply(raw, caller, ctx, held);
+      results.push(result);
+      if (result.status === "REJECTED" && result.action === "ESCALATE_TO_DISPATCHER") {
+        await this.escalate(raw, result, state.driverId);
+      }
     }
 
     const accepted = results.filter((r) => r.status === "ACCEPTED").length;
@@ -149,6 +159,45 @@ export class DriverSyncService {
       features,
       serverTime: new Date(),
     };
+  }
+
+  /**
+   * Puts a refused record in front of a dispatcher (docs/03 P21, never dropped).
+   *
+   * ⚠️ THE GAP THIS CLOSES. The phone was told ESCALATE_TO_DISPATCHER and showed
+   * the driver a warning; the dispatcher was told nothing. A parcel handed over
+   * for cash and then refused here was known only to the driver holding the cash.
+   *
+   * Codes and references, no payload: the record holds a name and a signature,
+   * and the phone keeps it until the parcel's own page shows what happened.
+   */
+  private async escalate(
+    raw: unknown,
+    result: Extract<SyncItemResult, { status: "REJECTED" }>,
+    driverId: string,
+  ): Promise<void> {
+    const item = syncItemSchema.safeParse(raw);
+    const shipmentId = item.success ? (item.data.shipmentId ?? null) : null;
+    await this.database.withTenant(async (tx) => {
+      // The parcel may be a colleague's by now, or never have existed: named only
+      // when this driver still sees it.
+      const known =
+        shipmentId === null
+          ? []
+          : await tx.execute(sql`select 1 from shipments where id = ${shipmentId}`);
+      await this.exceptions.record(tx, {
+        kind: "OFFLINE_ITEM_REFUSED",
+        dedupeKey: `sync:${result.idempotencyKey ?? requestFingerprint({ raw })}`,
+        occurredAt: happenedAt(item.success ? item.data.payload["occurredAt"] : undefined),
+        shipmentId: known.length > 0 ? shipmentId : null,
+        driverId,
+        detail: {
+          type: result.type,
+          code: result.code,
+          cashTaken: item.success && item.data.payload["codCollected"] === true,
+        },
+      });
+    });
   }
 
   private async apply(
@@ -223,9 +272,9 @@ export class DriverSyncService {
         : item.type === "FAILED"
           ? await this.shipments.recordFailedAttempt(id, command, ctx)
           : await this.shipments.completeReturn(id, command, ctx);
-    // A parcel outcome may finish its stop (RouteService.settleStopsForShipment);
+    // A parcel outcome may finish its stop (RouteStopService.settleForShipment);
     // idempotent, so a replayed item settles nothing twice.
-    await this.routes.settleStopsForShipment(shipment.id);
+    await this.stops.settleForShipment(shipment.id);
     return { replayed: this.shipments.isReplay(shipment), resultingStatus: shipment.status };
   }
 
@@ -319,6 +368,7 @@ export class DriverSyncService {
       const manifest = await toManifestResponse(
         await this.routes.getManifest(route.id),
         this.currencies,
+        { showCod: true }, // it is the driver who collects it
       );
       const version = requestFingerprint({ manifest });
       activeRoutes.push({ routeId: route.id, status: route.status, version });
@@ -328,6 +378,13 @@ export class DriverSyncService {
     }
     return { activeRoutes, routeUpdates };
   }
+}
+
+/** When the phone says it happened; now, when it does not say or cannot be right. */
+function happenedAt(value: unknown): Date {
+  const now = new Date();
+  const at = typeof value === "string" ? new Date(value) : now;
+  return Number.isNaN(at.getTime()) || at > now ? now : at;
 }
 
 /** The id the item schema guarantees for its type (superRefine); narrowed, not assumed. */

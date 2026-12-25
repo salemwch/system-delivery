@@ -249,10 +249,12 @@ describe("return lifecycle", () => {
       // DM4's recommendation: a new leg preserves plan-vs-actual per attempt.
       // Reusing the failed leg would overwrite the timings the failure report is
       // built from.
-      expect(legs).toHaveLength(2);
-      expect(legs[0]?.leg_type).toBe("LAST_MILE");
-      expect(legs[1]?.leg_type).toBe("RETURN");
-      expect(legs[1]?.leg_number).toBe(2);
+      expect(legs.map((leg) => [leg.leg_number, leg.leg_type, leg.status])).toEqual([
+        [1, "LAST_MILE", "FAILED"],
+        // Planned when the attempt failed, and called off by the return.
+        [2, "LAST_MILE", "CANCELLED"],
+        [3, "RETURN", "PLANNED"],
+      ]);
     });
 
     it("does not stack a second RETURN leg when re-initiated", async () => {

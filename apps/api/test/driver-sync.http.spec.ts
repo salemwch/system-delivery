@@ -20,7 +20,8 @@ import { RouteController } from "../src/modules/dispatch/api/route.controller.js
 import { AssignmentService } from "../src/modules/dispatch/application/assignment.service.js";
 import { DistributionNoteService } from "../src/modules/dispatch/application/distribution-note.service.js";
 import { DriverSyncService } from "../src/modules/dispatch/application/driver-sync.service.js";
-import { HeuristicOptimizationProvider } from "../src/modules/dispatch/application/optimization.provider.js";
+import { DispatchExceptionService } from "../src/modules/dispatch/application/exception.service.js";
+import { RouteStopService } from "../src/modules/dispatch/application/route-stop.service.js";
 import { RouteService } from "../src/modules/dispatch/application/route.service.js";
 import { DriverService } from "../src/modules/fleet/application/driver.service.js";
 import { VehicleService } from "../src/modules/fleet/application/vehicle.service.js";
@@ -66,6 +67,7 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { dispatchServices } from "./dispatch.harness.js";
 
 /**
  * The driver app's offline sync over HTTP (docs/05 §5, docs/08 §8.1): real
@@ -277,17 +279,8 @@ describe("driver sync over HTTP", () => {
     const hubs = new HubService(db, outbox, addresses);
     vehicles = new VehicleService(db, outbox, hubs);
     const drivers = new DriverService(db, outbox, hubs, new FieldCipher(randomBytes(32)));
-    routes = new RouteService(
-      db,
-      outbox,
-      features,
-      new HeuristicOptimizationProvider(),
-      shipments,
-      vehicles,
-      drivers,
-      hubs,
-      addresses,
-    );
+    const dispatch = dispatchServices(db, { shipments, vehicles, drivers, hubs, addresses });
+    routes = dispatch.routes;
     const logger = { info: () => undefined, warn: () => undefined, error: () => undefined };
     const unused = (token: InjectionToken): Provider => ({ provide: token, useValue: {} });
 
@@ -309,6 +302,8 @@ describe("driver sync over HTTP", () => {
         CurrencyService,
         { provide: ShipmentService, useValue: shipments },
         { provide: RouteService, useValue: routes },
+        { provide: RouteStopService, useValue: dispatch.stops },
+        { provide: DispatchExceptionService, useValue: dispatch.exceptions },
         { provide: FeatureService, useValue: features },
         {
           provide: AddressCorrectionService,

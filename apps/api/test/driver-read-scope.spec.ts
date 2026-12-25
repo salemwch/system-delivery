@@ -5,8 +5,7 @@ import { sql } from "drizzle-orm";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { DistributionNoteService } from "../src/modules/dispatch/application/distribution-note.service.js";
-import { HeuristicOptimizationProvider } from "../src/modules/dispatch/application/optimization.provider.js";
-import { RouteService } from "../src/modules/dispatch/application/route.service.js";
+import type { RouteService } from "../src/modules/dispatch/application/route.service.js";
 import { AddressCorrectionService } from "../src/modules/directory/application/address-correction.service.js";
 import { AddressService } from "../src/modules/directory/application/address.service.js";
 import { MerchantService } from "../src/modules/directory/application/merchant.service.js";
@@ -17,7 +16,6 @@ import { VehicleService } from "../src/modules/fleet/application/vehicle.service
 import { HubService } from "../src/modules/network/application/hub.service.js";
 import { PickupService } from "../src/modules/pickup/application/pickup.service.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
-import { FeatureService } from "../src/modules/platform/application/feature.service.js";
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
 import { TenantService } from "../src/modules/platform/application/tenant.service.js";
@@ -37,6 +35,7 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { DriverLogin, TestDatabase } from "./database.harness.js";
+import { dispatchServices } from "./dispatch.harness.js";
 
 /**
  * Driver read scope (invariant I28, migration 0045).
@@ -196,17 +195,8 @@ describe("driver read scope (I28)", () => {
     const hubs = new HubService(db, outbox, addresses);
     vehicles = new VehicleService(db, outbox, hubs);
     const drivers = new DriverService(db, outbox, hubs, new FieldCipher(randomBytes(32)));
-    routes = new RouteService(
-      db,
-      outbox,
-      new FeatureService(db, new AuditService(db)),
-      new HeuristicOptimizationProvider(),
-      shipments,
-      vehicles,
-      drivers,
-      hubs,
-      addresses,
-    );
+    const dispatch = dispatchServices(db, { shipments, vehicles, drivers, hubs, addresses });
+    routes = dispatch.routes;
     notes = new DistributionNoteService(
       routes,
       shipments,
@@ -441,9 +431,9 @@ describe("driver read scope (I28)", () => {
         NotFoundError,
       );
       // The printable bon de distribution lists every recipient on the route.
-      await expect(asDriver(tenantId, b, () => notes.render(routeId))).rejects.toBeInstanceOf(
-        NotFoundError,
-      );
+      await expect(
+        asDriver(tenantId, b, () => notes.render(routeId, { showCod: true })),
+      ).rejects.toBeInstanceOf(NotFoundError);
       // The stop rows themselves, read directly: the database refuses too.
       const stops = await asDriver(tenantId, b, () =>
         db.withTenant((tx) =>

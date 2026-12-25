@@ -23,6 +23,7 @@ import {
   createTenant,
   createTestDatabase,
   deleteTenants,
+  enableFeatures,
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
@@ -87,14 +88,8 @@ describe("notification", () => {
     return id;
   }
 
-  async function enableSms(tenantId: string): Promise<void> {
-    await withTenantContext(
-      database.migrator,
-      tenantId,
-      (tx) =>
-        tx`insert into tenant_features (tenant_id, feature_key, enabled, source)
-           values (${tenantId}, 'SMS_ENABLED', true, 'PLAN')`,
-    );
+  function enableSms(tenantId: string): Promise<void> {
+    return enableFeatures(database.migrator, tenantId, ["SMS_ENABLED"]);
   }
 
   async function notificationLogRows(

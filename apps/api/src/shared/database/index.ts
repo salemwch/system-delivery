@@ -6,6 +6,7 @@
 export { DatabaseService } from "./database.service.js";
 export { isUniqueViolation, isForeignKeyViolation, isCheckViolation } from "./pg-errors.js";
 export { generateUuidV7 } from "./uuid-v7.js";
+export { containsPattern } from "./contains.js";
 export { localToday, onLocalDays } from "./local-days.js";
 export { POSTGRES_CLIENT } from "./database.tokens.js";
 export { TenantContext, asTenantId, NO_DRIVER, NO_TENANT } from "./tenant-context.js";

@@ -1,11 +1,15 @@
-import type { CurrencyService } from "../../../shared/money/index.js";
+import type { Permission } from "../../identity/index.js";
+import { toMoney } from "../../../shared/money/index.js";
+import type { CurrencyService, MoneyResponse } from "../../../shared/money/index.js";
 import type { ManifestView } from "./route.service.js";
 
-/** Money on the wire (docs/05 §1.3): minor units as a decimal STRING, with its exponent. */
-interface MoneyResponse {
-  readonly amountMinor: string;
-  readonly currency: string;
-  readonly currencyExponent: number;
+/**
+ * Who may see what a parcel collects: the roles that read cash, and the driver
+ * who has to ask for it. A dispatcher does not (01-mvp-scope §3): the amount is
+ * left out of the answer, not hidden by the screen.
+ */
+export function mayReadCod(permissions: ReadonlySet<Permission>): boolean {
+  return permissions.has("cod:read_amount") || permissions.has("cod:collect");
 }
 
 export interface ManifestResponse {
@@ -20,7 +24,7 @@ export interface ManifestResponse {
     readonly stopsTotal: number;
     readonly stopsCompleted: number;
     /** One entry per currency: amounts in different currencies are never summed. */
-    readonly codExpected: readonly MoneyResponse[];
+    readonly codExpected?: readonly MoneyResponse[];
   };
   readonly stops: readonly {
     readonly id: string;
@@ -30,6 +34,9 @@ export interface ManifestResponse {
     readonly latitude: number | null;
     readonly longitude: number | null;
     readonly plannedArrivalAt: string | null;
+    readonly actualArrivalAt: string | null;
+    readonly actualDepartureAt: string | null;
+    readonly failureReason: string | null;
     readonly addressId: string | null;
     readonly address: {
       readonly line1: string | null;
@@ -43,7 +50,7 @@ export interface ManifestResponse {
       readonly recipientPhone: string;
       readonly parcelCount: number;
       readonly status: string;
-      readonly cod: MoneyResponse;
+      readonly cod?: MoneyResponse;
     }[];
   }[];
 }
@@ -63,6 +70,7 @@ export interface ManifestResponse {
 export async function toManifestResponse(
   view: ManifestView,
   currencies: CurrencyService,
+  options: { readonly showCod: boolean },
 ): Promise<ManifestResponse> {
   const codes = new Set(view.stops.flatMap((stop) => stop.shipments.map((s) => s.currency)));
   const exponents = new Map<string, number>();
@@ -74,7 +82,7 @@ export async function toManifestResponse(
     if (currencyExponent === undefined) {
       throw new Error(`No exponent resolved for ${currency}`);
     }
-    return { amountMinor: amountMinor.toString(), currency, currencyExponent };
+    return toMoney(amountMinor, currency, currencyExponent);
   };
 
   // Per currency, and per shipment once: a parcel served by two stops (a
@@ -103,9 +111,13 @@ export async function toManifestResponse(
     summary: {
       stopsTotal: view.summary.stopsTotal,
       stopsCompleted: view.summary.stopsCompleted,
-      codExpected: [...totals.entries()]
-        .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
-        .map(([currency, amount]) => money(amount, currency)),
+      ...(options.showCod
+        ? {
+            codExpected: [...totals.entries()]
+              .sort(([a], [b]) => (a < b ? -1 : a > b ? 1 : 0))
+              .map(([currency, amount]) => money(amount, currency)),
+          }
+        : {}),
     },
     stops: view.stops.map((stop) => ({
       id: stop.id,
@@ -115,6 +127,9 @@ export async function toManifestResponse(
       latitude: stop.latitude,
       longitude: stop.longitude,
       plannedArrivalAt: stop.plannedArrivalAt?.toISOString() ?? null,
+      actualArrivalAt: stop.actualArrivalAt?.toISOString() ?? null,
+      actualDepartureAt: stop.actualDepartureAt?.toISOString() ?? null,
+      failureReason: stop.failureReason,
       addressId: stop.addressId,
       address: stop.address,
       shipments: stop.shipments.map((s) => ({
@@ -124,7 +139,7 @@ export async function toManifestResponse(
         recipientPhone: s.recipientPhone,
         parcelCount: s.parcelCount,
         status: s.status,
-        cod: money(s.codAmountMinor, s.currency),
+        ...(options.showCod ? { cod: money(s.codAmountMinor, s.currency) } : {}),
       })),
     })),
   };

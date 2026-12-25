@@ -480,6 +480,10 @@ stopsCompleted, stopsFailed, stopsSkipped,
 codCollectedMinor, plannedVsActualDurationDeltaS, occurredAt
 ```
 
+#### 🟧 `route.cancelled`
+
+Added 2026-12-25. Producer: Dispatch. Payload: `routeId, driverId, reason, occurredAt`. Every unfinished leg is back in the planning queue when it is published.
+
 ---
 
 #### 🟧 `stop.arrived` / `stop.completed`
@@ -888,13 +892,13 @@ Commands are **intents that may be rejected**. Each is validated by its aggregat
 | # | Whenever | Then | Owner context | Notes |
 |---|---|---|---|---|
 | P1 | `shipment.created` | Generate tracking token; geocode address | Shipment | Low geocode confidence → dispatcher review, **blocks auto-dispatch** |
-| P2 | `shipment.assigned` | Push notification to driver | Notifications | |
+| P2 | `route.published` | One push to the driver for the whole route, not one per parcel | Notifications | |
 | P3 | `shipment.out_for_delivery` | SMS customer with tracking link | Notifications | Highest-value customer message |
 | P4 | `shipment.arrived_at_stop` | SMS "arriving now" | Notifications | Rate-limited: max 1 per shipment |
 | P5 | `shipment.delivered` | Post COD ledger transaction | Ledger | Same-transaction where COD present |
 | P6 | `shipment.delivered` | SMS customer + merchant confirmation | Notifications | |
 | P7 | `shipment.delivered` | Mark settlement-eligible **once remitted** | Finance | Not eligible while cash is with the driver |
-| P8 | `shipment.delivered` | Evaluate POD distance rule | Fraud | >150 m → `fraud.flag_raised` |
+| P8 | `shipment.delivered` | Evaluate POD distance rule | Dispatch | >150 m from a trusted pin → exception `POD_FAR_FROM_ADDRESS`. No fraud context at MVP |
 | P9 | `delivery.failed` | If attempts remain → schedule re-attempt; else → `ReturnInitiated` | Dispatch | **The core exception policy** |
 | P10 | `delivery.failed` | SMS customer with reason + reschedule option | Notifications | |
 | P11 | `delivery.failed` with `reasonCode = CUSTOMER_UNAVAILABLE` | Check GPS trace within 200 m | Fraud | Highest-value fraud rule |
@@ -904,10 +908,14 @@ Commands are **intents that may be rejected**. Each is validated by its aggregat
 | P15 | `route.completed` | If driver holds cash → prompt remittance | Finance | |
 | P16 | `cod.cash_remitted` | Mark covered shipments settlement-eligible | Finance | Same transaction as the count. The shipment context moves `codStatus` from the event |
 | P17 | `cod.variance_detected` | Create fraud review item; notify owner | Fraud | **Never auto-suspends** |
-| P18 | `manifest.discrepancy_raised` | Create exception; notify both hub managers | Dispatch | |
+| P18 | `manifest.discrepancy_raised` | Create exception `MANIFEST_DISCREPANCY` | Dispatch | |
 | P19 | `settlement.paid` | Post ledger transaction; notify merchant | Ledger, Notifications | |
 | P20 | `address.geocode_corrected` | Update address confidence; invalidate cached matrices | Address, Dispatch | |
-| P21 | Any event on a **terminal** shipment | Route to exception queue | Shipment | **Never silently dropped** |
+| P21 | Any event on a **terminal** shipment | Exception `OFFLINE_ITEM_REFUSED`, raised by the driver sync | Dispatch | **Never silently dropped** |
+| P22 | `shipment.delivered`, `delivery_failed`, `returned`, `cancelled`, `return_initiated` | Settle the parcel's stop; complete it once every parcel there has an outcome | Dispatch | |
+| P23 | `shipment.picked_up` by the driver of a route under way | Send the parcel out | Dispatch | |
+| P24 | `shipment.arrived_at_hub` for a parcel on a route under way | Skip its stop, return its leg to the queue, raise `PARCEL_LEFT_BEHIND` | Dispatch | |
+| P25 | `address.geocode_corrected` | Move the open stops at that address | Dispatch | |
 
 ---
 

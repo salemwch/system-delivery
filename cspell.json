@@ -169,6 +169,8 @@
     "millimes",
     "Valkey",
     "Versity",
+    "PLANNABLE",
+    "plannable",
     "Redpanda",
     "TimescaleDB",
     "TigerData",

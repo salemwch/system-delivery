@@ -6,6 +6,7 @@ import { LoggerModule, PinoLogger } from "nestjs-pino";
 import postgres from "postgres";
 import type { Sql } from "postgres";
 
+import { DispatchEventHandler, DispatchModule } from "./modules/dispatch/index.js";
 import { FinanceModule, LedgerEventHandler } from "./modules/finance/index.js";
 import { NotificationEventHandler, NotificationModule } from "./modules/notification/index.js";
 import {
@@ -25,6 +26,7 @@ import {
 } from "./modules/shipment/index.js";
 import { AppConfigModule } from "./shared/config/config.module.js";
 import { AppConfigService } from "./shared/config/index.js";
+import { CryptoModule } from "./shared/crypto/crypto.module.js";
 import { DatabaseModule } from "./shared/database/database.module.js";
 import { MoneyModule } from "./shared/money/money.module.js";
 import { StorageModule } from "./shared/storage/storage.module.js";
@@ -131,6 +133,8 @@ const CONSUMERS = [
   streamConsumer("pickup-scan", PickupScanEventHandler),
   // Cash counted, paid out or given back → the parcel's COD status.
   streamConsumer("cod-status", CodStatusEventHandler),
+  // What happened to a parcel → the stop it was on, and the dispatcher's queue.
+  streamConsumer("dispatch", DispatchEventHandler),
 ];
 
 /**
@@ -151,6 +155,9 @@ const CONSUMERS = [
     AppConfigModule,
     DatabaseModule,
     MoneyModule,
+    // DispatchModule reads drivers through FleetModule, whose DriverService
+    // decrypts their personal data.
+    CryptoModule,
     // ShipmentModule builds PodMediaService, which needs OBJECT_STORAGE: this
     // root boots without it otherwise, though no consumer uploads anything.
     StorageModule,
@@ -159,6 +166,7 @@ const CONSUMERS = [
     NotificationModule,
     FinanceModule,
     ShipmentModule,
+    DispatchModule,
     LoggerModule.forRootAsync({
       imports: [AppConfigModule],
       inject: [AppConfigService],

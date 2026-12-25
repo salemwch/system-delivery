@@ -109,11 +109,19 @@ export class HubScanService {
       return rejected(trackingNumber, `No shipment matches tracking number ${trackingNumber}`);
     }
 
+    if (shipment.currentCustodyType === "HUB" && shipment.currentCustodyId === hubId) {
+      // Already booked in here — a repeated scan, not a problem.
+      return accepted(shipment, trackingNumber);
+    }
+
     const check = checkTransition(toShipmentStatus(shipment.status), "arrived_at_hub");
     if (check.kind !== "allowed") {
       if (shipment.status === "AT_HUB") {
-        // Already booked in — a replayed scan, not a problem.
-        return accepted(shipment, trackingNumber);
+        return rejected(
+          trackingNumber,
+          `Shipment ${trackingNumber} is booked in at another hub and was never sent on from there`,
+          shipment,
+        );
       }
       const why =
         check.kind === "rejected"
@@ -130,9 +138,11 @@ export class HubScanService {
       shipment.id,
       {
         eventType: "arrived_at_hub",
-        // Deterministic per (hub, shipment): a re-scan of the same parcel at the
-        // same hub is a no-op rather than a second custody record.
-        idempotencyKey: `hub-inbound:${hubId}:${shipment.id}`,
+        // One key per ARRIVAL: the same scan sent twice is recorded once. The
+        // parcel's last event is part of it because a parcel comes back. Keyed on
+        // hub and parcel alone, an undelivered one brought back in the evening
+        // replayed its morning arrival and stayed in the driver's custody.
+        idempotencyKey: `hub-inbound:${hubId}:${shipment.id}:${shipment.lastSequence.toString()}`,
         hubId,
         occurredAt,
         payload: { hubId, hubCode, trackingNumber, custodyTo: "HUB" },

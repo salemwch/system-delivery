@@ -165,7 +165,6 @@ export class TelemetryService {
         tenantId,
         driverId,
         accepted.map((p) => ({ at: p.t, lat: p.lat, lon: p.lon })),
-        { routeId: dto.routeId ?? null, actorId: driverId },
       );
       geofenceEntries = entries.length;
     }

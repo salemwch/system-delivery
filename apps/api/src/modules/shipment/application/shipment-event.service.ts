@@ -187,6 +187,6 @@ export class ShipmentEventService {
         `Applying ${params.eventType} while the shipment is ${current.status} requires OWNER authority.`,
       );
     }
-    return targetStatusFor(params.eventType) ?? current.status;
+    return targetStatusFor(params.eventType, current.status) ?? current.status;
   }
 }

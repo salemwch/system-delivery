@@ -1160,9 +1160,9 @@ describe("driver authorization over HTTP", () => {
       expect(after.geocodeSource).toBe("manual");
     });
 
-    it("keeps the review queue from drivers, and correcting from dispatchers", async () => {
+    it("keeps the review queue from drivers, and correcting from the depot", async () => {
       const driverToken = await login(await seedAccount(["DRIVER"], true));
-      const dispatcherToken = await login(await seedAccount(["DISPATCHER"], false));
+      const depotToken = await login(await seedAccount(["HUB_OPERATOR"], false));
 
       expect((await call("GET", "/v1/address-corrections", driverToken)).statusCode).toBe(403);
       expect(
@@ -1170,7 +1170,7 @@ describe("driver authorization over HTTP", () => {
           await call(
             "POST",
             `/v1/addresses/${randomUUID()}/corrections`,
-            dispatcherToken,
+            depotToken,
             correction(36.8, 10.18),
           )
         ).statusCode,

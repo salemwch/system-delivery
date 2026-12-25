@@ -22,6 +22,7 @@ describe("operational notes", () => {
       recipientName: "Sonia Gharbi",
       recipientPhone: "+21620987654",
       addressLine: "Rue de la Liberté, Ariana",
+      collectsCash: true,
       codAmount: "45.000",
       ...overrides,
     });
@@ -54,6 +55,14 @@ describe("operational notes", () => {
       const html = renderDistributionNote(data());
       expect(html).toContain("Total à encaisser");
       expect(html).toContain("45.000");
+    });
+
+    it("marks a cash parcel without its amount for a reader who may not see it", () => {
+      const html = renderDistributionNote(
+        data({ stops: [stop({ codAmount: null })], codTotal: null }),
+      );
+      expect(html).toContain("✓");
+      expect(html).not.toContain("45.000");
     });
 
     it("omits the total — and the notice — when there is no COD", () => {

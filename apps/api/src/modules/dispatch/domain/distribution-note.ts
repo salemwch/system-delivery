@@ -33,7 +33,12 @@ export interface DistributionStop {
   readonly recipientName: string;
   readonly recipientPhone: string;
   readonly addressLine: string;
-  /** Already formatted through the currency's real exponent. Null when no COD. */
+  readonly collectsCash: boolean;
+  /**
+   * Already formatted through the currency's real exponent. Null when there is
+   * nothing to collect, or when whoever prints may not read cash amounts: the
+   * line then says that there is cash, and the driver's app says how much.
+   */
   readonly codAmount: string | null;
 }
 
@@ -154,9 +159,11 @@ export function renderDistributionNote(data: DistributionNoteData): string {
       </td>
       <td class="address">${e(stop.addressLine)}</td>
       <td class="cod">${
-        stop.codAmount === null
-          ? `<span class="muted">—</span>`
-          : `${e(stop.codAmount)} ${e(data.currency)}`
+        stop.codAmount !== null
+          ? `${e(stop.codAmount)} ${e(data.currency)}`
+          : stop.collectsCash
+            ? "✓"
+            : `<span class="muted">—</span>`
       }</td>
       <td class="tick"></td>
     </tr>`,

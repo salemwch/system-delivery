@@ -3,6 +3,7 @@ import path from "node:path";
 import postgres from "postgres";
 import type { Sql, TransactionSql } from "postgres";
 
+import type { FeatureKey } from "../src/modules/platform/domain/feature-keys.js";
 import {
   DEFAULT_FAILURE_REASONS,
   DEFAULT_SLA_TEMPLATES,
@@ -137,6 +138,22 @@ export interface DriverLogin {
   readonly driverId: string;
 }
 
+async function insertUser(tx: TransactionSql, tenantId: string, fullName: string): Promise<string> {
+  const email = `user-${Math.random().toString(36).slice(2, 12)}@test.tn`;
+  return insertedId(
+    await tx<{ id: string }[]>`
+      insert into users (tenant_id, email, password_hash, full_name, status)
+      values (${tenantId}, ${email}, 'hash', ${fullName}, 'ACTIVE')
+      returning id
+    `,
+  );
+}
+
+/** A member of staff, for what records who did it. */
+export function seedStaffUser(migrator: Sql, tenantId: string): Promise<string> {
+  return withTenantContext(migrator, tenantId, (tx) => insertUser(tx, tenantId, "Test Staff"));
+}
+
 /**
  * Seeds a driver who can log in: a `users` row and a `drivers` row pointing at
  * it.
@@ -151,25 +168,17 @@ export async function seedDriverLogin(migrator: Sql, tenantId: string): Promise<
   const phone = `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`;
   return migrator.begin(async (tx) => {
     await tx`select set_config('app.current_tenant_id', ${tenantId}, true)`;
-    const users = await tx<{ id: string }[]>`
-      insert into users (tenant_id, email, password_hash, full_name, status)
-      values (${tenantId}, ${`driver-${suffix}@test.tn`}, 'hash', 'Test Driver', 'ACTIVE')
-      returning id
-    `;
-    const user = users[0];
-    if (user === undefined) {
-      throw new Error("failed to seed driver user");
-    }
+    const userId = await insertUser(tx, tenantId, "Test Driver");
     const drivers = await tx<{ id: string }[]>`
       insert into drivers (tenant_id, user_id, employee_code, full_name, phone, status, employment_type)
-      values (${tenantId}, ${user.id}, ${`D-${suffix}`}, 'Test Driver', ${phone}, 'ACTIVE', 'EMPLOYEE')
+      values (${tenantId}, ${userId}, ${`D-${suffix}`}, 'Test Driver', ${phone}, 'ACTIVE', 'EMPLOYEE')
       returning id
     `;
     const driver = drivers[0];
     if (driver === undefined) {
       throw new Error("failed to seed driver");
     }
-    return { userId: user.id, driverId: driver.id };
+    return { userId, driverId: driver.id };
   });
 }
 
@@ -200,6 +209,20 @@ async function insertOperatingDefaults(migrator: TransactionSql, tenantId: strin
       on conflict (tenant_id, service_level) do nothing
     `;
   }
+}
+
+/** Switches features on for a tenant, as its plan would. A fresh one has none. */
+export async function enableFeatures(
+  migrator: Sql,
+  tenantId: string,
+  keys: readonly FeatureKey[],
+): Promise<void> {
+  await withTenantContext(migrator, tenantId, async (tx) => {
+    for (const key of keys) {
+      await tx`insert into tenant_features (tenant_id, feature_key, enabled, source)
+               values (${tenantId}, ${key}, true, 'PLAN')`;
+    }
+  });
 }
 
 /** An ACTIVE hub with its address: `hubs.address_id` is NOT NULL. */

@@ -521,6 +521,19 @@ Polling the job returns per-row results with **actionable rejections** — `"Row
 ```
 → `200` with the updated stop list and running capacity utilisation.
 
+Parcels for one person at one place join one stop, including one already on the route.
+
+**Errors.** `409 ROUTE_NOT_DRAFT` · `409 LEG_ALREADY_PLANNED` (names the route) · `422 SHIPMENT_NOT_PLANNABLE` · `422 GEOCODE_CONFIDENCE_TOO_LOW` (names the parcel; place its pin first) · `422 CAPACITY_EXCEEDED`
+
+### `PATCH /v1/routes/{id}` · `POST /{id}/stops/order` · `POST /{id}/stops/{stopId}/skip` · `POST /{id}/cancel`
+
+Added 2026-12-25.
+
+- **PATCH** (`route:create`) changes `driverId`, `vehicleId`, `startHubId`, `endHubId` or `plannedStartAt` of a draft; `null` clears one. `422 DRIVER_NOT_ACTIVE` · `422 VEHICLE_NOT_ACTIVE`.
+- **Order** (`route:create`) `{ "stopIds": [...] }` is the dispatcher's own order: every stop, once, or `422 STOP_ORDER_INCOMPLETE`.
+- **Skip** (`route:publish`) `{ "reason": "..." }` gives up on a stop of a published or running route. Its parcels go back to the queue and an exception records why. `409 STOP_NOT_OPEN` · `409 ROUTE_NOT_PUBLISHED`.
+- **Cancel** (`route:publish`) `{ "reason": "..." }` returns every unfinished parcel to the queue.
+
 ### `POST /v1/routes/{id}/optimize`
 
 → `202` `{ "jobId": "018f9100-...", "statusUrl": "/v1/jobs/018f9100-..." }`
@@ -558,7 +571,7 @@ Job result:
 **Notes.** `totalCodAmountMinor` tells the driver upfront how much cash they will carry — a genuine safety and planning concern, not a nicety.
 
 **Emits.** `route.published`
-**Errors.** `422` no driver / no vehicle · `409` driver already has an `IN_PROGRESS` route
+**Errors.** `422 ROUTE_EMPTY` · `422` no driver / no vehicle · `422 DRIVER_NOT_ACTIVE` · `422 VEHICLE_NOT_ACTIVE` · `422 DRIVER_COD_FROZEN` (cash parcels for a driver whose handover is disputed) · `409` driver already has an `IN_PROGRESS` route
 
 ### `GET /v1/routes/{id}/manifest` — the driver's day
 
@@ -591,6 +604,21 @@ Job result:
 **As built (2026-10-19).** Money follows §1.3: each shipment carries `cod: { amountMinor: "12500", currency: "TND", currencyExponent: 3 }` (a decimal **string**), and `summary.codExpected` is a **list, one entry per currency**, never one sum across currencies. Stop coordinates are `latitude`/`longitude`. Before this the route returned the service view with `bigint` amounts, which `JSON.stringify` cannot serialize: every call was a 500.
 
 **Added for the driver app (milestone 2, 2026-10-19).** `startHubId` (where the day starts and the cash goes back: the remittance hub); per stop `addressId` (so a pin correction can be queued offline, §5); per shipment `status` (the server's truth, which the app lays its unsent outcomes over). Because the route version is the manifest's SHA-256, a parcel changing status changes the version, and the next sync carries the fresh manifest.
+
+**Amounts follow the permission (2026-12-25).** Without `cod:read_amount` (a dispatcher), `cod` and `summary.codExpected` are absent here and in the route summary; the distribution note prints a tick where cash is due. The driver of the route sees them: they collect it.
+
+### `GET /v1/dispatch/overview` · `/work-queue` · `/exceptions` — the board
+
+Added 2026-12-25. Permission `route:create`.
+
+- **`work-queue`** lists every leg nobody has planned, in due order: `stage` is `READY` (at a hub, or with a driver after a failed attempt), `NOT_COLLECTED` or `IN_TRANSIT`. Filters: `hubId`, `city`, `needsReview` (the pin is a guess, so the parcel cannot be planned), `q` (tracking number, name or phone). Keyset cursor.
+- **`exceptions`** lists what a dispatcher must decide, open ones by default. `POST /exceptions/{id}/resolve` `{ "resolution": "..." }` closes one; the text is audited.
+- **`suggest-routes`** `POST { "legIds": [...], "plannedDate": "..." }` ranks that day's drafts by the distance they would gain, each with its reasons.
+- **`overview`** counts the queue by stage, the routes by status and the open exceptions.
+
+### `GET /v1/shipments/{id}/legs`
+
+Added 2026-12-25. Permissions `shipment:read` **and** `route:read`, so not a merchant. Each leg with the route, stop (`stopSequence`, 0 based) and driver carrying it.
 
 ---
 
@@ -686,13 +714,13 @@ End response includes an outstanding-cash prompt:
 
 ### `POST /v1/drivers/me/routes/{id}/start` · `/complete` — the driver runs their own route
 
-Added 2026-10-19 (milestone 2). Permission **`route:drive`** (DRIVER; deliberately narrow: start and complete only, no planning, no re-assignment). `200 { "id", "status" }`. The route must be the caller's own: another driver's route is `404`, exactly like a missing one; a non-driver or a DRIVER login with no driver record is `403`. Start runs the same `RouteService.start` as dispatch: every leg in the driver's custody goes `OUT_FOR_DELIVERY`. Complete is `422` while a stop is open.
+Added 2026-10-19 (milestone 2). Permission **`route:drive`** (DRIVER; deliberately narrow: start and complete only, no planning, no re-assignment). `200 { "id", "status" }`. The route must be the caller's own: another driver's route is `404`, exactly like a missing one; a non-driver or a DRIVER login with no driver record is `403`. Start runs the same `RouteService.start` as dispatch: every leg in the driver's custody goes `OUT_FOR_DELIVERY`; the rest stay where they are and raise an exception (domain §3.9 rule 9). Complete is `422` while a stop is open.
 
 **Stops settle themselves.** After each delivery, failure or return recorded through sync, every open stop (PENDING/ARRIVED) of an IN_PROGRESS route that serves the parcel is checked: once every parcel at the stop has an outcome, the stop becomes `COMPLETED` (at least one delivered) or `FAILED` (`failureReason: "NO_PARCEL_DELIVERED"`), and `stop.completed` is published. Without this a route could never be completed from the app.
 
 ### `POST /v1/addresses/{id}/corrections` — driver pin correction (2.10)
 
-Permission `address:correct` (DRIVER, OWNER). Implemented 2026-10-19, migration 0051.
+Permission `address:correct` (DRIVER, DISPATCHER, OWNER). Implemented 2026-10-19, migration 0051. A pin placed by staff is stored as `geocode_source = manual`; only a driver's is `driver_corrected` (2026-12-25).
 
 ```json
 {
@@ -723,7 +751,7 @@ Permission `address:correct` (DRIVER, OWNER). Implemented 2026-10-19, migration 
 | Status | When | Effect on the address |
 |---|---|---|
 | `APPLIED` | Moved ≤ 2 km, or there was no pin | Pin moved, `geocode_source = driver_corrected`, confidence 1, `address.geocode_corrected` emitted, audited |
-| `PENDING_REVIEW` | Moved > 2 km (docs/03 guard on `CorrectAddressGeocode`) | None until a dispatcher decides |
+| `PENDING_REVIEW` | Moved > 2 km (docs/03 guard on `CorrectAddressGeocode`), unless staff replace a pin below the 0.7 dispatch floor: that one was a guess, and there is nothing to protect | None until a dispatcher decides |
 | `SUPERSEDED` | `occurredAt` is not after the observation behind the current pin | None. A late offline sync never restores an older pin |
 
 **Notes.**

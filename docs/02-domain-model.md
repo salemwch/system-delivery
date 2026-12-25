@@ -423,6 +423,7 @@ PROVISIONING → ACTIVE ⇄ SUSPENDED → CLOSED
 5. Completing the final leg is what makes the shipment eligible for `DELIVERED`.
 6. A `FAILED` last-mile leg spawns either a re-attempt leg or a `RETURN` leg — never leaves the shipment legless.
 7. **MVP simplification:** most shipments have 1–2 legs. The model supports *n* and requires no change to support it.
+8. **Every attempt is its own leg** (2026-12-25). A failed attempt closes its leg `FAILED` and opens a re-attempt leg, so the parcel is back in the planning queue the same day and each try keeps its own times. A `RETURN` leg goes to the sender: their name and phone are the contact, and there is nothing to collect. Cancelling or returning a parcel closes whatever leg was still open.
 
 **Lifecycle.** `PLANNED → ASSIGNED → IN_PROGRESS → COMPLETED | FAILED`, or `CANCELLED` from any non-terminal state.
 
@@ -504,7 +505,10 @@ PROVISIONING → ACTIVE ⇄ SUSPENDED → CLOSED
 5. A route cannot be deleted after `IN_PROGRESS`; it is `CANCELLED`, and its incomplete stops return to the unassigned pool.
 6. `COMPLETED` requires every stop to be in a terminal state (`COMPLETED`, `FAILED`, or `SKIPPED`).
 7. Route completion does **not** imply shipment delivery — a failed stop completes the route but not the shipment.
-8. Optimization has a hard timeout; on expiry a deterministic nearest-neighbour + 2-opt fallback produces the sequence. **A dispatcher never sees an indefinite spinner.**
+8. **Publishing checks the day can happen** (2026-12-25): at least one stop, an `ACTIVE` driver and vehicle, capacity, required skills, and no cash parcel for a driver whose handover is disputed (§3.13 rule 8).
+9. **Starting a route sends out what is aboard, not what was planned.** A parcel held by another driver, at another hub or in transit stays where it is, its stop is skipped, its leg returns to the queue, and the dispatcher gets an exception. Its recipient is not told that it is coming. A parcel still at its merchant goes out when the driver collects it. Starting again finishes an interrupted start and repeats nothing.
+10. **Cancelling requires a reason**, kept on the route (`cancelReason`) and published with `route.cancelled`.
+11. Optimization has a hard timeout; on expiry a deterministic nearest-neighbour + 2-opt fallback produces the sequence. **A dispatcher never sees an indefinite spinner.**
 
 **Lifecycle**
 
@@ -542,9 +546,9 @@ DRAFT → PUBLISHED → IN_PROGRESS → COMPLETED
 
 **Business rules**
 
-1. `sequence` is unique and contiguous within a route.
+1. `sequence` is unique and contiguous within a route. Parcels for one person at one place (same phone, same coordinates), or for one hub, share a stop.
 2. A stop must serve at least one leg, except `BREAK`.
-3. `ARRIVED` is set by geofence entry or driver confirmation; `actualArrivalAt` is never inferred from the plan.
+3. `ARRIVED` is set by geofence entry or driver confirmation; `actualArrivalAt` is never inferred from the plan. The fence is a circle round the stop itself, for the driver of that route only while it is `IN_PROGRESS`; its radius is the zone's, or 150 m outside any zone. Nobody has to draw one first.
 4. A stop cannot be `COMPLETED` while any of its legs is unresolved.
 5. `locked` stops cannot be resequenced. Locking is automatic once the route is `PUBLISHED` and the driver has begun.
 6. `SKIPPED` requires a reason and raises a dispatcher exception.
@@ -1053,6 +1057,7 @@ OPEN → INVESTIGATING → RESOLVED | REJECTED
 | `AuditLog` | Append-only actor/action/resource record |
 | `TrackingToken` | Expiring, unguessable public tracking access |
 | `FraudFlag` | Rule-triggered review item |
+| `DispatchException` | Something a dispatcher must decide: a stop skipped, a parcel left behind, an offline action refused, a manifest discrepancy, proof captured over 150 m from a trusted address. Raised once per cause, closed with a written resolution (0055, 2026-12-25) |
 
 ---
 
@@ -1131,12 +1136,14 @@ stateDiagram-v2
 | **IN_TRANSIT** | ❌ | ❌ | ✅ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ⚠️ |
 | **OUT_FOR_DELIVERY** | ❌ | ❌ | ✅ | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ⚠️ |
 | **ATTEMPT_FAILED** | ❌ | ❌ | ✅ | ❌ | ✅ | ❌ | ❌ | ✅ | ❌ | ⚠️ |
-| **RETURN_PENDING** | ❌ | ❌ | ✅ | ✅ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
+| **RETURN_PENDING** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ✅ | ❌ |
 | **DELIVERED** | ❌ | ❌ | ❌ | ❌ | **❌** | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **RETURNED** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 | **CANCELLED** | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ | ❌ |
 
 ✅ allowed · ❌ rejected with `SHIPMENT_INVALID_TRANSITION` · ⚠️ allowed only with `OWNER` role + reason + audit
+
+**Two events change where a parcel is without changing its status** (2026-12-25). `assigned` on a parcel already collected plans it again and records the driver. A parcel in `RETURN_PENDING` stays `RETURN_PENDING` through every hub scan and van until it is back with its merchant: turning it into `AT_HUB` offered it for delivery a second time.
 
 **`DELIVERED → OUT_FOR_DELIVERY` is bolded because it is the canonical illegal transition** and the one most likely to be attempted by a late-arriving offline event. It is rejected into the exception queue, never applied.
 

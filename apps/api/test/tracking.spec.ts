@@ -12,7 +12,6 @@ import { DriverService } from "../src/modules/fleet/application/driver.service.j
 import { ShiftService } from "../src/modules/fleet/application/shift.service.js";
 import type { ShiftContext } from "../src/modules/fleet/application/shift.service.js";
 import { VehicleService } from "../src/modules/fleet/application/vehicle.service.js";
-import { GeofenceService } from "../src/modules/network/application/geofence.service.js";
 import { HubService } from "../src/modules/network/application/hub.service.js";
 import { TokenService } from "../src/modules/identity/application/token.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
@@ -72,7 +71,6 @@ describe("tracking", () => {
   let shifts: ShiftService;
   let vehicles: VehicleService;
   let driversSvc: DriverService;
-  let geofencesSvc: GeofenceService;
 
   let createdTenants: string[] = [];
 
@@ -240,11 +238,10 @@ describe("tracking", () => {
     vehicles = new VehicleService(db, outbox, hubs);
     driversSvc = new DriverService(db, outbox, hubs, cipher);
     shifts = new ShiftService(db, outbox);
-    geofencesSvc = new GeofenceService(db, addresses);
 
     writer = new TelemetryWriter(telemetrySql, testConfig(), testLogger());
     presence = new PresenceService(valkey, testConfig());
-    monitor = new GeofenceMonitor(db, geofencesSvc, outbox, valkey);
+    monitor = new GeofenceMonitor(db, outbox, valkey);
     realtimeSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
       maxRetriesPerRequest: null,
     });

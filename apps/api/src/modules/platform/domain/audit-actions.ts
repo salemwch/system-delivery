@@ -79,6 +79,12 @@ export const AUDIT_ACTIONS = [
   // `address.geocode_corrected`, with the decision in its context.
   "address.geocode_correction_rejected",
 
+  // ── Dispatch ───────────────────────────────────────────────────────────────
+  // A route called off takes parcels off a driver, and an exception closed says
+  // that somebody dealt with it. Both are a person's word, recorded nowhere else.
+  "route.cancelled",
+  "dispatch.exception_resolved",
+
   // ── Money (§10: all ledger adjustments, variance, approvals) ───────────────
   "ledger.adjusted",
   "remittance.confirmed_with_variance",

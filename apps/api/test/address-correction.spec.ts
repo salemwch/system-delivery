@@ -176,8 +176,9 @@ describe("address corrections", () => {
       expect(correction.distanceMovedM).toBeLessThan(200);
 
       const after = await addressRow(t, staff, id);
+      // Placed by staff, so not recorded as seen on the ground by a driver.
       expect(after).toMatchObject({
-        geocodeSource: "driver_corrected",
+        geocodeSource: "manual",
         geocodeConfidence: 1,
         accessNotes: "Portail vert",
       });

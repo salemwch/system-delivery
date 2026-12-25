@@ -24,7 +24,12 @@ import {
   reviewCorrectionSchema,
 } from "../domain/dtos.js";
 import type { AddressCorrectionStatus } from "../domain/dtos.js";
-import { CORRECTION_REVIEW_DISTANCE_M, DRIVER_CORRECTION_CONFIDENCE } from "../domain/geocoding.js";
+import {
+  AUTO_DISPATCH_CONFIDENCE_FLOOR,
+  CORRECTION_REVIEW_DISTANCE_M,
+  DRIVER_CORRECTION_CONFIDENCE,
+  MANUAL_PIN_CONFIDENCE,
+} from "../domain/geocoding.js";
 import type { Coordinates } from "../domain/geocoding.js";
 import { addressCorrections, addresses } from "../domain/schema.js";
 
@@ -142,7 +147,7 @@ export class AddressCorrectionService {
         }
         const to = dto.coordinates;
         const distanceMovedM = await distanceFromPin(tx, address, to);
-        const status = decide(address, occurredAt, distanceMovedM);
+        const status = decide(address, occurredAt, distanceMovedM, actor.driverId);
 
         const inserted = await tx
           .insert(addressCorrections)
@@ -322,12 +327,18 @@ export class AddressCorrectionService {
     },
   ): Promise<void> {
     const { distanceMovedM } = change;
+    // Seen on the ground by a driver, or placed from the office: a systematic
+    // error in either is diagnosed by where the pin came from.
+    const { source, confidence } =
+      change.driverId === null
+        ? { source: "manual", confidence: MANUAL_PIN_CONFIDENCE }
+        : { source: "driver_corrected", confidence: DRIVER_CORRECTION_CONFIDENCE };
     await tx
       .update(addresses)
       .set({
         location: pointOf(change.to),
-        geocodeConfidence: DRIVER_CORRECTION_CONFIDENCE.toString(),
-        geocodeSource: "driver_corrected",
+        geocodeConfidence: confidence.toString(),
+        geocodeSource: source,
         locationObservedAt: change.occurredAt,
         ...(change.accessNotes === null ? {} : { accessNotes: change.accessNotes }),
         updatedAt: sql`now()`,
@@ -353,7 +364,7 @@ export class AddressCorrectionService {
         distanceMovedM,
         correctedByDriverId: change.driverId,
         confidenceBefore: address.geocodeConfidence,
-        confidenceAfter: DRIVER_CORRECTION_CONFIDENCE,
+        confidenceAfter: confidence,
         decision: change.decision,
         occurredAt: change.occurredAt.toISOString(),
       },
@@ -368,8 +379,8 @@ export class AddressCorrectionService {
       changes: {
         latitude: { from: address.latitude, to: change.to.lat },
         longitude: { from: address.longitude, to: change.to.lng },
-        pinSource: { from: address.geocodeSource, to: "driver_corrected" },
-        pinConfidence: { from: address.geocodeConfidence, to: DRIVER_CORRECTION_CONFIDENCE },
+        pinSource: { from: address.geocodeSource, to: source },
+        pinConfidence: { from: address.geocodeConfidence, to: confidence },
       },
       // Free-text access notes can carry a phone number or a name; the trail
       // keeps seven years, so it records that they changed, not what they say.
@@ -410,16 +421,26 @@ export class AddressCorrectionService {
 
 // ── Rules ────────────────────────────────────────────────────────────────────
 
-/** What happens to a new correction. Order matters: an older fix is never applied. */
+/**
+ * What happens to a new correction. Order matters: an older fix is never applied.
+ *
+ * The 2 km guard protects a pin worth keeping. Where the geocoder only guessed
+ * (below the dispatch floor, often a town centre), someone in the office placing
+ * the real one has nothing to be second-guessed against, and the parcel waits
+ * for that pin before it can go on a route.
+ */
 function decide(
   address: LockedAddress,
   occurredAt: Date,
   distanceMovedM: number | null,
+  driverId: string | null,
 ): AddressCorrectionStatus {
   if (address.locationObservedAt !== null && occurredAt <= address.locationObservedAt) {
     return "SUPERSEDED";
   }
-  if (distanceMovedM !== null && distanceMovedM > CORRECTION_REVIEW_DISTANCE_M) {
+  const replacesAGuess =
+    driverId === null && (address.geocodeConfidence ?? 0) < AUTO_DISPATCH_CONFIDENCE_FLOOR;
+  if (distanceMovedM !== null && distanceMovedM > CORRECTION_REVIEW_DISTANCE_M && !replacesAGuess) {
     return "PENDING_REVIEW";
   }
   return "APPLIED";

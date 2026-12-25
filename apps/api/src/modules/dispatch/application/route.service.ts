@@ -1,11 +1,12 @@
 import { Inject, Injectable } from "@nestjs/common";
-import { and, asc, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
+import { and, asc, desc, eq, inArray, lt, ne, notInArray, sql } from "drizzle-orm";
 
 import { AddressService, streetLine } from "../../directory/index.js";
+import type { AddressView } from "../../directory/index.js";
 import { DriverService, VehicleService } from "../../fleet/index.js";
 import type { Capacity } from "../../fleet/index.js";
 import { HubService } from "../../network/index.js";
-import { FeatureService, OutboxService } from "../../platform/index.js";
+import { AuditService, FeatureService, OutboxService } from "../../platform/index.js";
 import { ShipmentService, checkTransition } from "../../shipment/index.js";
 import type { EventActor, PlanningLeg } from "../../shipment/index.js";
 import {
@@ -23,38 +24,28 @@ import {
   createRouteSchema,
   listRoutesSchema,
   removeStopsSchema,
+  reorderStopsSchema,
+  updateRouteSchema,
 } from "../domain/dtos.js";
 import { haversineMetres } from "../domain/geo.js";
 import type { LatLng } from "../domain/geo.js";
 import { formatRouteCode } from "../domain/route-code.js";
-import { canRouteTransition, toRouteStatus } from "../domain/route-status.js";
+import {
+  TERMINAL_STOP_STATUSES,
+  canRouteTransition,
+  toRouteStatus,
+} from "../domain/route-status.js";
 import type { RouteStatus, RouteStopStatus, RouteStopType } from "../domain/route-status.js";
 import { optimizationJobs, routeStops, routes } from "../domain/schema.js";
 import type { Route } from "../domain/schema.js";
 import { OPTIMIZATION_PROVIDER } from "./optimization.provider.js";
-import type { OptimizationProvider } from "./optimization.provider.js";
+import type { OptimizationOutput, OptimizationProvider } from "./optimization.provider.js";
+import { OPEN_STOP_STATUSES, RouteStopService, uuidArray } from "./route-stop.service.js";
+import type { LeftBehindReason, RouteStopView } from "./route-stop.service.js";
 
 /** The authenticated context a dispatch command runs under. Never from the body. */
 export interface DispatchContext {
   readonly actor: EventActor;
-}
-
-/** A route stop flattened with its coordinates resolved out of PostGIS. */
-export interface RouteStopView {
-  readonly id: string;
-  readonly routeId: string;
-  readonly sequence: number;
-  readonly type: RouteStopType;
-  readonly status: RouteStopStatus;
-  readonly locked: boolean;
-  readonly addressId: string | null;
-  readonly hubId: string | null;
-  readonly latitude: number | null;
-  readonly longitude: number | null;
-  readonly plannedArrivalAt: Date | null;
-  readonly serviceDurationS: number;
-  readonly legIds: string[];
-  readonly failureReason: string | null;
 }
 
 /** Planned load vs the assigned vehicle's envelope (null when no vehicle yet). */
@@ -83,8 +74,28 @@ export interface OptimizeResult {
   readonly sequence: { readonly routeStopId: string; readonly sequence: number }[];
 }
 
+/** A route as a dispatcher reads it: who, with what, how far along, how late. */
+export interface RouteSummary extends Route {
+  readonly driverName: string | null;
+  readonly vehiclePlate: string | null;
+  readonly startHubName: string | null;
+  readonly progress: {
+    readonly total: number;
+    readonly completed: number;
+    readonly failed: number;
+    readonly skipped: number;
+    /** Parcels on the stops, each stop counting every parcel it serves. */
+    readonly parcels: number;
+  };
+  /**
+   * Minutes behind the plan: past the arrival planned at the next stop, or past
+   * the planned start of a route not started. Null when nothing was planned.
+   */
+  readonly delayMinutes: number | null;
+}
+
 export interface RoutePage {
-  readonly items: Route[];
+  readonly items: RouteSummary[];
   readonly nextCursor: string | null;
 }
 
@@ -108,6 +119,9 @@ export interface ManifestStop {
   readonly latitude: number | null;
   readonly longitude: number | null;
   readonly plannedArrivalAt: Date | null;
+  readonly actualArrivalAt: Date | null;
+  readonly actualDepartureAt: Date | null;
+  readonly failureReason: string | null;
   /** The pinned address, so the app can correct its location offline (address:correct). */
   readonly addressId: string | null;
   readonly address: {
@@ -141,6 +155,8 @@ interface StopTarget {
   readonly addressId: string | null;
   readonly hubId: string | null;
   readonly location: LatLng;
+  /** Who is met there: two parcels for one person at one door are one stop. */
+  readonly phone: string;
 }
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -172,6 +188,7 @@ export class RouteService {
   constructor(
     private readonly database: DatabaseService,
     private readonly outbox: OutboxService,
+    private readonly audit: AuditService,
     private readonly features: FeatureService,
     @Inject(OPTIMIZATION_PROVIDER) private readonly optimizer: OptimizationProvider,
     private readonly shipments: ShipmentService,
@@ -179,6 +196,7 @@ export class RouteService {
     private readonly drivers: DriverService,
     private readonly hubs: HubService,
     private readonly addresses: AddressService,
+    private readonly stops: RouteStopService,
   ) {}
 
   // ── Create ─────────────────────────────────────────────────────────────────
@@ -186,19 +204,7 @@ export class RouteService {
   async create(input: unknown): Promise<Route> {
     const dto = parseWithZod(createRouteSchema, input);
 
-    // Validate references up front (clear 404s, not opaque FK errors).
-    if (dto.driverId !== undefined) {
-      await this.drivers.getById(dto.driverId);
-    }
-    if (dto.vehicleId !== undefined) {
-      await this.vehicles.getById(dto.vehicleId);
-    }
-    if (dto.startHubId !== undefined) {
-      await this.hubs.getById(dto.startHubId);
-    }
-    if (dto.endHubId !== undefined) {
-      await this.hubs.getById(dto.endHubId);
-    }
+    await this.assertAssignable(dto);
 
     // The route code is a per-tenant, per-day ordinal; a unique-violation retry
     // resolves two dispatchers allocating the day's Nth code at the same instant.
@@ -237,6 +243,33 @@ export class RouteService {
     );
   }
 
+  /** Changes who drives, with what, from where and when, while it is still a draft. */
+  async update(routeId: string, input: unknown): Promise<Route> {
+    const dto = parseWithZod(updateRouteSchema, input);
+    assertDraft(await this.getById(routeId));
+    await this.assertAssignable(dto);
+    return this.database.withTenant(async (tx) => {
+      const rows = await tx
+        .update(routes)
+        .set({
+          ...(dto.driverId === undefined ? {} : { driverId: dto.driverId }),
+          ...(dto.vehicleId === undefined ? {} : { vehicleId: dto.vehicleId }),
+          ...(dto.startHubId === undefined ? {} : { startHubId: dto.startHubId }),
+          ...(dto.endHubId === undefined ? {} : { endHubId: dto.endHubId }),
+          ...(dto.plannedStartAt === undefined ? {} : { plannedStartAt: dto.plannedStartAt }),
+          updatedAt: sql`now()`,
+        })
+        // Again in the write: it may have been published since the check above.
+        .where(and(eq(routes.id, routeId), eq(routes.status, "DRAFT")))
+        .returning();
+      const row = rows[0];
+      if (row === undefined) {
+        throw notDraft(await this.requireRoute(tx, routeId));
+      }
+      return row;
+    });
+  }
+
   // ── Plan stops ───────────────────────────────────────────────────────────────
 
   async addStops(routeId: string, input: unknown): Promise<RoutePlan> {
@@ -246,13 +279,16 @@ export class RouteService {
 
     const legs = await this.shipments.getLegsForPlanning(dto.legIds);
     assertAllLegsFound(dto.legIds, legs);
+    assertPlannable(legs);
 
     // Resolve each leg to a physical stop target (reads via other services, done
     // before the write transaction so it opens no nested transactions).
-    const targets = new Map<string, StopTarget>();
-    for (const leg of legs) {
-      targets.set(leg.legId, await this.targetForLeg(leg));
-    }
+    const targets = await this.targetsFor(legs);
+    const alreadyThere = await this.targetsFor(
+      await this.shipments.getLegsForPlanning(
+        unique((await this.stops.list(routeId)).flatMap((s) => s.legIds)),
+      ),
+    );
 
     await this.database.withTenant(async (tx) => {
       await this.assertLegsNotPlannedElsewhere(tx, routeId, dto.legIds);
@@ -268,17 +304,23 @@ export class RouteService {
       const byGroup = new Map<string, string[]>();
       for (const leg of legs) {
         const target = requireTarget(targets, leg.legId);
-        const key = groupKey(target);
+        const key = stopKey(target);
         const bucket = byGroup.get(key) ?? [];
         bucket.push(leg.legId);
         byGroup.set(key, bucket);
       }
 
       const tenantId = TenantContext.requireTenantId();
+      const serviceDurationOf = await this.stops.serviceDurations(tx, [...targets.values()]);
       let nextSequence = existing.length;
       for (const [key, newLegIds] of byGroup) {
         const target = requireTarget(targets, requireFirst(newLegIds));
-        const match = existing.find((s) => stopGroupKey(s) === key);
+        const match = existing.find((s) =>
+          s.legIds.some((legId) => {
+            const there = alreadyThere.get(legId);
+            return there !== undefined && stopKey(there) === key;
+          }),
+        );
         if (match !== undefined) {
           const merged = unique([...match.legIds, ...newLegIds]);
           await tx
@@ -292,6 +334,7 @@ export class RouteService {
             sequence: nextSequence,
             type: target.type,
             location: pointOf(target.location),
+            serviceDurationS: serviceDurationOf(target),
             legIds: unique(newLegIds),
             ...(target.addressId === null ? {} : { addressId: target.addressId }),
             ...(target.hubId === null ? {} : { hubId: target.hubId }),
@@ -300,10 +343,10 @@ export class RouteService {
         }
       }
 
-      await this.refreshStopCount(tx, routeId);
+      await this.stops.renumber(tx, routeId);
     });
 
-    return this.plan(routeId);
+    return this.getPlan(routeId);
   }
 
   async removeStops(routeId: string, input: unknown): Promise<RoutePlan> {
@@ -315,27 +358,32 @@ export class RouteService {
       await tx
         .delete(routeStops)
         .where(and(eq(routeStops.routeId, routeId), inArray(routeStops.id, [...dto.stopIds])));
-      // Re-pack sequences to stay contiguous from 0 (domain §3.10 rule 1). The
-      // DEFERRABLE unique lets us rewrite them all before the commit-time check.
-      const remaining = await tx
-        .select({ id: routeStops.id })
-        .from(routeStops)
-        .where(eq(routeStops.routeId, routeId))
-        .orderBy(asc(routeStops.sequence));
-      for (let i = 0; i < remaining.length; i++) {
-        const row = remaining[i];
-        if (row === undefined) {
-          continue;
-        }
-        await tx
-          .update(routeStops)
-          .set({ sequence: i, updatedAt: sql`now()` })
-          .where(eq(routeStops.id, row.id));
-      }
-      await this.refreshStopCount(tx, routeId);
+      await this.stops.renumber(tx, routeId);
     });
 
-    return this.plan(routeId);
+    return this.getPlan(routeId);
+  }
+
+  /** The dispatcher's own order, for what they know and the solver does not. */
+  async reorder(routeId: string, input: unknown, ctx: DispatchContext): Promise<RoutePlan> {
+    const dto = parseWithZod(reorderStopsSchema, input);
+    const route = await this.getById(routeId);
+    assertDraft(route);
+    const located = (await this.stops.list(routeId)).filter(isLocated);
+    if (
+      dto.stopIds.length !== located.length ||
+      new Set(dto.stopIds).size !== located.length ||
+      !located.every((stop) => dto.stopIds.includes(stop.id))
+    ) {
+      throw new BusinessRuleError(
+        "STOP_ORDER_INCOMPLETE",
+        "The order must name every stop of the route exactly once; reload it and try again.",
+      );
+    }
+    const start = await this.startLocation(route);
+    const ordered = orderStops(located, dto.stopIds);
+    await this.applyOrder(route, ordered, start, manualOrder(ordered, start), "MANUAL", ctx);
+    return this.getPlan(routeId);
   }
 
   // ── Optimise ───────────────────────────────────────────────────────────────
@@ -347,11 +395,7 @@ export class RouteService {
     const tenantId = asTenantId(route.tenantId);
     const enabled = await this.features.isEnabled(tenantId, "ROUTE_OPTIMIZATION_ENABLED");
 
-    const stops = await this.selectStops(routeId);
-    const sequenceable = stops.filter(
-      (s): s is RouteStopView & { latitude: number; longitude: number } =>
-        s.latitude !== null && s.longitude !== null,
-    );
+    const sequenceable = (await this.stops.list(routeId)).filter(isLocated);
 
     const start = await this.startLocation(route);
 
@@ -368,7 +412,27 @@ export class RouteService {
         })
       : manualOrder(sequenceable, start);
 
-    const ordered = orderStops(sequenceable, output.order);
+    return this.applyOrder(
+      route,
+      orderStops(sequenceable, output.order),
+      start,
+      output,
+      enabled ? output.solver : "MANUAL",
+      ctx,
+    );
+  }
+
+  /** Writes an order, the arrivals it implies, and the run that produced it. */
+  private async applyOrder(
+    route: Route,
+    ordered: readonly LocatedStop[],
+    start: LatLng | null,
+    output: OptimizationOutput,
+    solver: string,
+    ctx: DispatchContext,
+  ): Promise<OptimizeResult> {
+    const routeId = route.id;
+    const usedFallback = solver !== "MANUAL" && output.usedFallback;
     const arrivals = computeArrivals(ordered, start, route.plannedStartAt);
     const serviceTotal = ordered.reduce((sum, s) => sum + s.serviceDurationS, 0);
     const plannedDurationS = output.durationS + serviceTotal;
@@ -397,8 +461,8 @@ export class RouteService {
           tenantId: route.tenantId,
           routeId,
           status: "SUCCEEDED",
-          solver: enabled ? output.solver : "MANUAL",
-          usedFallback: enabled ? output.usedFallback : false,
+          solver,
+          usedFallback,
           solveDurationMs: output.solveDurationMs,
           plannedDistanceM: output.distanceM,
           plannedDurationS,
@@ -432,9 +496,9 @@ export class RouteService {
           stopCount: ordered.length,
           plannedDistanceM: output.distanceM,
           plannedDurationS,
-          solver: enabled ? output.solver : "MANUAL",
+          solver,
           solveDurationMs: output.solveDurationMs,
-          usedFallback: enabled ? output.usedFallback : false,
+          usedFallback,
           constraintsViolated: [],
         },
       });
@@ -448,9 +512,9 @@ export class RouteService {
       stopCount: ordered.length,
       plannedDistanceM: output.distanceM,
       plannedDurationS,
-      solver: enabled ? output.solver : "MANUAL",
+      solver,
       solveDurationMs: output.solveDurationMs,
-      usedFallback: enabled ? output.usedFallback : false,
+      usedFallback,
       sequence: ordered.map((s, i) => ({ routeStopId: s.id, sequence: i })),
     };
   }
@@ -470,14 +534,21 @@ export class RouteService {
     }
     const driverId = route.driverId;
     const vehicleId = route.vehicleId;
+    // Again, not only when they were chosen: a van goes to the garage and a
+    // driver is suspended between the evening's planning and the morning.
+    await this.assertAssignable({ driverId, vehicleId });
 
-    const stops = await this.selectStops(routeId);
-    const allLegIds = unique(stops.flatMap((s) => s.legIds));
-    const legs = await this.shipments.getLegsForPlanning(allLegIds);
+    await this.database.withTenant((tx) => this.stops.dropEndedFromDraft(tx, routeId));
+    const stops = await this.stops.list(routeId);
+    if (stops.length === 0) {
+      throw new BusinessRuleError("ROUTE_EMPTY", "There is no stop left on this route to publish.");
+    }
+    const legs = await this.shipments.getLegsForPlanning(unique(stops.flatMap((s) => s.legIds)));
 
     await this.assertCapacity(vehicleId, legs);
     await this.assertSkills(driverId, legs);
     await this.assertDriverFree(driverId);
+    await this.assertMayCarryCash(driverId, legs);
 
     const legToStop = new Map<string, string>();
     for (const stop of stops) {
@@ -490,9 +561,9 @@ export class RouteService {
 
     // Record shipment.assigned FIRST (each its own idempotent transaction), so a
     // partial failure leaves the route DRAFT and the whole publish is retryable —
-    // already-assigned legs replay as clean no-ops. Only legs whose shipment the
-    // state machine currently permits to become ASSIGNED are transitioned; a
-    // shipment already in custody on a later-leg route keeps its status.
+    // already-assigned legs replay as clean no-ops. A parcel the courier already
+    // holds keeps its status and gets its driver: that is what lets the driver
+    // see it (I28).
     for (const leg of legs) {
       if (checkTransition(leg.shipmentStatus, "assigned").kind !== "allowed") {
         continue;
@@ -509,13 +580,16 @@ export class RouteService {
           routeId,
           routeStopId: stopId,
           driverId,
-          idempotencyKey: `assign:${stopId}:${leg.legId}`,
+          // The driver is part of the key: published again for somebody else after
+          // a failure half-way, it must not replay the first driver's name.
+          idempotencyKey: `assign:${stopId}:${leg.legId}:${driverId}`,
           payload: {
             vehicleId,
             assignmentMode: "MANUAL",
             assignedByUserId: ctx.actor.actorId ?? null,
-            trackingNumber: leg.trackingNumber ?? null,
-            ...push,
+            trackingNumber: leg.trackingNumber,
+            // No push per parcel: route.published below says it once, and a full
+            // van would otherwise ring the driver's phone sixty times.
           },
         },
         { actor: ctx.actor },
@@ -526,7 +600,11 @@ export class RouteService {
     return this.database.withTenant(async (tx) => {
       const rows = await tx
         .update(routes)
-        .set({ status: "PUBLISHED", publishedAt: sql`now()`, updatedAt: sql`now()` })
+        .set({
+          status: "PUBLISHED",
+          publishedAt: sql`now()`,
+          updatedAt: sql`now()`,
+        })
         .where(eq(routes.id, routeId))
         .returning();
       const updated = requireRow(rows, "Route");
@@ -564,29 +642,48 @@ export class RouteService {
 
   // ── Start / complete / cancel ────────────────────────────────────────────────
 
+  /**
+   * The driver leaves: the route is on the road, and the parcels aboard are out
+   * for delivery.
+   *
+   * Safe to repeat, and meant to be: the parcels are sent out one by one after
+   * the route is marked started, so a failure half-way is finished by starting it
+   * again rather than leaving a van full of parcels nobody marked.
+   */
   async start(routeId: string, ctx: DispatchContext): Promise<Route> {
     const route = await this.getById(routeId);
-    if (!canRouteTransition(toRouteStatus(route.status), "IN_PROGRESS")) {
+    const status = toRouteStatus(route.status);
+    if (status !== "IN_PROGRESS" && !canRouteTransition(status, "IN_PROGRESS")) {
       throw new BusinessRuleError(
         "ROUTE_NOT_STARTABLE",
         `A ${route.status} route cannot be started; only a PUBLISHED route can.`,
       );
     }
-    const driverId = route.driverId;
+    const started = status === "IN_PROGRESS" ? route : await this.markStarted(route);
+    await TenantContext.withoutDriverScope(async () => {
+      await this.depart(started, await this.openLegsOf(routeId), ctx);
+    });
+    return started;
+  }
 
-    const updated = await this.database
+  private async markStarted(route: Route): Promise<Route> {
+    return this.database
       .withTenant(async (tx) => {
         const rows = await tx
           .update(routes)
           .set({ status: "IN_PROGRESS", actualStartAt: sql`now()`, updatedAt: sql`now()` })
-          .where(eq(routes.id, routeId))
+          .where(eq(routes.id, route.id))
           .returning();
         const row = requireRow(rows, "Route");
         await this.outbox.publish(tx, {
           eventType: "route.started",
           aggregateType: "route",
-          aggregateId: routeId,
-          payload: { routeId, driverId, occurredAt: new Date().toISOString() },
+          aggregateId: route.id,
+          payload: {
+            routeId: route.id,
+            driverId: route.driverId,
+            occurredAt: new Date().toISOString(),
+          },
         });
         return row;
       })
@@ -601,50 +698,149 @@ export class RouteService {
         }
         throw error;
       });
+  }
 
-    // Departing with the parcels aboard is out-for-delivery — but only for legs
-    // whose shipment is already in custody (PICKED_UP / AT_HUB). A just-assigned
-    // shipment must be picked up first; the state-machine guard enforces that.
-    if (driverId !== null) {
-      const stops = await this.selectStops(routeId);
-      const legs = await this.shipments.getLegsForPlanning(unique(stops.flatMap((s) => s.legIds)));
-      const legToStop = new Map<string, string>();
-      for (const stop of stops) {
+  /** The legs still to be served, each with the stop it is on. */
+  private async openLegsOf(routeId: string): Promise<PlannedLeg[]> {
+    const stopOf = new Map<string, string>();
+    for (const stop of await this.stops.list(routeId)) {
+      if (stop.status === "PENDING" || stop.status === "ARRIVED") {
         for (const legId of stop.legIds) {
-          legToStop.set(legId, stop.id);
+          stopOf.set(legId, stop.id);
         }
-      }
-      for (const leg of legs) {
-        if (checkTransition(leg.shipmentStatus, "out_for_delivery").kind !== "allowed") {
-          continue;
-        }
-        const stopId = legToStop.get(leg.legId);
-        await this.shipments.recordEvent(
-          leg.shipmentId,
-          {
-            eventType: "out_for_delivery",
-            legId: leg.legId,
-            routeId,
-            driverId,
-            ...(stopId === undefined ? {} : { routeStopId: stopId }),
-            idempotencyKey: `ofd:${routeId}:${leg.legId}`,
-            // Self-contained per event-storming §2.2: the notification consumer
-            // needs recipient contact + tracking number to SMS the customer (P3),
-            // and it must not import shipment — so the event carries them.
-            payload: {
-              routeId,
-              driverId,
-              trackingNumber: leg.trackingNumber,
-              recipientName: leg.recipientName,
-              recipientPhone: leg.recipientPhone,
-            },
-          },
-          { actor: ctx.actor },
-        );
       }
     }
+    const legs = await this.shipments.getLegsForPlanning([...stopOf.keys()]);
+    return legs.flatMap((leg) => {
+      const stopId = stopOf.get(leg.legId);
+      return stopId === undefined || !OPEN_LEG_STATUSES.has(leg.legStatus) ? [] : [{ leg, stopId }];
+    });
+  }
 
-    return updated;
+  /**
+   * Sends out what the driver has, and leaves behind what they cannot have.
+   *
+   * ⚠️ ONLY WHAT IS ABOARD. Everything planned used to go out with the route, so a
+   * parcel still at another hub became "out for delivery", its recipient got the
+   * SMS, and custody named a driver who had never seen it. A parcel not collected
+   * yet stays on the route: it goes out when the driver collects it.
+   */
+  private async depart(
+    route: Route,
+    planned: readonly PlannedLeg[],
+    ctx: DispatchContext,
+  ): Promise<void> {
+    const driverId = route.driverId;
+    if (driverId === null || planned.length === 0) {
+      return;
+    }
+    // Without hub scanning nobody records a parcel changing vans at the depot, so
+    // the driver leaving with it is the first anyone hears of it.
+    const hubsScan = await this.features.isEnabled(asTenantId(route.tenantId), "MULTI_HUB_ENABLED");
+    const behind: { legId: string; shipmentId: string; reason: LeftBehindReason }[] = [];
+    for (const { leg, stopId } of planned) {
+      if (NOT_COLLECTED.has(leg.shipmentStatus) || leg.shipmentStatus === "OUT_FOR_DELIVERY") {
+        continue;
+      }
+      const reason = notAboard(leg, { driverId, startHubId: route.startHubId, hubsScan });
+      if (reason !== null) {
+        behind.push({ legId: leg.legId, shipmentId: leg.shipmentId, reason });
+        continue;
+      }
+      await this.sendOut(route.id, driverId, leg, stopId, ctx);
+    }
+    await this.stops.leaveBehind(route, behind);
+  }
+
+  private async sendOut(
+    routeId: string,
+    driverId: string,
+    leg: PlanningLeg,
+    stopId: string,
+    ctx: DispatchContext,
+  ): Promise<void> {
+    // A parcel going back to its merchant is loaded, not "out for delivery": the
+    // recipient who refused it must not be told that it is on its way again.
+    const eventType = leg.legType === "RETURN" ? "loaded" : "out_for_delivery";
+    if (checkTransition(leg.shipmentStatus, eventType).kind !== "allowed") {
+      return;
+    }
+    await this.shipments.recordEvent(
+      leg.shipmentId,
+      {
+        eventType,
+        legId: leg.legId,
+        routeId,
+        driverId,
+        routeStopId: stopId,
+        idempotencyKey: `${eventType === "loaded" ? "load" : "ofd"}:${routeId}:${leg.legId}`,
+        // Self-contained per event-storming §2.2: the notification consumer
+        // needs recipient contact + tracking number to SMS the customer (P3),
+        // and it must not import shipment — so the event carries them.
+        payload: {
+          routeId,
+          driverId,
+          trackingNumber: leg.trackingNumber,
+          recipientName: leg.recipientName,
+          recipientPhone: leg.recipientPhone,
+        },
+      },
+      { actor: ctx.actor },
+    );
+  }
+
+  /** A driver on the road collected a planned parcel: it goes out with them now. */
+  async sendOutCollected(shipmentId: string, ctx: DispatchContext): Promise<void> {
+    for (const route of await this.liveRoutesOf(shipmentId)) {
+      const mine = (await this.openLegsOf(route.id)).filter(
+        ({ leg }) =>
+          leg.shipmentId === shipmentId &&
+          leg.shipmentStatus === "PICKED_UP" &&
+          leg.custodyType === "DRIVER" &&
+          leg.custodyId === route.driverId,
+      );
+      await this.depart(route, mine, ctx);
+    }
+  }
+
+  /**
+   * A parcel of a route on the road was booked into a hub: it is not on the van.
+   *
+   * Read as it stands now, not as the event says. The scan that puts a parcel on
+   * the dock in the morning is often handled after the van has left with it.
+   */
+  async dropReturnedToHub(shipmentId: string): Promise<void> {
+    for (const route of await this.liveRoutesOf(shipmentId)) {
+      const back = (await this.openLegsOf(route.id)).filter(
+        ({ leg }) => leg.shipmentId === shipmentId && leg.custodyType === "HUB",
+      );
+      await this.stops.leaveBehind(
+        route,
+        back.map(({ leg }) => ({
+          legId: leg.legId,
+          shipmentId,
+          reason: "BACK_AT_HUB" as const,
+        })),
+      );
+    }
+  }
+
+  private async liveRoutesOf(shipmentId: string): Promise<Route[]> {
+    return this.database.withTenant((tx) =>
+      tx
+        .select()
+        .from(routes)
+        .where(
+          and(
+            eq(routes.status, "IN_PROGRESS"),
+            sql`exists (select 1 from route_stops rs
+                         where rs.route_id = ${routes.id}
+                           and rs.status in ('PENDING', 'ARRIVED')
+                           and rs.leg_ids && array(select l.id from shipment_legs l
+                                                    where l.shipment_id = ${shipmentId}))`,
+          ),
+        ),
+    );
   }
 
   async complete(routeId: string): Promise<Route> {
@@ -655,8 +851,10 @@ export class RouteService {
         `A ${route.status} route cannot be completed; only an IN_PROGRESS route can.`,
       );
     }
-    const stops = await this.selectStops(routeId);
-    const open = stops.filter((s) => !isTerminalStop(s.status));
+    // The whole route, not the driver's view of it: a stop whose parcel was given
+    // to a colleague is invisible to this driver, and still open.
+    const stops = await TenantContext.withoutDriverScope(() => this.stops.list(routeId));
+    const open = stops.filter((s) => !TERMINAL_STOP_STATUSES.has(s.status));
     if (open.length > 0) {
       throw new BusinessRuleError(
         "ROUTE_HAS_OPEN_STOPS",
@@ -668,7 +866,13 @@ export class RouteService {
     return this.database.withTenant(async (tx) => {
       const rows = await tx
         .update(routes)
-        .set({ status: "COMPLETED", actualEndAt: sql`now()`, updatedAt: sql`now()` })
+        .set({
+          status: "COMPLETED",
+          actualEndAt: sql`now()`,
+          // Plan against actual (01-mvp-scope 7.6).
+          actualDurationS: sql`extract(epoch from now() - actual_start_at)::int`,
+          updatedAt: sql`now()`,
+        })
         .where(eq(routes.id, routeId))
         .returning();
       const updated = requireRow(rows, "Route");
@@ -689,131 +893,67 @@ export class RouteService {
     });
   }
 
+  /**
+   * Calls a route off. What was not done goes back to be planned again (§3.9
+   * rule 5); what the driver already has with them stays in their custody until a
+   * hub or another command takes it, because that is where it is.
+   */
   async cancel(routeId: string, input: unknown): Promise<Route> {
-    parseWithZod(cancelRouteSchema, input);
+    const dto = parseWithZod(cancelRouteSchema, input);
     const route = await this.getById(routeId);
     if (!canRouteTransition(toRouteStatus(route.status), "CANCELLED")) {
       throw new BusinessRuleError("ROUTE_TERMINAL", `A ${route.status} route cannot be cancelled.`);
     }
-    // Incomplete stops return to the unassigned pool (domain §3.9 rule 5): the
-    // route becomes CANCELLED, and addStops on another route no longer sees these
-    // legs as planned (its conflict check excludes CANCELLED routes). Shipments
-    // stay as they are — re-adding to a new route replays `assigned`, which the
-    // state machine permits (ASSIGNED → ASSIGNED).
-    return this.database.withTenant(async (tx) => {
+    const openLegs = (await this.stops.list(routeId))
+      .filter((stop) => !TERMINAL_STOP_STATUSES.has(stop.status))
+      .flatMap((stop) => stop.legIds);
+    const cancelled = await this.database.withTenant(async (tx) => {
       const rows = await tx
         .update(routes)
-        .set({ status: "CANCELLED", updatedAt: sql`now()` })
+        .set({ status: "CANCELLED", cancelReason: dto.reason, updatedAt: sql`now()` })
         .where(eq(routes.id, routeId))
         .returning();
-      return requireRow(rows, "Route");
-    });
-  }
-
-  // ── Stop outcomes (driver operations dispatch owns) ──────────────────────────
-
-  /** Marks a stop ARRIVED and emits `stop.arrived` (geofence or driver confirm). */
-  async arriveAtStop(stopId: string): Promise<RouteStopView> {
-    return this.transitionStop(stopId, "ARRIVED", { emit: "stop.arrived" });
-  }
-
-  /**
-   * Resolves a stop as COMPLETED/FAILED/SKIPPED. SKIPPED/FAILED require a reason
-   * (domain §3.10 rule 6) and raise a dispatcher exception via `stop.completed`.
-   */
-  async resolveStop(
-    stopId: string,
-    outcome: "COMPLETED" | "FAILED" | "SKIPPED",
-    reason?: string,
-  ): Promise<RouteStopView> {
-    if (
-      (outcome === "FAILED" || outcome === "SKIPPED") &&
-      (reason === undefined || reason.trim() === "")
-    ) {
-      throw new BusinessRuleError("STOP_REASON_REQUIRED", `A ${outcome} stop requires a reason.`);
-    }
-    return this.transitionStop(stopId, outcome, {
-      emit: "stop.completed",
-      ...(reason === undefined ? {} : { reason }),
-    });
-  }
-
-  /**
-   * Resolves the open stops that serve a shipment once EVERY parcel at the stop
-   * has an outcome: COMPLETED when at least one was delivered, FAILED (reason
-   * `NO_PARCEL_DELIVERED`) when none was. Called after a driver's delivery,
-   * failure or return is recorded (DriverSyncService).
-   *
-   * ⚠️ THE GAP THIS CLOSES. `resolveStop` existed and nothing called it: stops
-   * stayed PENDING whatever happened to their parcels, so `complete` (which
-   * requires every stop terminal) could never succeed for a real route.
-   *
-   * Idempotent and race-safe: each stop is locked and settled only while still
-   * open, so a replayed sync item or two parcels finishing together settle it
-   * once. Read under the caller's RLS: a driver settles only their own stops.
-   */
-  async settleStopsForShipment(shipmentId: string): Promise<void> {
-    const open = await this.database.withTenant((tx) =>
-      tx.execute<{ id: string; leg_ids: string[] }>(sql`
-        select rs.id, rs.leg_ids
-          from route_stops rs
-          join routes r on r.id = rs.route_id
-         where r.status = 'IN_PROGRESS'
-           and rs.status in ('PENDING', 'ARRIVED')
-           and rs.leg_ids && coalesce(
-                 (select array_agg(l.id) from shipment_legs l where l.shipment_id = ${shipmentId}),
-                 '{}'::uuid[])`),
-    );
-    for (const stop of open) {
-      const legs = await this.shipments.getLegsForPlanning(stop.leg_ids);
-      if (legs.length === 0 || legs.some((leg) => !STOP_OUTCOME_STATUSES.has(leg.shipmentStatus))) {
-        continue;
-      }
-      const delivered = legs.some((leg) => leg.shipmentStatus === "DELIVERED");
-      await this.database.withTenant(async (tx) => {
-        const locked = await tx
-          .select({
-            status: routeStops.status,
-            routeId: routeStops.routeId,
-            legIds: routeStops.legIds,
-          })
-          .from(routeStops)
-          .where(eq(routeStops.id, stop.id))
-          .for("update");
-        const row = locked[0];
-        if (row === undefined || ["COMPLETED", "FAILED", "SKIPPED"].includes(row.status)) {
-          return;
-        }
-        const outcome = delivered ? "COMPLETED" : "FAILED";
-        await tx
-          .update(routeStops)
-          .set({
-            status: outcome,
-            actualDepartureAt: sql`now()`,
-            updatedAt: sql`now()`,
-            ...(delivered ? {} : { failureReason: "NO_PARCEL_DELIVERED" }),
-          })
-          .where(eq(routeStops.id, stop.id));
-        await this.outbox.publish(tx, {
-          eventType: "stop.completed",
-          aggregateType: "route",
-          aggregateId: row.routeId,
-          payload: {
-            routeStopId: stop.id,
-            routeId: row.routeId,
-            legIds: row.legIds,
-            outcome,
-            occurredAt: new Date().toISOString(),
-          },
-        });
+      const row = requireRow(rows, "Route");
+      await this.outbox.publish(tx, {
+        eventType: "route.cancelled",
+        aggregateType: "route",
+        aggregateId: routeId,
+        payload: {
+          routeId,
+          routeCode: row.code,
+          driverId: row.driverId,
+          previousStatus: route.status,
+          releasedLegIds: openLegs,
+          occurredAt: new Date().toISOString(),
+        },
       });
-    }
+      await this.audit.record(tx, {
+        action: "route.cancelled",
+        resourceType: "route",
+        resourceId: routeId,
+        context: { code: row.code, from: route.status, reason: dto.reason },
+      });
+      return row;
+    });
+    await this.shipments.releaseLegs(openLegs);
+    return cancelled;
   }
 
   // ── Queries ──────────────────────────────────────────────────────────────────
 
   async getById(id: string): Promise<Route> {
     return this.database.withTenant(async (tx) => this.requireRoute(tx, id));
+  }
+
+  /** One route with the names, progress and delay the board shows. */
+  async getSummary(id: string): Promise<RouteSummary> {
+    return this.database.withTenant(async (tx) => {
+      const summary = (await summarise(tx, [await this.requireRoute(tx, id)]))[0];
+      if (summary === undefined) {
+        throw new NotFoundError("Route");
+      }
+      return summary;
+    });
   }
 
   async list(input: unknown = {}): Promise<RoutePage> {
@@ -833,40 +973,25 @@ export class RouteService {
         .orderBy(desc(routes.id))
         .limit(limit + 1);
       if (rows.length > limit) {
-        const items = rows.slice(0, limit);
-        return { items, nextCursor: items[items.length - 1]?.id ?? null };
+        const items = await summarise(tx, rows.slice(0, limit));
+        return { items, nextCursor: items.at(-1)?.id ?? null };
       }
-      return { items: rows, nextCursor: null };
+      return { items: await summarise(tx, rows), nextCursor: null };
     });
   }
 
   async getStops(routeId: string): Promise<RouteStopView[]> {
     await this.getById(routeId); // 404 if absent / other tenant
-    return this.selectStops(routeId);
+    return this.stops.list(routeId);
   }
 
   /** The driver's day — the single payload the app caches for offline operation. */
   async getManifest(routeId: string): Promise<ManifestView> {
     const route = await this.getById(routeId);
-    const stops = await this.selectStops(routeId);
+    const stops = await this.stops.list(routeId);
     const legs = await this.shipments.getLegsForPlanning(unique(stops.flatMap((s) => s.legIds)));
     const legById = new Map<string, PlanningLeg>(legs.map((l) => [l.legId, l]));
-
-    const addressIds = unique(
-      stops.map((s) => s.addressId).filter((id): id is string => id !== null),
-    );
-    const addressById = new Map<
-      string,
-      { line1: string | null; city: string | null; accessNotes: string | null }
-    >();
-    for (const addressId of addressIds) {
-      const a = await this.addresses.getById(addressId);
-      addressById.set(addressId, {
-        line1: streetLine(a),
-        city: a.city,
-        accessNotes: a.accessNotes,
-      });
-    }
+    const addressById = await this.addresses.getManyByIds(stops.flatMap((s) => s.addressId ?? []));
 
     let codExpected = 0n;
     const seenShipments = new Set<string>();
@@ -902,8 +1027,11 @@ export class RouteService {
         latitude: stop.latitude,
         longitude: stop.longitude,
         plannedArrivalAt: stop.plannedArrivalAt,
+        actualArrivalAt: stop.actualArrivalAt,
+        actualDepartureAt: stop.actualDepartureAt,
+        failureReason: stop.failureReason,
         addressId: stop.addressId,
-        address: stop.addressId === null ? null : (addressById.get(stop.addressId) ?? null),
+        address: addressText(addressById.get(stop.addressId ?? "")),
         shipments: [...shipmentMap.values()],
       };
     });
@@ -944,12 +1072,8 @@ export class RouteService {
    * actually drives, which only this method knows.
    */
   async getPlan(routeId: string): Promise<RoutePlan> {
-    return this.plan(routeId);
-  }
-
-  private async plan(routeId: string): Promise<RoutePlan> {
     const route = await this.getById(routeId);
-    const stops = await this.selectStops(routeId);
+    const stops = await this.stops.list(routeId);
     const legs = await this.shipments.getLegsForPlanning(unique(stops.flatMap((s) => s.legIds)));
     const load = summariseLoad(legs);
     const capacity =
@@ -966,100 +1090,6 @@ export class RouteService {
     };
   }
 
-  private async selectStops(routeId: string): Promise<RouteStopView[]> {
-    return this.database.withTenant(async (tx) => {
-      const rows = await tx
-        .select({
-          id: routeStops.id,
-          routeId: routeStops.routeId,
-          sequence: routeStops.sequence,
-          type: routeStops.type,
-          status: routeStops.status,
-          locked: routeStops.locked,
-          addressId: routeStops.addressId,
-          hubId: routeStops.hubId,
-          latitude: sql<number | null>`ST_Y(${routeStops.location}::geometry)`,
-          longitude: sql<number | null>`ST_X(${routeStops.location}::geometry)`,
-          plannedArrivalAt: routeStops.plannedArrivalAt,
-          serviceDurationS: routeStops.serviceDurationS,
-          legIds: routeStops.legIds,
-          failureReason: routeStops.failureReason,
-        })
-        .from(routeStops)
-        .where(eq(routeStops.routeId, routeId))
-        .orderBy(asc(routeStops.sequence));
-      return rows.map((r) => ({
-        ...r,
-        type: r.type as RouteStopType,
-        status: r.status as RouteStopStatus,
-      }));
-    });
-  }
-
-  private async transitionStop(
-    stopId: string,
-    to: RouteStopStatus,
-    options: { emit: "stop.arrived" | "stop.completed"; reason?: string },
-  ): Promise<RouteStopView> {
-    return this.database.withTenant(async (tx) => {
-      const existing = await tx.select().from(routeStops).where(eq(routeStops.id, stopId)).limit(1);
-      const stop = existing[0];
-      if (stop === undefined) {
-        throw new NotFoundError("RouteStop");
-      }
-      const nowFields =
-        to === "ARRIVED" ? { actualArrivalAt: sql`now()` } : { actualDepartureAt: sql`now()` };
-      await tx
-        .update(routeStops)
-        .set({
-          status: to,
-          updatedAt: sql`now()`,
-          ...nowFields,
-          ...(options.reason === undefined ? {} : { failureReason: options.reason }),
-        })
-        .where(eq(routeStops.id, stopId));
-
-      await this.outbox.publish(tx, {
-        eventType: options.emit,
-        aggregateType: "route",
-        aggregateId: stop.routeId,
-        payload: {
-          routeStopId: stopId,
-          routeId: stop.routeId,
-          legIds: stop.legIds,
-          outcome: to,
-          occurredAt: new Date().toISOString(),
-        },
-      });
-
-      const refreshed = await tx
-        .select({
-          id: routeStops.id,
-          routeId: routeStops.routeId,
-          sequence: routeStops.sequence,
-          type: routeStops.type,
-          status: routeStops.status,
-          locked: routeStops.locked,
-          addressId: routeStops.addressId,
-          hubId: routeStops.hubId,
-          latitude: sql<number | null>`ST_Y(${routeStops.location}::geometry)`,
-          longitude: sql<number | null>`ST_X(${routeStops.location}::geometry)`,
-          plannedArrivalAt: routeStops.plannedArrivalAt,
-          serviceDurationS: routeStops.serviceDurationS,
-          legIds: routeStops.legIds,
-          failureReason: routeStops.failureReason,
-        })
-        .from(routeStops)
-        .where(eq(routeStops.id, stopId))
-        .limit(1);
-      const row = refreshed[0];
-      if (row === undefined) {
-        throw new NotFoundError("RouteStop");
-      }
-      return { ...row, type: row.type as RouteStopType, status: row.status as RouteStopStatus };
-    });
-  }
-
   private async nextOrdinal(tx: TenantTransaction, plannedDate: string): Promise<number> {
     const rows = await tx
       .select({ count: sql<number>`count(*)::int` })
@@ -1068,53 +1098,59 @@ export class RouteService {
     return (rows[0]?.count ?? 0) + 1;
   }
 
-  private async refreshStopCount(tx: TenantTransaction, routeId: string): Promise<void> {
-    const rows = await tx
-      .select({ count: sql<number>`count(*)::int` })
-      .from(routeStops)
-      .where(eq(routeStops.routeId, routeId));
-    await tx
-      .update(routes)
-      .set({ stopCount: rows[0]?.count ?? 0, updatedAt: sql`now()` })
-      .where(eq(routes.id, routeId));
+  /** What each leg resolves to on the ground, with one read per kind of place. */
+  async targetsFor(legs: readonly PlanningLeg[]): Promise<ReadonlyMap<string, StopTarget>> {
+    const addressById = await this.addresses.getManyByIds(
+      legs.flatMap((leg) => (leg.legType === "PICKUP" ? leg.fromAddressId : leg.toAddressId) ?? []),
+    );
+    const targets = new Map<string, StopTarget>();
+    for (const leg of legs) {
+      targets.set(leg.legId, await this.targetForLeg(leg, addressById));
+    }
+    return targets;
   }
 
-  private async targetForLeg(leg: PlanningLeg): Promise<StopTarget> {
-    if (leg.legType === "PICKUP") {
-      const addressId = requireLegAddress(leg.fromAddressId, leg.legId, "pickup");
-      const location = await this.addressLocation(addressId);
-      return { type: "PICKUP", addressId, hubId: null, location };
+  private async targetForLeg(
+    leg: PlanningLeg,
+    addressById: ReadonlyMap<string, AddressView>,
+  ): Promise<StopTarget> {
+    const type = leg.legType === "PICKUP" ? "PICKUP" : "DELIVERY";
+    const addressId = type === "PICKUP" ? leg.fromAddressId : leg.toAddressId;
+    if (addressId !== null) {
+      const address = addressById.get(addressId);
+      if (address === undefined) {
+        throw new NotFoundError("Address");
+      }
+      if (address.latitude === null || address.longitude === null) {
+        // Low/zero geocode confidence leaves an address unlocatable; it cannot be
+        // sequenced. This is the MENA address-quality control surfacing in dispatch.
+        throw new BusinessRuleError(
+          "GEOCODE_CONFIDENCE_TOO_LOW",
+          `The address of ${leg.trackingNumber} is not on the map yet; place it before planning it.`,
+        );
+      }
+      return {
+        type,
+        addressId,
+        hubId: null,
+        location: { lat: address.latitude, lng: address.longitude },
+        phone: leg.recipientPhone,
+      };
     }
-    if (leg.toAddressId !== null) {
-      const location = await this.addressLocation(leg.toAddressId);
-      return { type: "DELIVERY", addressId: leg.toAddressId, hubId: null, location };
-    }
-    if (leg.toHubId !== null) {
+    if (type === "DELIVERY" && leg.toHubId !== null) {
       const hub = await this.hubs.getById(leg.toHubId);
       return {
         type: "HUB_UNLOAD",
         addressId: null,
         hubId: leg.toHubId,
         location: { lat: hub.latitude, lng: hub.longitude },
+        phone: "",
       };
     }
     throw new BusinessRuleError(
       "STOP_TARGET_MISSING",
       `Leg ${leg.legId} has no address or hub to visit.`,
     );
-  }
-
-  private async addressLocation(addressId: string): Promise<LatLng> {
-    const address = await this.addresses.getById(addressId);
-    if (address.latitude === null || address.longitude === null) {
-      // Low/zero geocode confidence leaves an address unlocatable; it cannot be
-      // sequenced. This is the MENA address-quality control surfacing in dispatch.
-      throw new BusinessRuleError(
-        "GEOCODE_CONFIDENCE_TOO_LOW",
-        `Address ${addressId} has no usable location; resolve it before dispatch.`,
-      );
-    }
-    return { lat: address.latitude, lng: address.longitude };
   }
 
   private async startLocation(route: Route): Promise<LatLng | null> {
@@ -1125,31 +1161,86 @@ export class RouteService {
     return { lat: hub.latitude, lng: hub.longitude };
   }
 
+  /**
+   * A leg waits on at most one route. Only a stop somebody still has to visit
+   * counts: a parcel whose delivery failed on the morning's route, or whose stop
+   * was skipped, is there to be planned again.
+   */
   private async assertLegsNotPlannedElsewhere(
     tx: TenantTransaction,
     routeId: string,
     legIds: readonly string[],
   ): Promise<void> {
-    const legArray = sql`ARRAY[${sql.join(
-      legIds.map((id) => sql`${id}`),
-      sql`, `,
-    )}]::uuid[]`;
     const rows = await tx
-      .select({ routeId: routeStops.routeId })
+      .select({ code: routes.code })
       .from(routeStops)
       .innerJoin(routes, eq(routeStops.routeId, routes.id))
       .where(
         and(
-          sql`${routeStops.legIds} && ${legArray}`,
+          sql`${routeStops.legIds} && ${uuidArray(legIds)}`,
           ne(routes.id, routeId),
-          ne(routes.status, "CANCELLED"),
+          inArray(routeStops.status, [...OPEN_STOP_STATUSES]),
+          notInArray(routes.status, ["COMPLETED", "CANCELLED"]),
         ),
       )
       .limit(1);
-    if (rows.length > 0) {
+    const other = rows[0];
+    if (other !== undefined) {
       throw new ConflictError(
         "LEG_ALREADY_PLANNED",
-        "One or more legs are already planned on another active route.",
+        `One or more of these parcels are already planned on route ${other.code}.`,
+      );
+    }
+  }
+
+  /** Whoever and whatever is named exists and can work today. */
+  private async assertAssignable(choice: {
+    readonly driverId?: string | null | undefined;
+    readonly vehicleId?: string | null | undefined;
+    readonly startHubId?: string | null | undefined;
+    readonly endHubId?: string | null | undefined;
+  }): Promise<void> {
+    if (typeof choice.driverId === "string") {
+      const driver = await this.drivers.getById(choice.driverId);
+      if (driver.status !== "ACTIVE") {
+        throw new BusinessRuleError(
+          "DRIVER_NOT_ACTIVE",
+          `This driver is ${driver.status} and cannot be given a route.`,
+        );
+      }
+    }
+    if (typeof choice.vehicleId === "string") {
+      const vehicle = await this.vehicles.getById(choice.vehicleId);
+      if (vehicle.status !== "ACTIVE") {
+        throw new BusinessRuleError(
+          "VEHICLE_NOT_ACTIVE",
+          `This vehicle is ${vehicle.status} and cannot be given a route.`,
+        );
+      }
+    }
+    for (const hubId of [choice.startHubId, choice.endHubId]) {
+      if (typeof hubId === "string") {
+        await this.hubs.getById(hubId);
+      }
+    }
+  }
+
+  /**
+   * A driver whose cash is disputed collects no more until it is settled
+   * (§3.13 rule 8). Parcels with nothing to collect are not affected.
+   */
+  private async assertMayCarryCash(driverId: string, legs: readonly PlanningLeg[]): Promise<void> {
+    if (legs.every((leg) => leg.codAmountMinor === 0n)) {
+      return;
+    }
+    const disputed = await this.database.withTenant((tx) =>
+      tx.execute(sql`select 1 from cod_remittances
+                      where driver_id = ${driverId} and status = 'DISPUTED' limit 1`),
+    );
+    if (disputed.length > 0) {
+      throw new BusinessRuleError(
+        "DRIVER_COD_FROZEN",
+        "This driver has a disputed cash handover. Settle it, or give them a route without cash on delivery.",
       );
     }
   }
@@ -1256,24 +1347,58 @@ function assertAllLegsFound(requested: readonly string[], found: readonly Planni
   }
 }
 
-function requireLegAddress(addressId: string | null, legId: string, kind: string): string {
-  if (addressId === null) {
-    throw new BusinessRuleError("STOP_TARGET_MISSING", `Leg ${legId} has no ${kind} address.`);
-  }
-  return addressId;
+function addressText(address: AddressView | undefined): ManifestStop["address"] {
+  return address === undefined
+    ? null
+    : { line1: streetLine(address), city: address.city, accessNotes: address.accessNotes };
 }
 
-/** A shipment status that settles its stop for today: delivered, or given up on here. */
-const STOP_OUTCOME_STATUSES: ReadonlySet<string> = new Set([
+/** A leg that is still to be done (docs/02 §3.7). */
+const OPEN_LEG_STATUSES: ReadonlySet<string> = new Set(["PLANNED", "ASSIGNED", "IN_PROGRESS"]);
+/** Nobody at the courier has the parcel yet. */
+const NOT_COLLECTED: ReadonlySet<string> = new Set(["CREATED", "ASSIGNED"]);
+/** With a driver on the road, or finished: not something to plan now. */
+const NOT_PLANNABLE: ReadonlySet<string> = new Set([
+  "OUT_FOR_DELIVERY",
   "DELIVERED",
-  "ATTEMPT_FAILED",
-  "RETURN_PENDING",
   "RETURNED",
   "CANCELLED",
 ]);
 
-function isTerminalStop(status: RouteStopStatus): boolean {
-  return status === "COMPLETED" || status === "FAILED" || status === "SKIPPED";
+interface PlannedLeg {
+  readonly leg: PlanningLeg;
+  readonly stopId: string;
+}
+
+function assertPlannable(legs: readonly PlanningLeg[]): void {
+  const refused = legs.find(
+    (leg) => !OPEN_LEG_STATUSES.has(leg.legStatus) || NOT_PLANNABLE.has(leg.shipmentStatus),
+  );
+  if (refused !== undefined) {
+    throw new BusinessRuleError(
+      "SHIPMENT_NOT_PLANNABLE",
+      `${refused.trackingNumber} is ${refused.shipmentStatus} and cannot be put on a route now.`,
+    );
+  }
+}
+
+/** Why the departing driver cannot have this parcel, or null when they do. */
+function notAboard(
+  leg: PlanningLeg,
+  van: { driverId: string; startHubId: string | null; hubsScan: boolean },
+): LeftBehindReason | null {
+  if (leg.shipmentStatus === "IN_TRANSIT") {
+    return "IN_TRANSIT";
+  }
+  if (leg.custodyId === null) {
+    return null; // collected by office staff: nobody else is on record as having it
+  }
+  if (leg.custodyType === "HUB") {
+    return van.startHubId === null || leg.custodyId === van.startHubId ? null : "AT_ANOTHER_HUB";
+  }
+  return leg.custodyType === "DRIVER" && leg.custodyId !== van.driverId && van.hubsScan
+    ? "HELD_BY_ANOTHER_DRIVER"
+    : null;
 }
 
 function tallyStops(stops: readonly RouteStopView[]): {
@@ -1340,19 +1465,22 @@ function capacityExceeded(dimension: string, load: number, limit: number): Busin
   );
 }
 
-function groupKey(target: StopTarget): string {
-  return `${target.type}:${target.addressId ?? target.hubId ?? "BREAK"}`;
+/**
+ * What makes two parcels one stop: the same hub, the same address, or the same
+ * person at the same point.
+ *
+ * The address id alone never matched in practice. Every imported parcel gets its
+ * own address row, so ten parcels for one shop were ten stops at one door.
+ */
+function stopKey(target: StopTarget): string {
+  if (target.hubId !== null) {
+    return `${target.type}:hub:${target.hubId}`;
+  }
+  const { lat, lng } = target.location;
+  return `${target.type}:${target.phone}:${lat.toFixed(5)}:${lng.toFixed(5)}`;
 }
 
-function stopGroupKey(stop: {
-  type: string;
-  addressId: string | null;
-  hubId: string | null;
-}): string {
-  return `${stop.type}:${stop.addressId ?? stop.hubId ?? "BREAK"}`;
-}
-
-function requireTarget(targets: Map<string, StopTarget>, legId: string): StopTarget {
+function requireTarget(targets: ReadonlyMap<string, StopTarget>, legId: string): StopTarget {
   const t = targets.get(legId);
   if (t === undefined) {
     throw new Error(`no resolved target for leg ${legId}`);
@@ -1373,6 +1501,69 @@ function unique(values: readonly string[]): string[] {
 }
 
 type LocatedStop = RouteStopView & { latitude: number; longitude: number };
+
+function isLocated(stop: RouteStopView): stop is LocatedStop {
+  return stop.latitude !== null && stop.longitude !== null;
+}
+
+/** Names, progress and delay for a page of routes, in one read. */
+async function summarise(tx: TenantTransaction, page: readonly Route[]): Promise<RouteSummary[]> {
+  if (page.length === 0) {
+    return [];
+  }
+  const rows = await tx.execute<{
+    id: string;
+    driver_name: string | null;
+    vehicle_plate: string | null;
+    start_hub_name: string | null;
+    total: number;
+    completed: number;
+    failed: number;
+    skipped: number;
+    parcels: number;
+    delay_minutes: number | null;
+  }>(sql`
+    select r.id,
+           (select d.full_name from drivers d where d.id = r.driver_id) as driver_name,
+           (select v.plate_number from vehicles v where v.id = r.vehicle_id) as vehicle_plate,
+           (select h.name from hubs h where h.id = r.start_hub_id) as start_hub_name,
+           s.total, s.completed, s.failed, s.skipped, s.parcels,
+           case r.status
+             when 'IN_PROGRESS'
+               then greatest(0, floor(extract(epoch from now() - s.next_arrival) / 60))::int
+             when 'PUBLISHED'
+               then greatest(0, floor(extract(epoch from now() - r.planned_start_at) / 60))::int
+           end as delay_minutes
+      from routes r
+      cross join lateral (
+        select count(*)::int as total,
+               count(*) filter (where rs.status = 'COMPLETED')::int as completed,
+               count(*) filter (where rs.status = 'FAILED')::int as failed,
+               count(*) filter (where rs.status = 'SKIPPED')::int as skipped,
+               coalesce(sum(cardinality(rs.leg_ids)), 0)::int as parcels,
+               min(rs.planned_arrival_at)
+                 filter (where rs.status in ('PENDING', 'ARRIVED')) as next_arrival
+          from route_stops rs where rs.route_id = r.id) s
+     where r.id = any (${uuidArray(page.map((route) => route.id))})`);
+  const byId = new Map(rows.map((row) => [row.id, row]));
+  return page.map((route) => {
+    const row = byId.get(route.id);
+    return {
+      ...route,
+      driverName: row?.driver_name ?? null,
+      vehiclePlate: row?.vehicle_plate ?? null,
+      startHubName: row?.start_hub_name ?? null,
+      progress: {
+        total: row?.total ?? 0,
+        completed: row?.completed ?? 0,
+        failed: row?.failed ?? 0,
+        skipped: row?.skipped ?? 0,
+        parcels: row?.parcels ?? 0,
+      },
+      delayMinutes: row?.delay_minutes ?? null,
+    };
+  });
+}
 
 /** Keeps the stops' current order (feature flag off — no re-sequencing). */
 function manualOrder(

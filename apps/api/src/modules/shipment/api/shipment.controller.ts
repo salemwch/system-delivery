@@ -35,7 +35,7 @@ import type {
   MerchantStats,
 } from "../application/shipment-stats.service.js";
 import { ShipmentService } from "../application/shipment.service.js";
-import type { ShipmentEventView } from "../application/shipment.service.js";
+import type { ShipmentEventView, ShipmentLegView } from "../application/shipment.service.js";
 import { commandContextOf } from "./command-context.js";
 import { ShipmentTraceabilityService } from "../application/traceability.service.js";
 import type {
@@ -497,6 +497,13 @@ export class ShipmentController {
       origin: toAddress(origin),
       destination: toAddress(destination),
     };
+  }
+
+  /** Who carries it and on which route: planning detail, so not for a merchant. */
+  @Get(":id/legs")
+  @RequirePermissions("shipment:read", "route:read")
+  async getLegs(@Param("id") id: string): Promise<{ data: readonly ShipmentLegView[] }> {
+    return { data: await this.shipments.getLegs(id) };
   }
 
   @Get(":id/events")

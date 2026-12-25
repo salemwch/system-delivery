@@ -219,6 +219,10 @@ Modelled from MVP even though MVP uses a single leg, because retrofitting is a s
 | `service_duration_s` | `INTEGER` | Learned per location type — a major ETA accuracy factor |
 | `locked` | `BOOLEAN` | Prevents re-optimization from reshuffling communicated stops |
 
+`routes.cancel_reason` (0055) keeps why a route was cancelled. A GIN index on `route_stops.leg_ids` finds the stop serving a leg.
+
+**`dispatch_exceptions` (0055)** holds what a dispatcher must decide. `kind` is `OFFLINE_ITEM_REFUSED` · `STOP_SKIPPED` · `PARCEL_LEFT_BEHIND` · `MANIFEST_DISCREPANCY` · `POD_FAR_FROM_ADDRESS`, with composite foreign keys to the shipment, route, manifest and driver it concerns. `UNIQUE (tenant_id, dedupe_key)` makes a redelivered event raise it once. `detail` carries codes and numbers, never a name or a phone. A driver session reaches only its own rows (an offline action refused during sync is written by it), a merchant none, and nobody may delete one.
+
 ### 4.6 `pod` — proof of delivery
 
 | Column | Type | Notes |

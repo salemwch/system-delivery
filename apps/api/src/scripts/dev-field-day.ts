@@ -9,7 +9,9 @@ import { AddressService } from "../modules/directory/application/address.service
 import { MerchantService } from "../modules/directory/application/merchant.service.js";
 import { RecipientService } from "../modules/directory/application/recipient.service.js";
 import { ManualGeocodingProvider } from "../modules/directory/infrastructure/manual-geocoding.provider.js";
+import { DispatchExceptionService } from "../modules/dispatch/application/exception.service.js";
 import { HeuristicOptimizationProvider } from "../modules/dispatch/application/optimization.provider.js";
+import { RouteStopService } from "../modules/dispatch/application/route-stop.service.js";
 import { RouteService } from "../modules/dispatch/application/route.service.js";
 import { DriverService } from "../modules/fleet/application/driver.service.js";
 import { VehicleService } from "../modules/fleet/application/vehicle.service.js";
@@ -93,6 +95,7 @@ async function main(): Promise<void> {
     const routes = new RouteService(
       db,
       outbox,
+      audit,
       new FeatureService(db, audit),
       new HeuristicOptimizationProvider(),
       shipments,
@@ -100,6 +103,7 @@ async function main(): Promise<void> {
       drivers,
       hubs,
       addresses,
+      new RouteStopService(db, outbox, shipments, new DispatchExceptionService(db, audit)),
     );
 
     let tenantId;

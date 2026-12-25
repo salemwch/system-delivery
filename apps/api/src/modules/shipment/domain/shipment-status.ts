@@ -149,13 +149,52 @@ const EVENT_TARGET_STATUS: Readonly<Record<ShipmentEventType, ShipmentStatus | n
   cancelled: "CANCELLED",
 };
 
-export function targetStatusFor(eventType: ShipmentEventType): ShipmentStatus | null {
-  return EVENT_TARGET_STATUS[eventType];
+/**
+ * Where a parcel already is when a dispatcher plans it onto a route.
+ *
+ * `assigned` drives CREATED to ASSIGNED, which means "a driver will collect it".
+ * A parcel the courier already holds is past that: planning it names its next
+ * driver and changes nothing else. Without this the last mile of every parcel
+ * that went through a hub had no driver on record, and the driver's own access
+ * (I28) hid it from them.
+ */
+const PLANNED_IN_PLACE: ReadonlySet<ShipmentStatus> = new Set<ShipmentStatus>([
+  "PICKED_UP",
+  "AT_HUB",
+  "IN_TRANSIT",
+  "ATTEMPT_FAILED",
+  "RETURN_PENDING",
+]);
+
+/**
+ * A parcel going back stays RETURN_PENDING until its merchant has it.
+ *
+ * These move it between hubs like any other, but not out of its return. As
+ * statuses they did: a refused parcel scanned in at the hub became AT_HUB, an
+ * ordinary parcel again, and from there could go out to the recipient who had
+ * refused it and could not be handed back to its merchant.
+ */
+const MOVES_A_RETURN: ReadonlySet<ShipmentEventType> = new Set<ShipmentEventType>([
+  "arrived_at_hub",
+  "departed",
+]);
+
+/** The status after `eventType`, or `null` when the parcel keeps the one it has. */
+export function targetStatusFor(
+  eventType: ShipmentEventType,
+  from: ShipmentStatus,
+): ShipmentStatus | null {
+  const inPlace =
+    (eventType === "assigned" && PLANNED_IN_PLACE.has(from)) ||
+    (from === "RETURN_PENDING" && MOVES_A_RETURN.has(eventType));
+  return inPlace ? null : EVENT_TARGET_STATUS[eventType];
 }
 
 /** The source statuses in which an annotation (no-transition) event is valid. */
 const ANNOTATION_SOURCES: Readonly<Record<string, ReadonlySet<ShipmentStatus>>> = {
-  loaded: new Set<ShipmentStatus>(["AT_HUB"]),
+  assigned: PLANNED_IN_PLACE,
+  // RETURN_PENDING: a parcel leaving on a route to go back to its merchant.
+  loaded: new Set<ShipmentStatus>(["AT_HUB", "RETURN_PENDING"]),
   arrived_at_stop: new Set<ShipmentStatus>(["OUT_FOR_DELIVERY"]),
   delivery_attempted: new Set<ShipmentStatus>(["OUT_FOR_DELIVERY"]),
 };
@@ -192,7 +231,7 @@ const TRANSITIONS: Readonly<
     RETURN_PENDING: "ALLOW",
     CANCELLED: "OVERRIDE",
   },
-  RETURN_PENDING: { AT_HUB: "ALLOW", IN_TRANSIT: "ALLOW", RETURNED: "ALLOW" },
+  RETURN_PENDING: { RETURNED: "ALLOW" },
   DELIVERED: {},
   RETURNED: {},
   CANCELLED: {},
@@ -225,7 +264,7 @@ export function checkTransition(
     };
   }
 
-  const target = targetStatusFor(eventType);
+  const target = targetStatusFor(eventType, from);
   if (target === null) {
     const sources = ANNOTATION_SOURCES[eventType];
     if (sources !== undefined && !sources.has(from)) {
@@ -264,6 +303,12 @@ export function custodyAfter(
     case "picked_up":
     case "out_for_delivery":
       return { type: "DRIVER", id: context.driverId ?? null };
+    case "loaded":
+      // Onto a driver's van, or onto a manifest: a manifest names no driver, and
+      // moves custody when the far hub receives it (domain §3.11 rule 5).
+      return typeof context.driverId === "string"
+        ? { type: "DRIVER", id: context.driverId }
+        : undefined;
     case "arrived_at_hub":
     case "returned":
       return { type: "HUB", id: context.hubId ?? null };

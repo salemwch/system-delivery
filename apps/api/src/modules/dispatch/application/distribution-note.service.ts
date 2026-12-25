@@ -35,7 +35,10 @@ export class DistributionNoteService {
     private readonly currency: CurrencyService,
   ) {}
 
-  async render(routeId: string, locale?: string): Promise<RenderedDistributionNote> {
+  async render(
+    routeId: string,
+    options: { readonly locale?: string | undefined; readonly showCod: boolean },
+  ): Promise<RenderedDistributionNote> {
     const plan = await this.routes.getPlan(routeId);
     const { route, stops } = plan;
 
@@ -47,7 +50,7 @@ export class DistributionNoteService {
     }
 
     const profile = await this.tenants.profile();
-    const resolvedLocale = toDocumentLocale(locale ?? profile.defaultLocale);
+    const resolvedLocale = toDocumentLocale(options.locale ?? profile.defaultLocale);
 
     // Every leg on the route, in one query rather than one per stop.
     const legIds = stops.flatMap((stop) => stop.legIds);
@@ -59,14 +62,8 @@ export class DistributionNoteService {
 
     // Address text for every delivery stop, deduplicated — a route with two
     // parcels to one building must not fetch it twice.
-    const addressIds = [
-      ...new Set(legs.map((leg) => leg.toAddressId).filter((id): id is string => id !== null)),
-    ];
-    const addresses = new Map(
-      (await Promise.all(addressIds.map((id) => this.addresses.getById(id)))).map((address) => [
-        address.id,
-        address,
-      ]),
+    const addresses = await this.addresses.getManyByIds(
+      legs.flatMap((leg) => leg.toAddressId ?? []),
     );
 
     // The manifest follows the STOP order, which is the order the driver
@@ -82,7 +79,7 @@ export class DistributionNoteService {
 
     const manifest: DistributionStop[] = ordered.map((leg, index) => {
       codTotalMinor += leg.codAmountMinor;
-      const address = leg.toAddressId === null ? null : addresses.get(leg.toAddressId);
+      const address = addresses.get(leg.toAddressId ?? "");
       return {
         // Renumbered 1..n for the paper. A driver ticks line 7, not stop id
         // 019fe1…, and gaps from removed stops would make the list read wrong.
@@ -90,10 +87,10 @@ export class DistributionNoteService {
         trackingNumber: leg.trackingNumber,
         recipientName: leg.recipientName,
         recipientPhone: leg.recipientPhone,
-        addressLine:
-          address === undefined || address === null ? "—" : addressLines(address).join(", "),
+        addressLine: address === undefined ? "—" : addressLines(address).join(", "),
+        collectsCash: leg.codAmountMinor > 0n,
         codAmount:
-          leg.codAmountMinor > 0n
+          leg.codAmountMinor > 0n && options.showCod
             ? formatDocumentAmount(leg.codAmountMinor, exponent, resolvedLocale)
             : null,
       };
@@ -114,7 +111,9 @@ export class DistributionNoteService {
       timezone: profile.timezone,
       stops: manifest,
       codTotal:
-        codTotalMinor > 0n ? formatDocumentAmount(codTotalMinor, exponent, resolvedLocale) : null,
+        codTotalMinor > 0n && options.showCod
+          ? formatDocumentAmount(codTotalMinor, exponent, resolvedLocale)
+          : null,
       currency,
     });
 

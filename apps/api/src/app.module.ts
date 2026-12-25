@@ -4,7 +4,7 @@ import { LoggerModule } from "nestjs-pino";
 import { ComplaintModule } from "./modules/complaint/index.js";
 import { CustodyModule } from "./modules/custody/index.js";
 import { DirectoryModule } from "./modules/directory/index.js";
-import { DispatchModule } from "./modules/dispatch/index.js";
+import { DispatchEventHandler, DispatchModule } from "./modules/dispatch/index.js";
 import { FinanceModule, LedgerEventHandler } from "./modules/finance/index.js";
 import { FleetModule } from "./modules/fleet/index.js";
 import { IdentityModule } from "./modules/identity/index.js";
@@ -138,13 +138,15 @@ import { DatabaseModule } from "./shared/database/database.module.js";
         PickupScanEventHandler,
         LedgerEventHandler,
         CodStatusEventHandler,
+        DispatchEventHandler,
       ],
       useFactory: (
         notification: NotificationEventHandler,
         pickupScan: PickupScanEventHandler,
         ledger: LedgerEventHandler,
         codStatus: CodStatusEventHandler,
-      ) => [notification, pickupScan, ledger, codStatus],
+        dispatch: DispatchEventHandler,
+      ) => [notification, pickupScan, ledger, codStatus, dispatch],
     },
   ],
 })

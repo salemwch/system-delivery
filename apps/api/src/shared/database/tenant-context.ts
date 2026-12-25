@@ -93,6 +93,27 @@ export const TenantContext = {
     return storage.run(state, fn);
   },
 
+  /**
+   * Runs `fn` with the whole tenant in view instead of one driver's part of it.
+   *
+   * For what the SERVER decides about a route after checking that it is the
+   * caller's: whether every stop is settled, which parcels stay behind. Under the
+   * driver's own scope a parcel re-planned to a colleague is invisible, and a
+   * check that every stop is settled passes because the open one cannot be seen.
+   * Never for returning data to a driver.
+   */
+  withoutDriverScope<T>(fn: () => T): T {
+    const state = storage.getStore();
+    if (state?.driverId === undefined) {
+      return fn();
+    }
+    const whole: { -readonly [K in keyof TenantContextState]: TenantContextState[K] } = {
+      ...state,
+    };
+    delete whole.driverId;
+    return storage.run(whole, fn);
+  },
+
   /** Current context, or `undefined` outside any bound scope. */
   current(): TenantContextState | undefined {
     return storage.getStore();

@@ -6,6 +6,7 @@ import {
   HttpCode,
   HttpStatus,
   Param,
+  Patch,
   Post,
   Query,
 } from "@nestjs/common";
@@ -15,10 +16,18 @@ import { zodBody } from "../../../shared/http/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { RouteService } from "../application/route.service.js";
-import type { DispatchContext, OptimizeResult, RoutePlan } from "../application/route.service.js";
+import { RouteStopService } from "../application/route-stop.service.js";
+import type { RouteStopView } from "../application/route-stop.service.js";
+import type {
+  CapacityUtilisation,
+  DispatchContext,
+  OptimizeResult,
+  RoutePlan,
+  RouteSummary,
+} from "../application/route.service.js";
 import { AssignmentService } from "../application/assignment.service.js";
 import { DistributionNoteService } from "../application/distribution-note.service.js";
-import { toManifestResponse } from "../application/manifest-response.js";
+import { mayReadCod, toManifestResponse } from "../application/manifest-response.js";
 import type { ManifestResponse } from "../application/manifest-response.js";
 import { CurrencyService } from "../../../shared/money/index.js";
 import type { ScoredDriver } from "../application/assignment.service.js";
@@ -28,7 +37,10 @@ import {
   cancelRouteSchema,
   createRouteSchema,
   removeStopsSchema,
+  reorderStopsSchema,
+  skipStopSchema,
   suggestDriversSchema,
+  updateRouteSchema,
 } from "../domain/dtos.js";
 
 const listQuerySchema = z.object({
@@ -64,9 +76,13 @@ interface RouteResponse {
   readonly stopCount: number;
   readonly optimizationJobId: string | null;
   readonly publishedAt: string | null;
+  readonly cancelReason: string | null;
   readonly createdAt: string;
   readonly updatedAt: string;
 }
+
+type RouteSummaryResponse = RouteResponse &
+  Pick<RouteSummary, "driverName" | "vehiclePlate" | "startHubName" | "progress" | "delayMinutes">;
 
 interface PageResponse<T> {
   readonly data: readonly T[];
@@ -85,6 +101,7 @@ const documentQuerySchema = z.object({ locale: z.enum(["ar", "fr", "en"]).option
 export class RouteController {
   constructor(
     private readonly routes: RouteService,
+    private readonly stops: RouteStopService,
     private readonly assignments: AssignmentService,
     private readonly distributionNotes: DistributionNoteService,
     private readonly currencies: CurrencyService,
@@ -103,9 +120,14 @@ export class RouteController {
   // A manifest is a snapshot of a live route. Caching it means a driver leaves
   // with yesterday's stop list after a parcel was added.
   @Header("cache-control", "no-store")
-  async distributionNote(@Param("id") id: string, @Query() query: unknown): Promise<string> {
+  async distributionNote(
+    @Param("id") id: string,
+    @Query() query: unknown,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<string> {
     const { locale } = documentQuerySchema.parse(query);
-    return (await this.distributionNotes.render(id, locale)).html;
+    const showCod = mayReadCod(principal.permissions);
+    return (await this.distributionNotes.render(id, { locale, showCod })).html;
   }
 
   @Post()
@@ -119,7 +141,7 @@ export class RouteController {
 
   @Get()
   @RequirePermissions("route:read")
-  async list(@Query() query: unknown): Promise<PageResponse<RouteResponse>> {
+  async list(@Query() query: unknown): Promise<PageResponse<RouteSummaryResponse>> {
     const parsed = listQuerySchema.parse(query);
     const page = await this.routes.list({
       ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
@@ -129,23 +151,40 @@ export class RouteController {
       ...(parsed.plannedDate === undefined ? {} : { plannedDate: parsed.plannedDate }),
     });
     return {
-      data: page.items.map(toResponse),
+      data: page.items.map(toSummaryResponse),
       page: { nextCursor: page.nextCursor, hasMore: page.nextCursor !== null },
     };
   }
 
   @Get(":id")
   @RequirePermissions("route:read")
-  async getById(@Param("id") id: string): Promise<RouteResponse> {
-    const route = await this.routes.getById(id);
-    return toResponse(route);
+  async getById(
+    @Param("id") id: string,
+  ): Promise<RouteSummaryResponse & { readonly load: CapacityUtilisation }> {
+    const [route, plan] = await Promise.all([this.routes.getSummary(id), this.routes.getPlan(id)]);
+    return { ...toSummaryResponse(route), load: plan.capacity };
+  }
+
+  /** Who drives, with what, from where and when. Drafts only. */
+  @Patch(":id")
+  @RequirePermissions("route:create")
+  async update(
+    @Param("id") id: string,
+    @Body(zodBody(updateRouteSchema)) body: z.infer<typeof updateRouteSchema>,
+  ): Promise<RouteResponse> {
+    return toResponse(await this.routes.update(id, body));
   }
 
   /** The driver's day. Money as decimal strings with their exponent (manifest-response.ts). */
   @Get(":id/manifest")
   @RequirePermissions("route:read")
-  async getManifest(@Param("id") id: string): Promise<ManifestResponse> {
-    return toManifestResponse(await this.routes.getManifest(id), this.currencies);
+  async getManifest(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<ManifestResponse> {
+    return toManifestResponse(await this.routes.getManifest(id), this.currencies, {
+      showCod: mayReadCod(principal.permissions),
+    });
   }
 
   @Post(":id/stops")
@@ -166,6 +205,30 @@ export class RouteController {
     @Body(zodBody(removeStopsSchema)) body: z.infer<typeof removeStopsSchema>,
   ): Promise<RoutePlan> {
     return this.routes.removeStops(id, body);
+  }
+
+  /** The dispatcher's own order, naming every stop. */
+  @Post(":id/stops/order")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("route:create")
+  async reorder(
+    @Param("id") id: string,
+    @Body(zodBody(reorderStopsSchema)) body: z.infer<typeof reorderStopsSchema>,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<RoutePlan> {
+    return this.routes.reorder(id, body, dispatchCtx(principal));
+  }
+
+  /** The driver will not go there. Needs a reason, and raises an exception (§3.10 rule 6). */
+  @Post(":id/stops/:stopId/skip")
+  @HttpCode(HttpStatus.OK)
+  @RequirePermissions("route:publish")
+  async skipStop(
+    @Param("id") id: string,
+    @Param("stopId") stopId: string,
+    @Body(zodBody(skipStopSchema)) body: z.infer<typeof skipStopSchema>,
+  ): Promise<RouteStopView> {
+    return this.stops.skip(id, stopId, body);
   }
 
   @Post(":id/optimize")
@@ -251,7 +314,19 @@ function toResponse(r: Route): RouteResponse {
     stopCount: r.stopCount,
     optimizationJobId: r.optimizationJobId,
     publishedAt: r.publishedAt?.toISOString() ?? null,
+    cancelReason: r.cancelReason,
     createdAt: r.createdAt.toISOString(),
     updatedAt: r.updatedAt.toISOString(),
+  };
+}
+
+function toSummaryResponse(r: RouteSummary): RouteSummaryResponse {
+  return {
+    ...toResponse(r),
+    driverName: r.driverName,
+    vehiclePlate: r.vehiclePlate,
+    startHubName: r.startHubName,
+    progress: r.progress,
+    delayMinutes: r.delayMinutes,
   };
 }

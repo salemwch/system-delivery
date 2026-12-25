@@ -323,6 +323,7 @@ export const ROLE_PERMISSIONS: Readonly<Record<Role, readonly Permission[]>> = {
     "recipient:create",
     "recipient:update",
     "address:read",
+    "address:correct",
     "address:review",
     "route:read",
     "route:create",
