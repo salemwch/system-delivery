@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { directionOf, MESSAGES, STATUS_LABELS, toLocale } from "../src/lib/i18n";
+import { directionOf, MESSAGES, toLocale } from "../src/lib/i18n";
 import type { Locale } from "../src/lib/i18n";
 
 describe("toLocale", () => {
@@ -77,29 +77,5 @@ describe("MESSAGES", () => {
     const arKeys = Object.keys(MESSAGES.ar);
     expect(frKeys).toEqual(enKeys);
     expect(arKeys).toEqual(enKeys);
-  });
-});
-
-describe("STATUS_LABELS", () => {
-  const statuses = [
-    "CREATED",
-    "PICKUP_ASSIGNED",
-    "PICKED_UP",
-    "AT_HUB",
-    "IN_TRANSIT",
-    "OUT_FOR_DELIVERY",
-    "DELIVERED",
-    "FAILED_ATTEMPT",
-    "RETURN_PENDING",
-    "RETURNED",
-    "CANCELLED",
-  ];
-
-  it("has labels for all statuses in all locales", () => {
-    for (const locale of ["ar", "fr", "en"] as const) {
-      for (const status of statuses) {
-        expect(STATUS_LABELS[locale][status]).toBeTruthy();
-      }
-    }
   });
 });

@@ -8,8 +8,8 @@ import { ApiError, apiFetch } from "./api";
 import { parseCsv } from "./csv";
 import { INITIAL_IMPORT_STATE } from "./import-state";
 import type { ImportRowError, ImportState } from "./import-state";
-import { toE164 } from "./phone";
 import { fetchCities, resolveCities } from "./queries";
+import { amountMinor, phoneNumber, requiredText } from "./schemas";
 
 /**
  * Bulk shipment import from a CSV a merchant exported.
@@ -36,20 +36,21 @@ const COLUMNS = [
   "reference",
 ] as const;
 
-const rowSchema = z.object({
-  recipientName: z.string().trim().min(1, "recipientName is required").max(200),
-  recipientPhone: z
-    .string()
-    .trim()
-    .transform(toE164)
-    .refine((value) => value !== null, "recipientPhone is not a valid number"),
-  address: z.string().trim().min(1, "address is required").max(500),
-  city: z.string().trim().max(200).optional(),
-  codAmount: z.string().trim().max(30).optional(),
-  weightGrams: z.string().trim().max(12).optional(),
-  parcelCount: z.string().trim().max(6).optional(),
-  reference: z.string().trim().max(200).optional(),
-});
+const wholeNumber = (max: number) =>
+  z.coerce.number({ error: "format" }).int("format").min(0, "format").max(max, "format");
+
+/** Every message is a code the form translates, never a sentence. */
+const rowSchema = (exponent: number) =>
+  z.object({
+    recipientName: requiredText(200),
+    recipientPhone: phoneNumber,
+    address: requiredText(500),
+    city: z.string().max(200, "format").optional(),
+    codAmount: amountMinor(exponent).optional(),
+    weightGrams: wholeNumber(1_000_000).optional(),
+    parcelCount: wholeNumber(100).optional(),
+    reference: z.string().max(200, "format").optional(),
+  });
 
 interface BulkResult {
   readonly succeeded: number;
@@ -58,6 +59,8 @@ interface BulkResult {
     readonly index: number;
     readonly success: boolean;
     readonly error: string | null;
+    readonly code: string | null;
+    readonly shipment: { readonly id: string } | null;
   }[];
 }
 
@@ -93,6 +96,7 @@ export async function importShipments(
   // Validate EVERY row before sending any. A file half-imported and half
   // rejected leaves the merchant reconciling two systems by hand; refusing the
   // whole file with line numbers is recoverable in one edit.
+  const schema = rowSchema(currencyExponent);
   const items: { idempotencyKey: string; data: unknown }[] = [];
   const rowErrors: ImportRowError[] = [];
   /** Destination city per line, so an unserved one can be reported by line. */
@@ -102,18 +106,16 @@ export async function importShipments(
     const record = Object.fromEntries(
       COLUMNS.map((column) => [column, valueOf(table.headers, cells, column)]),
     );
-    const parsed = rowSchema.safeParse(record);
+    const parsed = schema.safeParse(record);
     // +2: one for the header line, one because humans count from 1.
     const line = index + 2;
 
     if (!parsed.success) {
-      rowErrors.push({ line, message: parsed.error.issues[0]?.message ?? "invalid row" });
-      continue;
-    }
-
-    const cod = parseAmount(parsed.data.codAmount, currencyExponent);
-    if (cod === null) {
-      rowErrors.push({ line, message: "codAmount is not a valid amount" });
+      const [issue] = parsed.error.issues;
+      const column = String(issue?.path[0] ?? "");
+      // A missing cell fails as "not a string", which says nothing to a person.
+      const code = valueOf(table.headers, cells, column) === undefined ? "required" : "format";
+      rowErrors.push({ line, code, detail: column });
       continue;
     }
 
@@ -134,20 +136,17 @@ export async function importShipments(
         merchantId,
         recipientName: parsed.data.recipientName,
         recipientPhone: parsed.data.recipientPhone,
-        // The merchant is the sender for an import; the API narrows the
-        // merchant from the token anyway.
-        senderName: parsed.data.recipientName,
-        senderPhone: parsed.data.recipientPhone,
-        origin: address,
+        // No sender: the API takes the name, phone and return address from the
+        // merchant's own record.
         destination: address,
         currency: "TND",
-        codAmountMinor: cod,
+        codAmountMinor: parsed.data.codAmount ?? "0",
         source: "CSV",
         ...(parsed.data.reference === undefined
           ? {}
           : { externalReference: parsed.data.reference }),
-        ...numeric("weightGrams", parsed.data.weightGrams),
-        ...numeric("parcelCount", parsed.data.parcelCount),
+        ...(parsed.data.weightGrams === undefined ? {} : { weightGrams: parsed.data.weightGrams }),
+        ...(parsed.data.parcelCount === undefined ? {} : { parcelCount: parsed.data.parcelCount }),
       },
     });
   }
@@ -179,7 +178,12 @@ export async function importShipments(
       failed: result.failed,
       rowErrors: result.results
         .filter((row) => !row.success)
-        .map((row) => ({ line: row.index + 2, message: row.error ?? "rejected" })),
+        .map((row) => ({
+          line: row.index + 2,
+          code: row.code ?? "UNKNOWN",
+          detail: "",
+        })),
+      created: result.results.flatMap((row) => (row.shipment === null ? [] : [row.shipment.id])),
     };
   } catch (error) {
     if (error instanceof ApiError) {
@@ -228,7 +232,7 @@ async function unservedRows(
   const unserved = new Set(unmatched);
   return cityLines
     .filter((entry) => unserved.has(entry.city))
-    .map((entry) => ({ line: entry.line, message: `${entry.city}` }));
+    .map((entry) => ({ line: entry.line, code: "unservedCity", detail: entry.city }));
 }
 
 function valueOf(
@@ -242,32 +246,4 @@ function valueOf(
   }
   const value = cells[index]?.trim();
   return value === undefined || value === "" ? undefined : value;
-}
-
-/** Spread-friendly optional integer. */
-function numeric(key: string, value: string | undefined): Record<string, number> {
-  if (value === undefined) {
-    return {};
-  }
-  const parsed = Number(value);
-  return Number.isInteger(parsed) && parsed >= 0 ? { [key]: parsed } : {};
-}
-
-/**
- * "12,500" or "12.500" → 12500 millimes.
- *
- * Scaled by the currency's OWN exponent. TND has three decimals, so a hardcoded
- * ×100 would under-charge every COD parcel by a factor of ten.
- */
-function parseAmount(input: string | undefined, exponent: number): string | null {
-  if (input === undefined) {
-    return "0";
-  }
-  const match = /^(\d+)(?:[.,](\d+))?$/u.exec(input.replace(/\s/gu, ""));
-  if (match === null) {
-    return null;
-  }
-  const whole = match[1] ?? "0";
-  const fraction = (match[2] ?? "").padEnd(exponent, "0").slice(0, exponent);
-  return `${whole}${fraction}`.replace(/^0+(?=\d)/u, "");
 }

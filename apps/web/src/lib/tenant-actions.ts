@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
@@ -16,12 +17,6 @@ import { toLocale } from "./i18n";
  * currency is stamped on every shipment, invoice and ledger entry ever written,
  * and changing it would reinterpret a year of amounts rather than convert them.
  */
-
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
-}
 
 const LOCALES = ["ar", "fr", "en"] as const;
 

@@ -2,6 +2,7 @@ import { notFound } from "next/navigation";
 
 import { DataTable, PageHeader } from "@/components/ui";
 import { timezone } from "@/lib/config";
+import { monthBounds } from "@/lib/dates";
 import { formatMoney, formatRate } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
@@ -182,27 +183,4 @@ function statusLabel(status: string, locale: "ar" | "fr" | "en"): string {
     RETURNED: { ar: "أُرجع", fr: "Retournés", en: "Returned" },
   };
   return labels[status]?.[locale] ?? status;
-}
-
-/**
- * The reporting window, defaulting to the current month IN THE TENANT'S
- * TIMEZONE.
- *
- * ⚠️ `new Date()` on the server is UTC. For a courier in Africa/Tunis (UTC+1)
- * the first hour of every month falls in the previous one, so a parcel created
- * at 00:30 on the 1st would be missing from the month it belongs to.
- */
-function monthBounds(
-  from: string | undefined,
-  to: string | undefined,
-  tz: string,
-): { from: string; to: string } {
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
-  const [year = "2026", month = "01"] = today.split("-");
-  const lastDay = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
-
-  return {
-    from: from ?? `${year}-${month}-01`,
-    to: to ?? `${year}-${month}-${String(lastDay).padStart(2, "0")}`,
-  };
 }

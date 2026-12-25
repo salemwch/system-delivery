@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { DataTable, PageHeader, StatusBadge } from "@/components/ui";
+import { DataTable, NextPage, PageHeader, StatusBadge } from "@/components/ui";
 import { formatDateTime, formatDistance } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { timezone } from "@/lib/config";
@@ -46,7 +46,7 @@ export default async function DispatchPage({
               </Link>
             </td>
             <td className="px-4 py-3">
-              <StatusBadge status={r.status} locale={locale} />
+              <StatusBadge kind="route" status={r.status} locale={locale} />
             </td>
             {/* An id, not a name — a route carries `driverId` and the API does
                 no join. Truncated so the column stays readable. */}
@@ -66,16 +66,7 @@ export default async function DispatchPage({
         ))}
       </DataTable>
 
-      {result.cursor !== null ? (
-        <div className="flex justify-center">
-          <Link
-            href={`/${locale}/dispatch?cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {locale === "ar" ? "المزيد" : locale === "fr" ? "Voir plus" : "Load more"}
-          </Link>
-        </div>
-      ) : null}
+      <NextPage cursor={result.cursor} base={`/${locale}/dispatch`} locale={locale} />
     </div>
   );
 }

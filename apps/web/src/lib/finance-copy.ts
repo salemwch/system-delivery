@@ -1,0 +1,215 @@
+import type { Copy } from "./copy";
+
+/** Every sentence on the cash screens. */
+export const FINANCE = {
+  handovers: ["تسليم النقد", "Remises de caisse", "Cash handover"],
+  handover: ["عملية تسليم", "Remise", "Handover"],
+  cashInField: ["النقد في الميدان", "Espèces sur le terrain", "Cash in the field"],
+  settlements: ["تسويات التجار", "Règlements commerçants", "Merchant payments"],
+  settlement: ["تسوية", "Règlement", "Payment"],
+  driver: ["السائق", "Chauffeur", "Driver"],
+  hub: ["المركز", "Hub", "Hub"],
+  merchant: ["التاجر", "Commerçant", "Merchant"],
+
+  // The day
+  day: ["اليوم", "Jour", "Day"],
+  show: ["عرض", "Afficher", "Show"],
+  collectedOnDay: ["حُصِّل في هذا اليوم", "Encaissé ce jour", "Collected that day"],
+  countedOnDay: ["عُدّ في المركز", "Compté au hub", "Counted at the hub"],
+  differenceOnDay: ["الفرق في العدّ", "Écart de comptage", "Counting difference"],
+  stillOut: ["ما زال مع السائقين", "Encore chez les chauffeurs", "Still with drivers"],
+  reversedOnDay: ["أُلغي بسبب نزاعات", "Annulé suite à litige", "Reversed by disputes"],
+  owedToMerchants: ["مستحق للتجار", "Dû aux commerçants", "Owed to merchants"],
+  parcels: ["طرود", "colis", "parcels"],
+  dayReconciled: [
+    "اليوم متطابق: كل النقد المُحصَّل عُدّ في المركز دون فرق.",
+    "Journée rapprochée : tout l'argent encaissé a été compté au hub, sans écart.",
+    "The day is reconciled: all the cash collected was counted at a hub, with no difference.",
+  ],
+  dayOpen: [
+    "اليوم غير متطابق بعد: ما زال هناك نقد مع السائقين أو فرق في العدّ.",
+    "Journée non rapprochée : de l'argent est encore chez des chauffeurs, ou un comptage présente un écart.",
+    "The day is not reconciled yet: cash is still with drivers, or a count did not match.",
+  ],
+
+  // Drivers holding cash
+  overdue: ["متأخر", "En retard", "Overdue"],
+  overdueDrivers: [
+    "سائقون تأخروا في تسليم النقد",
+    "Chauffeurs en retard de remise",
+    "Drivers late to hand over",
+  ],
+  oldestCollection: ["أقدم تحصيل", "Encaissement le plus ancien", "Oldest collection"],
+  holding: ["بحوزته", "Détient", "Holding"],
+  waitingCount: ["مُسلَّم وبانتظار العدّ", "Remis, à compter", "Handed over, not counted"],
+  carried: ["فرق سابق", "Écart antérieur", "Earlier difference"],
+  nobodyHolds: [
+    "لا يحمل أي سائق نقدًا الآن.",
+    "Aucun chauffeur ne détient d'espèces en ce moment.",
+    "No driver is holding cash right now.",
+  ],
+
+  // Handover list
+  expected: ["المتوقع", "Attendu", "Expected"],
+  declared: ["المُصرَّح به", "Déclaré", "Declared"],
+  counted: ["المعدود", "Compté", "Counted"],
+  difference: ["الفرق", "Écart", "Difference"],
+  noDifference: ["لا يوجد", "Aucun", "None"],
+  last30Days: ["آخر 30 يومًا", "30 derniers jours", "Last 30 days"],
+  countsWithDifference: ["مرات فيها فرق", "comptages avec écart", "counts that did not match"],
+  open: ["للمعالجة", "À traiter", "To deal with"],
+  noHandovers: ["لا توجد عمليات تسليم هنا.", "Aucune remise ici.", "No handovers here."],
+  count: ["عدّ", "Compter", "Count"],
+  see: ["عرض", "Voir", "View"],
+  handedOverAt: ["سُلِّم في", "Remis le", "Handed over"],
+  countedBy: ["عدّه", "Compté par", "Counted by"],
+
+  // Handover detail
+  countTheCash: ["عدّ النقد", "Compter les espèces", "Count the cash"],
+  amountCounted: ["المبلغ المعدود", "Montant compté", "Amount counted"],
+  amountCountedHint: [
+    "اكتب ما عددته فعلًا، حتى لو اختلف عن المتوقع.",
+    "Saisissez ce que vous avez réellement compté, même si cela diffère de l'attendu.",
+    "Enter what you really counted, even when it differs from what was expected.",
+  ],
+  differenceReason: ["سبب الفرق", "Motif de l'écart", "Reason for the difference"],
+  differenceReasonHint: [
+    "مطلوب إذا اختلف المبلغ المعدود عن المتوقع.",
+    "Obligatoire si le montant compté diffère de l'attendu.",
+    "Required when the count differs from what was expected.",
+  ],
+  confirmCount: ["تأكيد العدّ", "Confirmer le comptage", "Confirm the count"],
+  confirmWarning: [
+    "بعد التأكيد ينتقل النقد إلى صندوق المركز ولا يمكن التراجع.",
+    "Une fois confirmé, l'argent passe dans la caisse du hub. C'est définitif.",
+    "Once confirmed, the cash moves into the hub's box. This cannot be undone.",
+  ],
+  dispute: ["فتح نزاع", "Contester", "Dispute it"],
+  disputeHint: [
+    "عندما لا يتفق السائق والمركز على المبلغ. يبقى النقد مسجلًا على السائق حتى تحسم المالية الأمر.",
+    "Quand le chauffeur et le hub ne sont pas d'accord. L'argent reste au compte du chauffeur jusqu'à la décision de la finance.",
+    "When the driver and the hub disagree. The cash stays on the driver's account until finance decides.",
+  ],
+  reason: ["السبب", "Motif", "Reason"],
+  resolve: ["حسم النزاع", "Clore le litige", "Settle the dispute"],
+  resolveHint: [
+    "اكتب المبلغ الذي كان موجودًا فعلًا وكيف توصلت إليه.",
+    "Indiquez le montant réellement présent et comment vous l'avez établi.",
+    "Enter the amount that was really there and how you established it.",
+  ],
+  decision: ["القرار", "Décision", "Decision"],
+  coveredParcels: ["الطرود المشمولة", "Colis couverts", "Parcels covered"],
+  trackingNumber: ["رقم التتبع", "N° de suivi", "Tracking number"],
+  collectedAt: ["حُصِّل في", "Encaissé le", "Collected"],
+  reversed: ["أُلغي", "Annulé", "Reversed"],
+  driverNote: ["ملاحظة السائق", "Note du chauffeur", "Driver's note"],
+  waitingForFinance: [
+    "بانتظار قرار المالية.",
+    "En attente de la décision de la finance.",
+    "Waiting for finance to decide.",
+  ],
+
+  // One driver
+  driverCash: ["نقد السائق", "Caisse du chauffeur", "Driver's cash"],
+  owesTheHub: ["عليه للمركز", "Doit au hub", "Owes the hub"],
+  notHandedOver: ["لم يُسلَّم بعد", "Pas encore remis", "Not handed over yet"],
+  nothingToHandOver: ["لا يوجد نقد لم يُسلَّم.", "Rien à remettre.", "Nothing left to hand over."],
+  recordHandover: [
+    "تسجيل تسليم نيابة عن السائق",
+    "Enregistrer une remise pour ce chauffeur",
+    "Record a handover for this driver",
+  ],
+  recordHandoverHint: [
+    "عندما لا يستطيع السائق ذلك من هاتفه. يبقى العدّ مطلوبًا بعدها.",
+    "Quand le chauffeur ne peut pas le faire depuis son téléphone. Le comptage reste à faire ensuite.",
+    "For when the driver cannot do it from their phone. It still has to be counted afterwards.",
+  ],
+  amountHandedOver: ["المبلغ المُسلَّم", "Montant remis", "Amount handed over"],
+  explanation: ["توضيح", "Explication", "Explanation"],
+  explanationHint: [
+    "مطلوب إذا تجاوز المبلغ المتوقع.",
+    "Obligatoire si le montant dépasse l'attendu.",
+    "Required when it is more than expected.",
+  ],
+  writeOff: ["شطب الفرق", "Passer l'écart en perte", "Write the difference off"],
+  writeOffShortageHint: [
+    "تتنازل الشركة عن هذا النقص ويُسجَّل كخسارة.",
+    "L'entreprise renonce à ce manque, qui est enregistré en perte.",
+    "The company forgives this shortage and books it as a loss.",
+  ],
+  writeOffSurplusHint: [
+    "تحتفظ الشركة بهذه الزيادة التي لا يفسرها أي طرد.",
+    "L'entreprise conserve cet excédent qu'aucun colis n'explique.",
+    "The company keeps this surplus, which no parcel explains.",
+  ],
+  recorded: ["تم التسجيل.", "Enregistré.", "Recorded."],
+
+  // Settlements
+  toPay: ["للدفع", "À régler", "To pay"],
+  readyToPay: ["جاهز للدفع", "Prêt à régler", "Ready to pay"],
+  awaitingHandover: ["بانتظار تسليم السائقين", "En attente de remise", "Waiting for drivers"],
+  toRecover: ["يُسترد من الدفعة", "À déduire", "To take back"],
+  since: ["منذ", "Depuis", "Since"],
+  nothingToPay: [
+    "لا يوجد تاجر بانتظار الدفع.",
+    "Aucun commerçant à régler.",
+    "No merchant is waiting to be paid.",
+  ],
+  noSettlements: ["لا توجد تسويات هنا.", "Aucun règlement ici.", "No payments here."],
+  prepare: ["إعداد", "Préparer", "Prepare"],
+  prepareSettlement: ["إعداد تسوية", "Préparer un règlement", "Prepare a payment"],
+  periodFrom: ["من", "Du", "From"],
+  periodTo: ["إلى", "Au", "To"],
+  period: ["الفترة", "Période", "Period"],
+  deliveryFees: ["رسوم التوصيل المخصومة", "Frais de livraison déduits", "Delivery fees taken off"],
+  deliveryFeesHint: [
+    "اتركه فارغًا إذا كنت تفوتر الرسوم على حدة.",
+    "Laissez vide si vous facturez les frais séparément.",
+    "Leave empty when you invoice the fees separately.",
+  ],
+  grossCollected: ["إجمالي التحصيل", "Total encaissé", "Collected"],
+  adjustments: ["تصحيحات", "Ajustements", "Adjustments"],
+  netToPay: ["الصافي المستحق", "Net à payer", "Net to pay"],
+  preparedBy: ["أعدّه", "Préparé par", "Prepared by"],
+  approvedBy: ["اعتمده", "Approuvé par", "Approved by"],
+  approve: ["اعتماد", "Approuver", "Approve"],
+  approveByOther: [
+    "يجب أن يعتمد هذه التسوية شخص آخر غير الذي أعدّها.",
+    "Ce règlement doit être approuvé par une autre personne que son auteur.",
+    "Someone other than the person who prepared this must approve it.",
+  ],
+  markPaid: ["تسجيل الدفع", "Enregistrer le paiement", "Record the payment"],
+  markPaidWarning: [
+    "سجّله بعد دفع المال فعلًا: يُغلق حساب هذه الطرود نهائيًا.",
+    "À faire une fois l'argent versé : ces colis sont définitivement soldés.",
+    "Do this once the money has been paid: it closes these parcels for good.",
+  ],
+  paymentMethod: ["طريقة الدفع", "Moyen de paiement", "Payment method"],
+  paymentReference: ["مرجع الدفع", "Référence du paiement", "Payment reference"],
+  paymentReferenceHint: [
+    "رقم التحويل أو الشيك.",
+    "Numéro du virement ou du chèque.",
+    "The transfer or cheque number.",
+  ],
+  cancelSettlement: ["إلغاء التسوية", "Annuler ce règlement", "Cancel this payment"],
+  cancelSettlementHint: [
+    "تعود الطرود إلى قائمة الدفع.",
+    "Les colis reviennent dans la liste à régler.",
+    "Its parcels go back to the list to pay.",
+  ],
+  paidOn: ["دُفع في", "Payé le", "Paid on"],
+  recovered: ["مُسترد", "Repris", "Taken back"],
+  printNote: ["طباعة وصل الدفع", "Imprimer le bon de paiement", "Print the payment note"],
+
+  // Billing settings
+  remittanceSla: [
+    "مهلة تسليم النقد (ساعات)",
+    "Délai de remise des espèces (heures)",
+    "Time to hand cash over (hours)",
+  ],
+  remittanceSlaHint: [
+    "بعدها يظهر السائق في قائمة المتأخرين.",
+    "Au-delà, le chauffeur est signalé en retard.",
+    "After this a driver is shown as late.",
+  ],
+} as const satisfies Readonly<Record<string, Copy>>;

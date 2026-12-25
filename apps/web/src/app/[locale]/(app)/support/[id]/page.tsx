@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { SupportThread } from "@/components/support-thread";
 import { TicketCommands } from "@/components/ticket-commands";
-import { PageHeader, StatusBadge } from "@/components/ui";
+import { BackLink, PageHeader, StatusBadge } from "@/components/ui";
 import { timezone } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
@@ -40,13 +40,11 @@ export default async function TicketPage({
 
   return (
     <div className="space-y-6">
-      <Link href={`/${locale}/support`} className="text-sm text-brand hover:underline">
-        ← {messages.support}
-      </Link>
+      <BackLink href={`/${locale}/support`} label={messages.support} />
 
       <div className="flex flex-wrap items-center gap-3">
         <PageHeader title={ticket.subject} />
-        <StatusBadge status={ticket.status} locale={locale} />
+        <StatusBadge kind="ticket" status={ticket.status} locale={locale} />
         <span className="ltr-isolate font-mono text-sm text-slate-500">{ticket.reference}</span>
       </div>
 

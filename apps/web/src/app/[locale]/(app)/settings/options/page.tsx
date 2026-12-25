@@ -1,8 +1,7 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { FeatureToggle } from "@/components/feature-toggle";
-import { PageHeader } from "@/components/ui";
+import { BackLink, PageHeader } from "@/components/ui";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
 import { fetchFeatures } from "@/lib/queries";
@@ -31,9 +30,7 @@ export default async function OptionsPage({ params }: { params: Promise<{ locale
 
   return (
     <div className="space-y-6">
-      <Link href={`/${locale}/settings`} className="text-sm text-brand hover:underline">
-        ← {messages.settings}
-      </Link>
+      <BackLink href={`/${locale}/settings`} label={messages.settings} />
 
       <PageHeader title={messages.optionsSettings} />
 

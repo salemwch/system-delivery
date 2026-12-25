@@ -1,7 +1,6 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
-import { PageHeader } from "@/components/ui";
+import { BackLink, PageHeader } from "@/components/ui";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
 import { fetchEmailStatus } from "@/lib/queries";
@@ -37,9 +36,7 @@ export default async function EmailSettingsPage({
 
   return (
     <div className="space-y-6">
-      <Link href={`/${locale}/settings`} className="text-sm text-brand hover:underline">
-        ← {messages.settings}
-      </Link>
+      <BackLink href={`/${locale}/settings`} label={messages.settings} />
 
       <PageHeader title={messages.emailSettings} />
 

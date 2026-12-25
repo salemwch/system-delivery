@@ -6,6 +6,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { optional, spread, text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
@@ -18,22 +19,6 @@ import { toLocale } from "./i18n";
  * never arrived. Minted here rather than in the browser so it survives a form
  * resubmit — a client-side key regenerates on reload and defeats the purpose.
  */
-
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
-}
-
-function optional(formData: FormData, field: string): string | undefined {
-  const value = text(formData, field).trim();
-  return value === "" ? undefined : value;
-}
-
-/** Spread-friendly optional — `exactOptionalPropertyTypes` forbids `undefined`. */
-function spread(key: string, value: string | undefined): Record<string, string> {
-  return value === undefined ? {} : { [key]: value };
-}
 
 const itemSchema = z.object({
   sku: z.string().trim().min(1, "required").max(50),

@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { StatusBadge } from "@/components/ui";
+import { BackLink, StatusBadge } from "@/components/ui";
 import { timezone } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
@@ -44,15 +44,11 @@ export default async function RouteDetailPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <Link href={`/${locale}/dispatch`} className="text-sm text-brand hover:underline">
-          {locale === "ar" ? "← التوزيع" : locale === "fr" ? "← Dispatch" : "← Dispatch"}
-        </Link>
-      </div>
+      <BackLink href={`/${locale}/dispatch`} label={messages.dispatch} />
 
       <div className="flex flex-wrap items-center gap-4">
         <h1 className="font-mono text-xl font-bold ltr-isolate">{route.id.slice(0, 8)}</h1>
-        <StatusBadge status={route.status} locale={locale} />
+        <StatusBadge kind="route" status={route.status} locale={locale} />
 
         {/*
           Bon de distribution — the manifest the driver signs for.
@@ -120,7 +116,7 @@ export default async function RouteDetailPage({
                   >
                     {stop.trackingNumber}
                   </Link>
-                  <StatusBadge status={stop.status} locale={locale} />
+                  <StatusBadge kind="stop" status={stop.status} locale={locale} />
                 </div>
                 <p className="mt-0.5 truncate text-sm text-slate-500">
                   {stop.recipientName} — {stop.address}

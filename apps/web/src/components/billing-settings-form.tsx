@@ -4,6 +4,8 @@ import { useActionState } from "react";
 import { useFormStatus } from "react-dom";
 
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "@/components/ui";
+import { translate } from "@/lib/copy";
+import { FINANCE } from "@/lib/finance-copy";
 import { INITIAL_STATE } from "@/lib/form-state";
 import { updateBillingSettings } from "@/lib/invoice-actions";
 import { MESSAGES } from "@/lib/i18n";
@@ -26,6 +28,7 @@ export function BillingSettingsForm({
   vatRateBp,
   stampDuty,
   paymentTermsDays,
+  remittanceSlaHours,
   legalName,
   taxIdentifier,
   legalAddress,
@@ -37,6 +40,7 @@ export function BillingSettingsForm({
   /** Already formatted as a decimal string by the page. */
   stampDuty: string;
   paymentTermsDays: number;
+  remittanceSlaHours: number;
   legalName: string | null;
   taxIdentifier: string | null;
   legalAddress: string | null;
@@ -44,6 +48,7 @@ export function BillingSettingsForm({
   exponent: number;
 }) {
   const messages = MESSAGES[locale];
+  const t = translate(FINANCE, locale);
   const [state, action] = useActionState(updateBillingSettings.bind(null, locale), INITIAL_STATE);
 
   return (
@@ -96,6 +101,24 @@ export function BillingSettingsForm({
           max={365}
           required
           defaultValue={paymentTermsDays}
+          className={`${INPUT_CLASS} text-end tabular-nums`}
+        />
+      </Field>
+
+      <Field
+        label={t.remittanceSla}
+        name="remittanceSlaHours"
+        hint={t.remittanceSlaHint}
+        error={state.fieldErrors["remittanceSlaHours"]}
+      >
+        <input
+          id="remittanceSlaHours"
+          type="number"
+          name="remittanceSlaHours"
+          min={1}
+          max={720}
+          required
+          defaultValue={remittanceSlaHours}
           className={`${INPUT_CLASS} text-end tabular-nums`}
         />
       </Field>

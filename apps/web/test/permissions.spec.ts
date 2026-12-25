@@ -1,6 +1,6 @@
 import { describe, expect, it } from "vitest";
 
-import { NAV_GATES, P } from "../src/lib/permissions";
+import { NAV_GATES, P, mayOpen } from "../src/lib/permissions";
 
 describe("permissions", () => {
   it("has all nav gate keys matching a message key", () => {
@@ -24,10 +24,12 @@ describe("permissions", () => {
   });
 
   it("each gated section points to a real permission", () => {
-    const allPermissions = new Set(Object.values(P));
-    for (const [, permission] of Object.entries(NAV_GATES)) {
-      if (permission !== null) {
-        expect(allPermissions.has(permission)).toBe(true);
+    const known: ReadonlySet<string> = new Set(Object.values(P));
+    for (const gate of Object.values(NAV_GATES)) {
+      const permissions: readonly string[] =
+        gate === null ? [] : typeof gate === "string" ? [gate] : gate;
+      for (const permission of permissions) {
+        expect(known.has(permission)).toBe(true);
       }
     }
   });
@@ -62,6 +64,18 @@ describe("permissions", () => {
     expect(NAV_GATES.merchants).toBe(P.MERCHANT_READ);
     expect(NAV_GATES.pickups).toBe(P.PICKUP_READ);
     expect(NAV_GATES.dispatch).toBe(P.ROUTE_READ);
-    expect(NAV_GATES.finance).toBe(P.LEDGER_READ);
+  });
+
+  it("opens Finance to whoever counts the cash, not only to who reads the ledger", () => {
+    // A hub operator holds cod:remit_receive and never ledger:read. Gated on the
+    // ledger alone, the person at the counter had no way to reach the counter.
+    expect(mayOpen([P.COD_REMIT_RECEIVE], NAV_GATES.finance)).toBe(true);
+    expect(mayOpen([P.LEDGER_READ], NAV_GATES.finance)).toBe(true);
+    expect(mayOpen([P.SHIPMENT_READ, P.ROUTE_READ], NAV_GATES.finance)).toBe(false);
+  });
+
+  it("opens an ungated section to everyone and a gated one to no one by default", () => {
+    expect(mayOpen([], NAV_GATES.dashboard)).toBe(true);
+    expect(mayOpen([], NAV_GATES.shipments)).toBe(false);
   });
 });

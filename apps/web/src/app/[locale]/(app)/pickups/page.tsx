@@ -2,7 +2,7 @@ import Link from "next/link";
 
 import { AcceptPickupButton } from "@/components/accept-pickup-button";
 import { ClaimPickupButton } from "@/components/claim-pickup-button";
-import { DataTable, PageHeader, StatusBadge } from "@/components/ui";
+import { DataTable, NextPage, PageHeader, StatusBadge } from "@/components/ui";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { timezone } from "@/lib/config";
@@ -84,7 +84,7 @@ export default async function PickupsPage({
               <span className="ms-2 ltr-isolate text-slate-500">{p.contactPhone}</span>
             </td>
             <td className="px-4 py-3">
-              <StatusBadge status={p.status} locale={locale} />
+              <StatusBadge kind="pickup" status={p.status} locale={locale} />
             </td>
             <td className="px-4 py-3 text-sm tabular-nums">
               {/* Estimated until the run is scanned, then what was actually
@@ -110,16 +110,7 @@ export default async function PickupsPage({
         ))}
       </DataTable>
 
-      {result.cursor !== null ? (
-        <div className="flex justify-center">
-          <Link
-            href={`/${locale}/pickups?cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {locale === "ar" ? "المزيد" : locale === "fr" ? "Voir plus" : "Load more"}
-          </Link>
-        </div>
-      ) : null}
+      <NextPage cursor={result.cursor} base={`/${locale}/pickups`} locale={locale} />
     </div>
   );
 }

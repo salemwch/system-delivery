@@ -1,10 +1,9 @@
-import Link from "next/link";
-
-import { StatusBadge } from "@/components/ui";
+import { BackLink, StatusBadge } from "@/components/ui";
 import { timezone } from "@/lib/config";
+import { inLocale } from "@/lib/copy";
+import { PRINT_LABELS } from "@/lib/labels";
 import { formatDateTime, formatMoney } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
-import type { Locale } from "@/lib/i18n";
 import { hasPermission, readSession } from "@/lib/session";
 import { P } from "@/lib/permissions";
 import { AmendmentPanel } from "@/components/amendment-panel";
@@ -47,15 +46,11 @@ export default async function ShipmentDetailPage({
 
   return (
     <div className="space-y-6">
-      <div className="flex items-center gap-4">
-        <Link href={`/${locale}/shipments`} className="text-sm text-brand hover:underline">
-          {locale === "ar" ? "← الطرود" : locale === "fr" ? "← Expéditions" : "← Shipments"}
-        </Link>
-      </div>
+      <BackLink href={`/${locale}/shipments`} label={messages.shipments} />
 
       <div className="flex items-center gap-4">
         <h1 className="font-mono text-xl font-bold ltr-isolate">{shipment.trackingNumber}</h1>
-        <StatusBadge status={shipment.status} locale={locale} />
+        <StatusBadge kind="shipment" status={shipment.status} locale={locale} />
       </div>
 
       {/*
@@ -69,23 +64,21 @@ export default async function ShipmentDetailPage({
       */}
       {canPrint ? (
         <div className="flex flex-wrap gap-2">
-          <DocumentLink
-            locale={locale}
-            id={shipment.id}
-            type="delivery-note"
+          <PrintLink
+            href={`/${locale}/labels?ids=${shipment.id}`}
+            label={inLocale(PRINT_LABELS, locale)}
+          />
+          <PrintLink
+            href={`/${locale}/documents/${shipment.id}/delivery-note`}
             label={messages.deliveryNote}
           />
-          <DocumentLink
-            locale={locale}
-            id={shipment.id}
-            type="consignment-note"
+          <PrintLink
+            href={`/${locale}/documents/${shipment.id}/consignment-note`}
             label={messages.consignmentNote}
           />
           {RETURN_STATUSES.has(shipment.status) ? (
-            <DocumentLink
-              locale={locale}
-              id={shipment.id}
-              type="return-note"
+            <PrintLink
+              href={`/${locale}/documents/${shipment.id}/return-note`}
               label={messages.returnNote}
             />
           ) : null}
@@ -136,7 +129,7 @@ export default async function ShipmentDetailPage({
             <li key={event.id} className="relative">
               <span className="absolute -start-[21px] top-1.5 h-2.5 w-2.5 rounded-full border-2 border-white bg-brand" />
               <div className="flex items-baseline gap-2">
-                <StatusBadge status={event.eventType} locale={locale} />
+                <StatusBadge kind="shipmentEvent" status={event.eventType} locale={locale} />
                 <span className="text-xs text-slate-500">
                   {formatDateTime(event.occurredAt, locale, tz)}
                 </span>
@@ -220,20 +213,10 @@ function InfoRow({ label, value, ltr }: { label: string; value: string; ltr?: bo
  */
 const RETURN_STATUSES: ReadonlySet<string> = new Set(["RETURN_PENDING", "RETURNED"]);
 
-function DocumentLink({
-  locale,
-  id,
-  type,
-  label,
-}: {
-  locale: Locale;
-  id: string;
-  type: string;
-  label: string;
-}) {
+function PrintLink({ href, label }: { href: string; label: string }) {
   return (
     <a
-      href={`/${locale}/documents/${id}/${type}`}
+      href={href}
       target="_blank"
       rel="noopener"
       className="inline-flex min-h-9 items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-xs font-semibold text-slate-800 transition hover:bg-slate-50"

@@ -49,7 +49,7 @@ export default async function UsersPage({
               </div>
             </td>
             <td className="px-4 py-3">
-              <StatusBadge status={u.status} locale={locale} />
+              <StatusBadge kind="account" status={u.status} locale={locale} />
             </td>
             <td className="px-4 py-3 text-sm text-slate-500">
               {formatDateTime(u.createdAt, locale, tz)}

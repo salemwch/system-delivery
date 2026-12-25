@@ -276,6 +276,10 @@ export interface DashboardStats {
   /** Minor units as decimal STRINGS — bigints that would round as numbers. */
   readonly codCollectedMinor: string;
   readonly codPendingMinor: string;
+  /** Collected and not yet paid to the merchants. */
+  readonly codOwedMinor: string;
+  /** Already paid to the merchants. */
+  readonly codSettledMinor: string;
   readonly currency: string;
   readonly currencyExponent: number;
 }
@@ -291,7 +295,7 @@ export interface DashboardStats {
  * so a filter value containing `&` cannot smuggle in a second parameter, and so
  * a path that already carries one is impossible to construct here at all.
  */
-async function fetchPage<T>(
+export async function fetchPage<T>(
   path: string,
   cursor?: string | null,
   limit?: number,
@@ -781,6 +785,8 @@ export interface BillingSettings {
   readonly vatRateBp: number;
   readonly stampDutyMinor: string;
   readonly paymentTermsDays: number;
+  /** How long a driver may hold collected cash before the console shows them as late. */
+  readonly remittanceSlaHours: number;
   readonly legalName: string | null;
   readonly taxIdentifier: string | null;
   readonly legalAddress: string | null;
@@ -1003,6 +1009,8 @@ export interface WorkloadCounts {
   readonly lowStock: number;
   /** Driver pin corrections held for review (moved more than 2 km). */
   readonly addressCorrections: number;
+  /** Cash handovers waiting to be counted or in dispute. */
+  readonly remittances: number;
 }
 
 export async function fetchWorkload(): Promise<WorkloadCounts> {

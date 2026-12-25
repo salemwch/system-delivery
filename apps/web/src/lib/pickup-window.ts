@@ -1,3 +1,5 @@
+import { dayIn } from "./dates";
+
 /**
  * A sensible default pickup window: tomorrow morning, in the tenant's timezone.
  *
@@ -21,16 +23,11 @@ export function nextWorkingWindow(timeZone: string): { from: string; to: string 
   // The calendar date AS IT IS in the tenant's zone — near midnight that is a
   // different day from the server's, and booking a pickup for the wrong day is
   // exactly the kind of error nobody checks for.
-  const parts = new Intl.DateTimeFormat("en-CA", {
-    timeZone,
-    year: "numeric",
-    month: "2-digit",
-    day: "2-digit",
-  }).format(tomorrow);
+  const day = dayIn(timeZone, tomorrow);
 
   const pad = (hour: number): string => String(hour).padStart(2, "0");
   return {
-    from: `${parts}T${pad(WINDOW_START_HOUR)}:00`,
-    to: `${parts}T${pad(WINDOW_END_HOUR)}:00`,
+    from: `${day}T${pad(WINDOW_START_HOUR)}:00`,
+    to: `${day}T${pad(WINDOW_END_HOUR)}:00`,
   };
 }

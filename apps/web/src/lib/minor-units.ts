@@ -29,3 +29,11 @@ export function toMinorUnits(amount: string, exponent: number): string {
   const digits = `${whole}${fraction}`.replace(/^0+(?=\d)/u, "");
   return digits === "" ? "0" : digits;
 }
+
+/** Minor units as the decimal a person would type: no grouping, so a form accepts it back. */
+export function toDecimal(minor: string | bigint, exponent: number): string {
+  const digits = BigInt(minor)
+    .toString()
+    .padStart(exponent + 1, "0");
+  return exponent === 0 ? digits : `${digits.slice(0, -exponent)}.${digits.slice(-exponent)}`;
+}

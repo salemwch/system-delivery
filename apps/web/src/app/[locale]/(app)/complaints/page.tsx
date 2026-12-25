@@ -39,7 +39,7 @@ export default async function ComplaintsPage({
             </td>
             <td className="px-4 py-3 text-sm">{c.type}</td>
             <td className="px-4 py-3">
-              <StatusBadge status={c.status} locale={locale} />
+              <StatusBadge kind="complaint" status={c.status} locale={locale} />
             </td>
             <td className="px-4 py-3 text-sm">{c.severity}</td>
             <td className="px-4 py-3 text-sm text-slate-500">

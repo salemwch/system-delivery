@@ -49,6 +49,7 @@ export const P = {
 
   DRIVER_READ: "driver:read",
   DRIVER_CREATE: "driver:create",
+  DRIVER_UPDATE: "driver:update",
   DRIVER_LOCATION_LIVE: "driver:location:read_live",
 
   VEHICLE_READ: "vehicle:read",
@@ -62,10 +63,20 @@ export const P = {
   MANIFEST_RECEIVE: "manifest:receive",
 
   COD_READ_AMOUNT: "cod:read_amount",
+  /** Hand cash over. Drivers hold it for themselves; an owner can record it for one. */
+  COD_COLLECT: "cod:collect",
+  /** Count a handover at the counter. */
   COD_REMIT_RECEIVE: "cod:remit_receive",
   LEDGER_READ: "ledger:read",
+  /** Close a disputed handover or write a difference off. Finance's call, not the counter's. */
+  LEDGER_ADJUST: "ledger:adjust",
   SETTLEMENT_READ: "settlement:read",
+  SETTLEMENT_DRAFT: "settlement:draft",
+  /** Never the person who drafted it: the API refuses that. */
   SETTLEMENT_APPROVE: "settlement:approve",
+  SETTLEMENT_MARK_PAID: "settlement:mark_paid",
+
+  INVOICE_READ: "invoice:read",
 
   INVENTORY_READ: "inventory:read",
   INVENTORY_MANAGE: "inventory:manage",
@@ -86,6 +97,8 @@ export const P = {
 
   COMPLAINT_READ: "complaint:read",
   COMPLAINT_CREATE: "complaint:create",
+  COMPLAINT_ASSIGN: "complaint:assign",
+  COMPLAINT_RESOLVE: "complaint:resolve",
 
   USER_READ: "user:read",
   USER_MANAGE: "user:manage",
@@ -94,7 +107,10 @@ export const P = {
   FEATURE_MANAGE: "feature:manage",
 } as const;
 
-/** Nav sections and the permission that gates them. */
+/**
+ * Nav sections and what opens each: one permission, or a list where any will do.
+ * A hub operator reaches Finance for the cash counter without reading the ledger.
+ */
 export const NAV_GATES = {
   dashboard: null,
   shipments: P.SHIPMENT_READ,
@@ -110,7 +126,7 @@ export const NAV_GATES = {
   pickups: P.PICKUP_READ,
   custody: P.MANIFEST_READ,
   inventory: P.INVENTORY_READ,
-  finance: P.LEDGER_READ,
+  finance: [P.LEDGER_READ, P.COD_REMIT_RECEIVE],
   support: P.SUPPORT_READ,
   reports: P.SHIPMENT_READ,
   remarks: P.NOTE_READ,
@@ -118,4 +134,16 @@ export const NAV_GATES = {
   users: P.USER_READ,
   settings: P.FEATURE_MANAGE,
   audit: P.AUDIT_READ,
-} as const;
+} as const satisfies Record<string, string | readonly string[] | null>;
+
+/** Whether someone holding these permissions may open a section. */
+export function mayOpen(
+  permissions: readonly string[],
+  gate: string | readonly string[] | null,
+): boolean {
+  if (gate === null) {
+    return true;
+  }
+  const accepted = typeof gate === "string" ? [gate] : gate;
+  return accepted.some((permission) => permissions.includes(permission));
+}

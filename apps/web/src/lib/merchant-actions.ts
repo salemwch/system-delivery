@@ -7,11 +7,12 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
-import { FIELD_FOR_ERROR } from "./api-errors";
+import { optional } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { CredentialState, FormState } from "./form-state";
 import { toLocale } from "./i18n";
 import { toE164 } from "./phone";
+import { refused } from "./run-command";
 
 /**
  * The write surface a commercial needs: sign an *expéditeur* up, give them
@@ -51,28 +52,6 @@ const createMerchantSchema = z.object({
 
 interface CreatedMerchant {
   readonly id: string;
-}
-
-/** Reads a form field, treating "" as absent so optional inputs stay optional. */
-function optional(formData: FormData, key: string): string | undefined {
-  const value = formData.get(key);
-  return typeof value === "string" && value.trim() !== "" ? value : undefined;
-}
-
-/**
- * Turns an API rejection into form state.
- *
- * Some failures name a specific input — a duplicate merchant code is a problem
- * with the code box, not with the request as a whole — so they are attached
- * there rather than reported as a banner the user has to interpret. The API
- * sends no `fieldErrors` for these; the mapping lives in `FIELD_FOR_ERROR`.
- */
-function toFormState(error: ApiError): FormState {
-  const field = FIELD_FOR_ERROR[error.code];
-  if (field !== undefined && Object.keys(error.fieldErrors).length === 0) {
-    return { error: error.code, fieldErrors: { [field]: error.code } };
-  }
-  return { error: error.code, fieldErrors: error.fieldErrors };
 }
 
 export async function createMerchant(
@@ -120,7 +99,7 @@ export async function createMerchant(
     });
   } catch (error) {
     if (error instanceof ApiError) {
-      return toFormState(error);
+      return refused(error);
     }
     throw error;
   }
@@ -194,7 +173,7 @@ export async function createPortalLogin(
     if (error instanceof ApiError) {
       // Same field mapping as the other actions — a duplicate email belongs
       // beside the email box, not in a banner.
-      return { ...toFormState(error), credential: null };
+      return { ...refused(error), credential: null };
     }
     throw error;
   }
@@ -243,7 +222,7 @@ export async function updatePickupAddress(
     });
   } catch (error) {
     if (error instanceof ApiError) {
-      return toFormState(error);
+      return refused(error);
     }
     throw error;
   }
@@ -280,7 +259,7 @@ export async function assignAccountManager(
     });
   } catch (error) {
     if (error instanceof ApiError) {
-      return toFormState(error);
+      return refused(error);
     }
     throw error;
   }

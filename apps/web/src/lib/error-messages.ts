@@ -1,0 +1,356 @@
+import type { Copy } from "./copy";
+
+/**
+ * What each refusal means and what to do about it, by API error code.
+ *
+ * Only codes a person at the console can cause and act on. Anything else falls
+ * back to the generic sentence with its code still visible (`api-errors.ts`).
+ */
+export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
+  // Shared
+  UNAVAILABLE: [
+    "لم يرد الخادم. تحقق مما إذا تم الأمر قبل إعادة المحاولة.",
+    "Le serveur n'a pas répondu. Vérifiez si l'opération est passée avant de réessayer.",
+    "The server did not answer. Check whether it went through before trying again.",
+  ],
+  IDEMPOTENCY_KEY_REUSED: [
+    "أُرسل هذا النموذج من قبل بقيم أخرى. حدّث الصفحة وأعد المحاولة.",
+    "Ce formulaire a déjà été envoyé avec d'autres valeurs. Actualisez la page et réessayez.",
+    "This form was already sent with other values. Refresh the page and try again.",
+  ],
+
+  // Cash handover
+  NOTHING_TO_REMIT: [
+    "لا يوجد نقد مسجل على هذا السائق.",
+    "Aucun encaissement n'est enregistré pour ce chauffeur.",
+    "No collected cash is recorded for this driver.",
+  ],
+  OVER_REMITTANCE_REASON_REQUIRED: [
+    "المبلغ أعلى من المتوقع: أضف توضيحًا.",
+    "Le montant dépasse l'attendu : ajoutez une explication.",
+    "This is more than expected: add an explanation.",
+  ],
+  VARIANCE_REASON_REQUIRED: [
+    "المبلغ المعدود يختلف عن المتوقع: اذكر السبب.",
+    "Le montant compté diffère de l'attendu : indiquez le motif.",
+    "The counted amount differs from what was expected: give the reason.",
+  ],
+  REMITTANCE_NOT_SUBMITTED: [
+    "عولجت عملية التسليم هذه من قبل.",
+    "Cette remise a déjà été traitée.",
+    "This handover has already been dealt with.",
+  ],
+  REMITTANCE_INVALID_TRANSITION: [
+    "عولجت عملية التسليم هذه من قبل.",
+    "Cette remise a déjà été traitée.",
+    "This handover has already been dealt with.",
+  ],
+  ADJUSTMENT_EXCEEDS_DIFFERENCE: [
+    "المبلغ أكبر من الفرق المسجل على السائق.",
+    "Le montant dépasse l'écart enregistré pour ce chauffeur.",
+    "The amount is larger than this driver's recorded difference.",
+  ],
+  COD_HANDOVER_IN_PROGRESS: [
+    "نقد هذا الطرد ضمن عملية تسليم لم تُؤكد بعد. أكدها أو سوّها أولًا.",
+    "L'argent de ce colis est dans une remise non confirmée. Traitez-la d'abord.",
+    "This parcel's cash is in a handover that is not confirmed yet. Deal with that first.",
+  ],
+  COD_ALREADY_REVERSED: [
+    "سبق إلغاء تحصيل هذا الطرد.",
+    "L'encaissement de ce colis a déjà été annulé.",
+    "This parcel's cash was already reversed.",
+  ],
+  NO_COD_TO_REVERSE: [
+    "لم يُحصَّل أي نقد لهذا الطرد.",
+    "Aucun encaissement à annuler pour ce colis.",
+    "No cash was collected for this parcel.",
+  ],
+
+  // Settlements
+  NOTHING_TO_SETTLE: [
+    "لا يوجد مبلغ جاهز للدفع في هذه الفترة.",
+    "Rien à régler sur cette période.",
+    "Nothing is ready to pay for this period.",
+  ],
+  SETTLEMENT_FEES_EXCEED_GROSS: [
+    "الرسوم أكبر من المبلغ المستحق للتاجر.",
+    "Les frais dépassent le montant dû au commerçant.",
+    "The fees are larger than what the merchant is owed.",
+  ],
+  SETTLEMENT_NOT_DRAFT: [
+    "لم تعد هذه التسوية مسودة.",
+    "Ce règlement n'est plus un brouillon.",
+    "This settlement is no longer a draft.",
+  ],
+  SETTLEMENT_NOT_APPROVED: [
+    "يجب اعتماد التسوية قبل دفعها.",
+    "Le règlement doit être approuvé avant le paiement.",
+    "The settlement must be approved before it is paid.",
+  ],
+  SETTLEMENT_NOT_CANCELLABLE: [
+    "لا يمكن إلغاء تسوية مدفوعة.",
+    "Un règlement payé ne peut pas être annulé.",
+    "A paid settlement cannot be cancelled.",
+  ],
+  SETTLEMENT_STALE: [
+    "تغيّر تحصيل أحد الطرود منذ إعداد هذه التسوية. ألغها وأعد إنشاءها.",
+    "L'encaissement d'un colis a changé depuis ce brouillon. Annulez-le et recommencez.",
+    "A parcel's cash changed since this was drafted. Cancel it and draft it again.",
+  ],
+
+  // Routes
+  ROUTE_NOT_DRAFT: [
+    "لم تعد الجولة مسودة، ولا يمكن تغييرها.",
+    "La tournée n'est plus un brouillon et ne peut plus être modifiée.",
+    "The route is no longer a draft and cannot be changed.",
+  ],
+  ROUTE_NOT_ASSIGNABLE: [
+    "لا يمكن إسناد هذه الجولة في حالتها الحالية.",
+    "Cette tournée ne peut pas être assignée dans son état actuel.",
+    "This route cannot be assigned in its current state.",
+  ],
+  ROUTE_NOT_STARTABLE: [
+    "لا يمكن بدء الجولة: يجب نشرها أولًا.",
+    "La tournée ne peut pas démarrer : publiez-la d'abord.",
+    "The route cannot start: publish it first.",
+  ],
+  ROUTE_NOT_COMPLETABLE: [
+    "لا يمكن إنهاء جولة لم تبدأ.",
+    "Une tournée non démarrée ne peut pas être terminée.",
+    "A route that has not started cannot be completed.",
+  ],
+  ROUTE_HAS_OPEN_STOPS: [
+    "ما زالت هناك نقاط توقف دون نتيجة.",
+    "Des arrêts n'ont pas encore de résultat.",
+    "Some stops still have no outcome.",
+  ],
+  ROUTE_HAS_NO_DRIVER: [
+    "أسند سائقًا إلى الجولة أولًا.",
+    "Assignez d'abord un chauffeur à la tournée.",
+    "Assign a driver to the route first.",
+  ],
+  ROUTE_TERMINAL: [
+    "انتهت هذه الجولة أو أُلغيت.",
+    "Cette tournée est terminée ou annulée.",
+    "This route is finished or cancelled.",
+  ],
+  ROUTE_MIXES_CURRENCIES: [
+    "تضم الجولة طرودًا بعملات مختلفة.",
+    "La tournée mélange des colis en plusieurs devises.",
+    "The route mixes parcels in different currencies.",
+  ],
+  DRIVER_ROUTE_IN_PROGRESS: [
+    "لدى هذا السائق جولة جارية بالفعل.",
+    "Ce chauffeur a déjà une tournée en cours.",
+    "This driver already has a route in progress.",
+  ],
+  LEG_ALREADY_PLANNED: [
+    "أحد الطرود موجود في جولة أخرى.",
+    "Un des colis est déjà dans une autre tournée.",
+    "One of the parcels is already on another route.",
+  ],
+  CAPACITY_EXCEEDED: [
+    "الحمولة تتجاوز سعة المركبة.",
+    "La charge dépasse la capacité du véhicule.",
+    "The load is more than the vehicle can carry.",
+  ],
+  DRIVER_MISSING_SKILL: [
+    "ينقص هذا السائق تأهيل يتطلبه أحد الطرود.",
+    "Ce chauffeur n'a pas une compétence exigée par un colis.",
+    "This driver lacks a skill one of the parcels requires.",
+  ],
+  GEOCODE_CONFIDENCE_TOO_LOW: [
+    "عنوان أحد الطرود غير محدد على الخريطة. حدد موقعه أولًا.",
+    "L'adresse d'un colis n'est pas localisée. Placez-la d'abord sur la carte.",
+    "One parcel's address has no location. Set it first.",
+  ],
+  STOP_TARGET_MISSING: [
+    "أحد الطرود بلا عنوان توقف.",
+    "Un des colis n'a pas d'adresse d'arrêt.",
+    "One of the parcels has no stop address.",
+  ],
+  STOP_REASON_REQUIRED: ["اذكر السبب.", "Indiquez le motif.", "Give a reason."],
+  DRIVER_NOT_ACTIVE: [
+    "هذا السائق غير نشط.",
+    "Ce chauffeur n'est pas actif.",
+    "This driver is not active.",
+  ],
+  DRIVER_HAS_NO_LOGIN: [
+    "ليس لهذا السائق حساب دخول.",
+    "Ce chauffeur n'a pas de compte de connexion.",
+    "This driver has no login.",
+  ],
+  VEHICLE_NOT_ACTIVE: [
+    "هذه المركبة غير متاحة.",
+    "Ce véhicule n'est pas disponible.",
+    "This vehicle is not available.",
+  ],
+
+  // Parcels
+  SHIPMENT_INVALID_TRANSITION: [
+    "لا يمكن القيام بذلك في حالة الطرد الحالية.",
+    "Impossible dans l'état actuel du colis.",
+    "Not possible in the parcel's current state.",
+  ],
+  SHIPMENT_NOT_ELIGIBLE: [
+    "لا يمكن إضافة هذا الطرد إلى الطلب.",
+    "Ce colis ne peut pas être ajouté à cette demande.",
+    "This parcel cannot be added to this request.",
+  ],
+  SHIPMENT_EXTERNAL_REF_TAKEN: [
+    "يوجد طرد بالمرجع نفسه لهذا التاجر.",
+    "Un colis de ce commerçant porte déjà cette référence.",
+    "This merchant already has a parcel with that reference.",
+  ],
+  SHIPMENT_NOT_AMENDABLE: [
+    "لم يعد من الممكن تعديل هذا الطرد.",
+    "Ce colis ne peut plus être modifié.",
+    "This parcel can no longer be changed.",
+  ],
+  COD_NOT_AMENDABLE: [
+    "لم يعد من الممكن تعديل مبلغ التحصيل.",
+    "Le montant à encaisser ne peut plus être modifié.",
+    "The cash amount can no longer be changed.",
+  ],
+  AMENDMENT_ALREADY_PENDING: [
+    "يوجد طلب تعديل قيد الانتظار لهذا الطرد.",
+    "Une modification est déjà en attente pour ce colis.",
+    "A change is already waiting for this parcel.",
+  ],
+  SENDER_CONTACT_REQUIRED: [
+    "سجّل هاتف التاجر أولا، أو اكتب اسم المرسل ورقمه.",
+    "Enregistrez d'abord le téléphone du commerçant, ou indiquez le nom et le numéro de l'expéditeur.",
+    "Record the merchant's phone first, or give the sender's name and number.",
+  ],
+  SENDER_ADDRESS_REQUIRED: [
+    "سجّل عنوان استلام التاجر أولا: إليه تعود الطرود المرفوضة.",
+    "Enregistrez d'abord l'adresse de ramassage du commerçant : c'est là que reviennent les colis refusés.",
+    "Record the merchant's collection address first: refused parcels go back there.",
+  ],
+  MERCHANT_SUSPENDED: [
+    "حساب هذا التاجر موقوف.",
+    "Le compte de ce commerçant est suspendu.",
+    "This merchant's account is suspended.",
+  ],
+
+  // Custody
+  BARCODE_NOT_ON_MANIFEST: [
+    "هذا الطرد ليس في هذا البيان.",
+    "Ce colis n'est pas sur ce manifeste.",
+    "This parcel is not on this manifest.",
+  ],
+  MANIFEST_EMPTY: [
+    "أضف طردًا واحدًا على الأقل قبل الختم.",
+    "Ajoutez au moins un colis avant de sceller.",
+    "Add at least one parcel before sealing.",
+  ],
+  MANIFEST_ENDPOINTS_INVALID: [
+    "نقطتا الانطلاق والوصول لا تناسبان هذا النوع.",
+    "Le départ et l'arrivée ne conviennent pas à ce type de manifeste.",
+    "The start and end do not fit this kind of manifest.",
+  ],
+  MANIFEST_HAS_UNRESOLVED_DISCREPANCIES: [
+    "عالج الفروقات قبل المطابقة.",
+    "Traitez les écarts avant de rapprocher.",
+    "Deal with the differences before reconciling.",
+  ],
+  MANIFEST_INVALID_TRANSITION: [
+    "لا يمكن القيام بذلك في حالة البيان الحالية.",
+    "Impossible dans l'état actuel du manifeste.",
+    "Not possible in the manifest's current state.",
+  ],
+  MANIFEST_NOT_DISPATCHABLE: [
+    "اختم البيان قبل إرساله.",
+    "Scellez le manifeste avant de l'expédier.",
+    "Seal the manifest before sending it.",
+  ],
+  MANIFEST_NOT_OPEN: [
+    "البيان مختوم ولا يمكن تغييره.",
+    "Le manifeste est scellé et ne peut plus changer.",
+    "The manifest is sealed and can no longer change.",
+  ],
+  MANIFEST_NOT_RECEIVABLE: [
+    "لا يمكن استلام هذا البيان الآن.",
+    "Ce manifeste ne peut pas être reçu maintenant.",
+    "This manifest cannot be received now.",
+  ],
+  MANIFEST_NOT_RECEIVED: [
+    "أنهِ استلام البيان أولًا.",
+    "Terminez d'abord la réception du manifeste.",
+    "Finish receiving the manifest first.",
+  ],
+  SHIPMENT_ALREADY_ON_MANIFEST: [
+    "هذا الطرد موجود في بيان آخر.",
+    "Ce colis est déjà sur un autre manifeste.",
+    "This parcel is already on another manifest.",
+  ],
+  SHIPMENT_NOT_ELIGIBLE_FOR_MANIFEST: [
+    "لا يمكن تحميل هذا الطرد من هنا.",
+    "Ce colis ne peut pas être chargé d'ici.",
+    "This parcel cannot be loaded from here.",
+  ],
+
+  // Fleet, hubs and people
+  DRIVER_EMPLOYEE_CODE_TAKEN: [
+    "رمز الموظف مستخدم.",
+    "Ce matricule est déjà utilisé.",
+    "That employee code is already used.",
+  ],
+  DRIVER_PHONE_TAKEN: [
+    "رقم الهاتف مستخدم لسائق آخر.",
+    "Ce numéro appartient déjà à un autre chauffeur.",
+    "Another driver already has that phone number.",
+  ],
+  DRIVER_SHIFT_OPEN: [
+    "لدى هذا السائق وردية مفتوحة.",
+    "Ce chauffeur a un service en cours.",
+    "This driver has a shift open.",
+  ],
+  VEHICLE_PLATE_TAKEN: [
+    "رقم اللوحة مسجل من قبل.",
+    "Cette immatriculation est déjà enregistrée.",
+    "That plate is already registered.",
+  ],
+  VEHICLE_SHIFT_OPEN: [
+    "المركبة مستخدمة في وردية مفتوحة.",
+    "Ce véhicule est utilisé dans un service en cours.",
+    "This vehicle is in use on an open shift.",
+  ],
+  HUB_CODE_TAKEN: [
+    "رمز المركز مستخدم.",
+    "Ce code de hub est déjà utilisé.",
+    "That hub code is already used.",
+  ],
+  HUB_PARENT_CYCLE: [
+    "لا يمكن أن يتبع المركز أحد فروعه.",
+    "Un hub ne peut pas dépendre de l'un de ses propres hubs.",
+    "A hub cannot sit under one of its own hubs.",
+  ],
+  USER_CANNOT_DISABLE_SELF: [
+    "لا يمكنك تعطيل حسابك.",
+    "Vous ne pouvez pas désactiver votre propre compte.",
+    "You cannot disable your own account.",
+  ],
+  USER_LAST_OWNER: [
+    "يجب أن يبقى مالك واحد على الأقل.",
+    "Il doit rester au moins un propriétaire.",
+    "At least one owner must remain.",
+  ],
+
+  // Complaints
+  COMPLAINT_ALREADY_CLOSED: [
+    "أُغلقت هذه الشكوى من قبل.",
+    "Cette réclamation est déjà close.",
+    "This complaint is already closed.",
+  ],
+  COMPLAINT_INVALID_TRANSITION: [
+    "لا يمكن القيام بذلك في حالة الشكوى الحالية.",
+    "Impossible dans l'état actuel de la réclamation.",
+    "Not possible in the complaint's current state.",
+  ],
+  COMPLAINT_NO_SHIPMENT: [
+    "هذه الشكوى غير مرتبطة بطرد.",
+    "Cette réclamation n'est liée à aucun colis.",
+    "This complaint is not tied to a parcel.",
+  ],
+};

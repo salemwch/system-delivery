@@ -1,37 +1,108 @@
 import Link from "next/link";
 
-import { STATUS_LABELS } from "@/lib/i18n";
+import { formatMoney } from "@/lib/format";
+import { MESSAGES } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
+import { labelOf } from "@/lib/labels";
+import type { LabelKind } from "@/lib/labels";
 
-export function StatusBadge({ status, locale }: { status: string; locale: Locale }) {
-  const label = STATUS_LABELS[locale][status] ?? status;
-  const { icon, className } = STATUS_STYLE[status] ?? {
-    icon: "•",
-    className: "bg-slate-100 text-slate-700",
-  };
+const TONES = {
+  neutral: { icon: "○", className: "bg-slate-100 text-slate-700" },
+  active: { icon: "◑", className: "bg-blue-50 text-blue-800" },
+  good: { icon: "✓", className: "bg-emerald-50 text-emerald-800" },
+  warning: { icon: "!", className: "bg-amber-50 text-amber-900" },
+  bad: { icon: "!", className: "bg-red-50 text-red-800" },
+  off: { icon: "✕", className: "bg-slate-100 text-slate-500" },
+} as const;
+
+/**
+ * How each status reads at a glance. A status missing here is neutral. The
+ * icon repeats the colour, so the meaning survives for someone who cannot
+ * tell red from green.
+ */
+const STATUS_TONE: Readonly<Record<string, keyof typeof TONES>> = {
+  PICKED_UP: "active",
+  AT_HUB: "active",
+  IN_TRANSIT: "active",
+  OUT_FOR_DELIVERY: "active",
+  DELIVERED: "good",
+  ATTEMPT_FAILED: "warning",
+  RETURN_PENDING: "warning",
+  CANCELLED: "off",
+  // Work somebody still has to do.
+  SUBMITTED: "warning",
+  INVESTIGATING: "active",
+  ESCALATED: "bad",
+  DISPUTED: "bad",
+  PENDING_MERCHANT: "warning",
+  MAINTENANCE: "warning",
+  SUSPENDED: "bad",
+  FAILED: "bad",
+  SKIPPED: "warning",
+  // Under way.
+  ACCEPTED: "active",
+  ASSIGNED: "active",
+  PUBLISHED: "active",
+  IN_PROGRESS: "active",
+  ARRIVED: "active",
+  SEALED: "active",
+  RECEIVED: "active",
+  ISSUED: "active",
+  // Done.
+  APPROVED: "good",
+  CONFIRMED: "good",
+  RESOLVED: "good",
+  RECONCILED: "good",
+  COLLECTED: "good",
+  COMPLETED: "good",
+  PAID: "good",
+  ACTIVE: "good",
+  // Over.
+  REJECTED: "off",
+  CLOSED: "off",
+  INACTIVE: "off",
+  DISABLED: "off",
+};
+
+export function StatusBadge({
+  kind,
+  status,
+  locale,
+}: {
+  kind: LabelKind;
+  status: string;
+  locale: Locale;
+}) {
+  const { icon, className } = TONES[STATUS_TONE[status] ?? "neutral"];
   return (
     <span
-      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium ${className}`}
+      className={`inline-flex items-center gap-1.5 rounded-full px-2.5 py-1 text-xs font-medium whitespace-nowrap ${className}`}
     >
       <span aria-hidden="true">{icon}</span>
-      {label}
+      {labelOf(kind, status, locale)}
     </span>
   );
 }
 
-const STATUS_STYLE: Readonly<Record<string, { icon: string; className: string }>> = {
-  CREATED: { icon: "○", className: "bg-slate-100 text-slate-700" },
-  PICKUP_ASSIGNED: { icon: "◔", className: "bg-slate-100 text-slate-700" },
-  PICKED_UP: { icon: "◑", className: "bg-blue-50 text-blue-800" },
-  AT_HUB: { icon: "▣", className: "bg-blue-50 text-blue-800" },
-  IN_TRANSIT: { icon: "→", className: "bg-blue-50 text-blue-800" },
-  OUT_FOR_DELIVERY: { icon: "🚚", className: "bg-indigo-50 text-indigo-800" },
-  DELIVERED: { icon: "✓", className: "bg-emerald-50 text-emerald-800" },
-  FAILED_ATTEMPT: { icon: "!", className: "bg-amber-50 text-amber-900" },
-  RETURN_PENDING: { icon: "↩", className: "bg-amber-50 text-amber-900" },
-  RETURNED: { icon: "↩", className: "bg-slate-100 text-slate-700" },
-  CANCELLED: { icon: "✕", className: "bg-slate-100 text-slate-500" },
-};
+/** An amount in its own currency. Kept left to right, so Arabic never reorders the digits. */
+export function Money({
+  minor,
+  currency,
+  exponent,
+  locale,
+}: {
+  /** Minor units as the API sends them: a decimal string a JSON number would round. */
+  minor: string | bigint;
+  currency: string;
+  exponent: number;
+  locale: Locale;
+}) {
+  return (
+    <span className="ltr-isolate whitespace-nowrap tabular-nums">
+      {formatMoney(BigInt(minor), exponent, locale)} {currency}
+    </span>
+  );
+}
 
 export function StatCard({
   label,
@@ -41,8 +112,8 @@ export function StatCard({
   tone = "plain",
 }: {
   label: string;
-  value: string;
-  hint?: string | undefined;
+  value: React.ReactNode;
+  hint?: React.ReactNode;
   href?: string | undefined;
   tone?: "plain" | "attention" | "money";
 }) {
@@ -122,6 +193,147 @@ export function PageHeader({ title, children }: { title: string; children?: Reac
       <h1 className="text-xl font-bold text-slate-900">{title}</h1>
       {children}
     </div>
+  );
+}
+
+/** A titled block of a page. */
+export function Panel({
+  title,
+  hint,
+  children,
+}: {
+  title: string;
+  hint?: string | undefined;
+  children: React.ReactNode;
+}) {
+  return (
+    <section className="space-y-3 rounded-xl border border-slate-200 bg-white p-4">
+      <h2 className="text-sm font-semibold text-slate-900">{title}</h2>
+      {hint === undefined ? null : <p className="text-sm text-slate-600">{hint}</p>}
+      {children}
+    </section>
+  );
+}
+
+/** What is known about one thing, as label and value. A null value is left out. */
+export function Facts({
+  items,
+}: {
+  items: readonly { readonly label: string; readonly value: React.ReactNode }[];
+}) {
+  return (
+    <dl className="grid gap-x-6 gap-y-3 sm:grid-cols-2 lg:grid-cols-4">
+      {items
+        .filter((item) => item.value !== null)
+        .map((item) => (
+          <div key={item.label}>
+            <dt className="text-xs text-slate-500">{item.label}</dt>
+            <dd className="mt-0.5 text-sm font-medium break-words text-slate-900">{item.value}</dd>
+          </div>
+        ))}
+    </dl>
+  );
+}
+
+/** A form tucked behind its button. Native, so it opens without waiting for JavaScript. */
+export function Disclosure({ label, children }: { label: string; children: React.ReactNode }) {
+  return (
+    <details className="group">
+      <summary className="inline-flex min-h-9 cursor-pointer list-none items-center rounded-lg border border-slate-300 bg-white px-3 py-1.5 text-sm font-medium text-slate-800 transition hover:bg-slate-50 [&::-webkit-details-marker]:hidden">
+        {label}
+      </summary>
+      <div className="mt-3">{children}</div>
+    </details>
+  );
+}
+
+/** A link that looks like the thing to do next. */
+export const LINK_BUTTON_CLASS =
+  "inline-flex min-h-9 items-center rounded-lg bg-brand px-3 py-1.5 text-sm font-semibold " +
+  "text-white transition hover:bg-brand-dark";
+
+/** The way up. The arrow is drawn once and mirrored, so it points back in Arabic too. */
+export function BackLink({ href, label }: { href: string; label: string }) {
+  return (
+    <Link href={href} className="inline-block text-sm text-brand hover:underline">
+      <span aria-hidden="true" className="inline-block rtl:rotate-180">
+        ←
+      </span>{" "}
+      {label}
+    </Link>
+  );
+}
+
+/** A row of filters, each a real link: the choice is in the address and survives a reload. */
+export function Tabs({
+  tabs,
+}: {
+  tabs: readonly {
+    readonly label: string;
+    readonly href: string;
+    readonly active: boolean;
+  }[];
+}) {
+  return (
+    <nav className="flex flex-wrap gap-2">
+      {tabs.map((tab) => (
+        <Link
+          key={tab.href}
+          href={tab.href}
+          aria-current={tab.active ? "page" : undefined}
+          className={
+            tab.active
+              ? "rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white"
+              : "rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
+          }
+        >
+          {tab.label}
+        </Link>
+      ))}
+    </nav>
+  );
+}
+
+/** The next page of a list, keeping its filters. Nothing at all on the last page. */
+export function NextPage({
+  cursor,
+  base,
+  query = {},
+  locale,
+}: {
+  cursor: string | null;
+  base: string;
+  query?: Readonly<Record<string, string | undefined>>;
+  locale: Locale;
+}) {
+  if (cursor === null) {
+    return null;
+  }
+  const search = new URLSearchParams();
+  for (const [key, value] of Object.entries(query)) {
+    if (value !== undefined && value !== "") {
+      search.set(key, value);
+    }
+  }
+  search.set("cursor", cursor);
+  return (
+    <div className="flex justify-center">
+      <Link
+        href={`${base}?${search.toString()}`}
+        className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
+      >
+        {MESSAGES[locale].loadMore}
+      </Link>
+    </div>
+  );
+}
+
+/** An empty list says so. A table with only its headings reads as a page still loading. */
+export function EmptyState({ children }: { children: React.ReactNode }) {
+  return (
+    <p className="rounded-lg border border-dashed border-slate-300 bg-white px-4 py-8 text-center text-sm text-slate-500">
+      {children}
+    </p>
   );
 }
 

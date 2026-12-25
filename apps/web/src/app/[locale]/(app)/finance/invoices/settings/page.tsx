@@ -1,9 +1,7 @@
-import Link from "next/link";
-
 import { BillingSettingsForm } from "@/components/billing-settings-form";
-import { PageHeader } from "@/components/ui";
-import { formatMoney } from "@/lib/format";
+import { BackLink, PageHeader } from "@/components/ui";
 import { MESSAGES, toLocale } from "@/lib/i18n";
+import { toDecimal } from "@/lib/minor-units";
 import { fetchBillingSettings } from "@/lib/queries";
 
 /**
@@ -30,22 +28,16 @@ export default async function BillingSettingsPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4">
-        <Link href={`/${locale}/finance/invoices`} className="text-sm text-brand hover:underline">
-          ← {messages.invoices}
-        </Link>
-      </div>
+      <BackLink href={`/${locale}/finance/invoices`} label={messages.invoices} />
 
       <PageHeader title={messages.billingSettings} />
 
       <BillingSettingsForm
         locale={locale}
         vatRateBp={settings.vatRateBp}
-        // Minor units → the decimal the operator types. A plain `Number()` here
-        // would divide by 100 somewhere down the line; `formatMoney` reads the
-        // exponent instead, and TND's is three.
-        stampDuty={formatMoney(BigInt(settings.stampDutyMinor), TENANT_CURRENCY_EXPONENT, "en")}
+        stampDuty={toDecimal(settings.stampDutyMinor, TENANT_CURRENCY_EXPONENT)}
         paymentTermsDays={settings.paymentTermsDays}
+        remittanceSlaHours={settings.remittanceSlaHours}
         legalName={settings.legalName}
         taxIdentifier={settings.taxIdentifier}
         legalAddress={settings.legalAddress}

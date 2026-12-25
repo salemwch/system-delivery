@@ -1,8 +1,7 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ImportForm } from "@/components/import-form";
-import { PageHeader } from "@/components/ui";
+import { BackLink, PageHeader } from "@/components/ui";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
 import { hasPermission, requireSession } from "@/lib/session";
@@ -38,9 +37,7 @@ export default async function ImportPage({
 
   return (
     <div className="space-y-6">
-      <Link href={`/${locale}/merchants/${id}`} className="text-sm text-brand hover:underline">
-        ← {merchant.name}
-      </Link>
+      <BackLink href={`/${locale}/merchants/${id}`} label={merchant.name} />
 
       <PageHeader title={messages.importShipments} />
 

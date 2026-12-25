@@ -1,7 +1,5 @@
-import Link from "next/link";
-
 import { InvoiceForm } from "@/components/invoice-form";
-import { PageHeader } from "@/components/ui";
+import { BackLink, PageHeader } from "@/components/ui";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { fetchMerchants } from "@/lib/queries";
 
@@ -33,11 +31,7 @@ export default async function NewInvoicePage({ params }: { params: Promise<{ loc
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4">
-        <Link href={`/${locale}/finance/invoices`} className="text-sm text-brand hover:underline">
-          ← {messages.invoices}
-        </Link>
-      </div>
+      <BackLink href={`/${locale}/finance/invoices`} label={messages.invoices} />
 
       <PageHeader title={messages.newInvoice} />
 

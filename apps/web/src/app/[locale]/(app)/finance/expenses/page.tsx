@@ -1,11 +1,11 @@
-import Link from "next/link";
 import { notFound } from "next/navigation";
 
 import { ExpenseDecision } from "@/components/expense-decision";
 import { ExpenseCategoryForm } from "@/components/expense-category-form";
 import { ExpenseForm } from "@/components/expense-form";
-import { DataTable, PageHeader, StatusBadge } from "@/components/ui";
+import { BackLink, DataTable, NextPage, PageHeader, StatusBadge, Tabs } from "@/components/ui";
 import { timezone } from "@/lib/config";
+import { monthBounds } from "@/lib/dates";
 import { formatMoney } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { P } from "@/lib/permissions";
@@ -64,9 +64,7 @@ export default async function ExpensesPage({
 
   return (
     <div className="space-y-6">
-      <Link href={`/${locale}/finance`} className="text-sm text-brand hover:underline">
-        ← {messages.finance}
-      </Link>
+      <BackLink href={`/${locale}/finance`} label={messages.finance} />
 
       <PageHeader title={messages.expenses} />
 
@@ -94,22 +92,13 @@ export default async function ExpensesPage({
         )}
       </section>
 
-      <div className="flex gap-2">
-        {TABS.map((tab) => (
-          <Link
-            key={tab}
-            href={tab === "DRAFT" ? base : `${base}?status=${tab}`}
-            aria-current={tab === status ? "page" : undefined}
-            className={
-              tab === status
-                ? "rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white"
-                : "rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-            }
-          >
-            {tabLabel(tab, messages)}
-          </Link>
-        ))}
-      </div>
+      <Tabs
+        tabs={TABS.map((tab) => ({
+          label: tabLabel(tab, messages),
+          href: tab === "DRAFT" ? base : `${base}?status=${tab}`,
+          active: tab === status,
+        }))}
+      />
 
       {canApprove ? (
         <ExpenseCategoryForm locale={locale} hasCategories={categories.length > 0} />
@@ -185,7 +174,7 @@ export default async function ExpensesPage({
                 ) : null
               ) : (
                 <div className="text-xs">
-                  <StatusBadge status={expense.status} locale={locale} />
+                  <StatusBadge kind="expense" status={expense.status} locale={locale} />
                   {expense.decisionReason === null ? null : (
                     <p className="mt-1 max-w-xs text-slate-500">{expense.decisionReason}</p>
                   )}
@@ -196,16 +185,7 @@ export default async function ExpensesPage({
         ))}
       </DataTable>
 
-      {result.cursor === null ? null : (
-        <div className="flex justify-center">
-          <Link
-            href={`${base}?status=${status}&cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {messages.loadMore}
-          </Link>
-        </div>
-      )}
+      <NextPage cursor={result.cursor} base={base} query={{ status }} locale={locale} />
     </div>
   );
 }
@@ -219,29 +199,4 @@ function tabLabel(tab: string, messages: (typeof MESSAGES)["fr"]): string {
     default:
       return messages.pending;
   }
-}
-
-/**
- * The reporting window, defaulting to the current month IN THE TENANT'S
- * TIMEZONE.
- *
- * ⚠️ `new Date()` on the server is UTC. For a courier in Africa/Tunis (UTC+1)
- * the first hour of every month would fall in the previous one, so a receipt
- * entered at 00:30 on the 1st would vanish from the month it belongs to.
- * `en-CA` formats as `YYYY-MM-DD`, which is the shape the API takes.
- */
-function monthBounds(
-  from: string | undefined,
-  to: string | undefined,
-  tz: string,
-): { from: string; to: string; today: string } {
-  const today = new Intl.DateTimeFormat("en-CA", { timeZone: tz }).format(new Date());
-  const [year = "2026", month = "01"] = today.split("-");
-  const lastDay = new Date(Date.UTC(Number(year), Number(month), 0)).getUTCDate();
-
-  return {
-    from: from ?? `${year}-${month}-01`,
-    to: to ?? `${year}-${month}-${String(lastDay).padStart(2, "0")}`,
-    today,
-  };
 }

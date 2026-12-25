@@ -7,10 +7,12 @@ import { redirect } from "next/navigation";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { text } from "./form-data";
 import { INITIAL_STATE, fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
 import { toMinorUnits } from "./minor-units";
+import { decimalAmount } from "./schemas";
 
 /**
  * Invoicing commands.
@@ -29,18 +31,6 @@ import { toMinorUnits } from "./minor-units";
 
 /** ISO-8601 date (`<input type="date">`). */
 const isoDate = z.string().regex(/^\d{4}-\d{2}-\d{2}$/u, "format");
-
-/**
- * A decimal amount as typed, e.g. "4.500" or "4,5".
- *
- * Accepts a comma: a French or Arabic keyboard produces one, and rejecting it
- * reads to the operator as "the number is wrong".
- */
-const decimalAmount = z
-  .string()
-  .trim()
-  .min(1, "required")
-  .regex(/^\d+([.,]\d{1,6})?$/u, "format");
 
 const lineSchema = z.object({
   description: z.string().trim().min(1, "required").max(500),
@@ -66,19 +56,6 @@ interface RawLine {
   readonly description: string;
   readonly quantity: string;
   readonly unitPrice: string;
-}
-
-/**
- * A form field as text, or "" if it is absent or a File.
- *
- * ⚠️ `FormData.get` returns `string | File | null`. Coercing a File with
- * `String()` yields `"[object File]"` — which would sail through the schema as a
- * perfectly valid line description. Anything that is not a string is treated as
- * missing, so a crafted multipart body cannot smuggle an object onto an invoice.
- */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
 }
 
 /**
@@ -280,6 +257,7 @@ const settingsSchema = z.object({
   stampDuty: decimalAmount,
   exponent: z.coerce.number().int().min(0).max(6),
   paymentTermsDays: z.coerce.number().int().min(0).max(365),
+  remittanceSlaHours: z.coerce.number().int().min(1).max(720),
   legalName: z.string().trim().max(200),
   taxIdentifier: z.string().trim().max(50),
   legalAddress: z.string().trim().max(500),
@@ -305,6 +283,7 @@ export async function updateBillingSettings(
     stampDuty: formData.get("stampDuty"),
     exponent: formData.get("exponent"),
     paymentTermsDays: formData.get("paymentTermsDays"),
+    remittanceSlaHours: formData.get("remittanceSlaHours"),
     legalName: formData.get("legalName") ?? "",
     taxIdentifier: formData.get("taxIdentifier") ?? "",
     legalAddress: formData.get("legalAddress") ?? "",
@@ -322,6 +301,7 @@ export async function updateBillingSettings(
         vatRateBp: Number(toMinorUnits(parsed.data.vatRate, 2)),
         stampDutyMinor: toMinorUnits(parsed.data.stampDuty, parsed.data.exponent),
         paymentTermsDays: parsed.data.paymentTermsDays,
+        remittanceSlaHours: parsed.data.remittanceSlaHours,
         // Blank clears the field rather than storing an empty string, so the
         // document falls back to the tenant's own name instead of printing "".
         legalName: parsed.data.legalName === "" ? null : parsed.data.legalName,

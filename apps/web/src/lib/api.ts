@@ -1,5 +1,5 @@
 import { headers } from "next/headers";
-import { redirect } from "next/navigation";
+import { notFound, redirect } from "next/navigation";
 
 import { apiBaseUrl, tenantSlug } from "./config";
 import { LOCALE_HEADER, PATHNAME_HEADER } from "./session-cookie";
@@ -25,6 +25,21 @@ export class ApiError extends Error {
   ) {
     super(message);
     this.name = "ApiError";
+  }
+}
+
+/**
+ * One record for its own page: a missing one is "not found", not a crash.
+ * 400 is the API refusing an id that is not a UUID, so a mistyped address.
+ */
+export async function orNotFound<T>(request: Promise<T>): Promise<T> {
+  try {
+    return await request;
+  } catch (error) {
+    if (error instanceof ApiError && (error.status === 404 || error.status === 400)) {
+      notFound();
+    }
+    throw error;
   }
 }
 

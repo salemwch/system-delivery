@@ -1,6 +1,6 @@
 import Link from "next/link";
 
-import { DataTable, PageHeader, StatusBadge } from "@/components/ui";
+import { BackLink, DataTable, PageHeader, StatusBadge } from "@/components/ui";
 import { formatMoney } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import { fetchInvoices } from "@/lib/queries";
@@ -34,11 +34,7 @@ export default async function InvoicesPage({
 
   return (
     <div className="space-y-4">
-      <div className="flex items-center gap-4">
-        <Link href={`/${locale}/finance`} className="text-sm text-brand hover:underline">
-          ← {messages.finance}
-        </Link>
-      </div>
+      <BackLink href={`/${locale}/finance`} label={messages.finance} />
 
       <PageHeader title={messages.invoices}>
         <div className="flex flex-wrap items-center gap-2">
@@ -101,7 +97,7 @@ export default async function InvoicesPage({
               </span>
             </td>
             <td className="px-4 py-3">
-              <StatusBadge status={invoice.status} locale={locale} />
+              <StatusBadge kind="invoice" status={invoice.status} locale={locale} />
             </td>
             <td className="px-4 py-3 text-end text-sm font-semibold tabular-nums">
               {/* `totalMinor` is a STRING of minor units — BigInt, never Number. */}

@@ -30,7 +30,7 @@ export default async function FleetPage({ params }: { params: Promise<{ locale: 
               <td className="px-4 py-3 text-sm font-medium">{d.fullName}</td>
               <td className="px-4 py-3 text-sm ltr-isolate">{d.phone}</td>
               <td className="px-4 py-3">
-                <StatusBadge status={d.status} locale={locale} />
+                <StatusBadge kind="account" status={d.status} locale={locale} />
               </td>
             </tr>
           ))}
@@ -54,7 +54,7 @@ export default async function FleetPage({ params }: { params: Promise<{ locale: 
               <td className="px-4 py-3 text-sm font-medium ltr-isolate">{v.plateNumber}</td>
               <td className="px-4 py-3 text-sm">{v.type}</td>
               <td className="px-4 py-3">
-                <StatusBadge status={v.status} locale={locale} />
+                <StatusBadge kind="account" status={v.status} locale={locale} />
               </td>
             </tr>
           ))}

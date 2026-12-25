@@ -6,9 +6,12 @@ import { useFormStatus } from "react-dom";
 import { BUTTON_CLASS, Field, INPUT_CLASS } from "./ui";
 import { importShipments } from "@/lib/import-actions";
 import { INITIAL_IMPORT_STATE } from "@/lib/import-state";
-import { apiErrorMessage } from "@/lib/api-errors";
+import type { ImportRowError } from "@/lib/import-state";
+import { apiErrorMessage, fieldErrorMessage } from "@/lib/api-errors";
+import { inLocale } from "@/lib/copy";
 import { MESSAGES } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
+import { PRINT_LABELS } from "@/lib/labels";
 
 /**
  * Bulk import for one merchant.
@@ -62,6 +65,15 @@ export function ImportForm({
       {state.succeeded > 0 ? (
         <p className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900">
           {messages.importSucceeded}: {state.succeeded}
+          {" · "}
+          <a
+            href={`/${locale}/labels?ids=${state.created.join(",")}`}
+            target="_blank"
+            rel="noreferrer"
+            className="underline"
+          >
+            {inLocale(PRINT_LABELS, locale)}
+          </a>
         </p>
       ) : null}
 
@@ -76,7 +88,7 @@ export function ImportForm({
                 {messages.importLine} {row.line}
               </span>
               {" — "}
-              {row.message}
+              {rowMessage(row, locale)}
             </li>
           ))}
         </ul>
@@ -110,6 +122,14 @@ export function ImportForm({
       <SubmitButton label={messages.importShipments} disabled={csv.trim() === ""} />
     </form>
   );
+}
+
+function rowMessage({ code, detail }: ImportRowError, locale: Locale): string {
+  if (code === "unservedCity") {
+    return detail;
+  }
+  const reason = fieldErrorMessage(code, locale) ?? code;
+  return detail === "" ? reason : `${detail} : ${reason}`;
 }
 
 /** Import failures are file-shaped, not API-shaped, so they get their own copy. */

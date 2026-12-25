@@ -7,7 +7,7 @@ import { PortalLoginForm } from "@/components/portal-login-form";
 import { RequestPickupForm } from "@/components/request-pickup-form";
 import { timezone } from "@/lib/config";
 import { nextWorkingWindow } from "@/lib/pickup-window";
-import { PageHeader, StatCard, StatusBadge } from "@/components/ui";
+import { BackLink, PageHeader, StatCard, StatusBadge } from "@/components/ui";
 import { formatMoney, formatRate } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
 import type { Locale } from "@/lib/i18n";
@@ -63,9 +63,7 @@ export default async function MerchantDetailPage({
 
   return (
     <div className="space-y-6">
-      <Link href={`/${locale}/merchants`} className="text-sm text-brand hover:underline">
-        ← {messages.merchants}
-      </Link>
+      <BackLink href={`/${locale}/merchants`} label={messages.merchants} />
 
       {query.created === "1" ? (
         <p className="rounded-lg border border-emerald-300 bg-emerald-50 px-3 py-2 text-sm font-medium text-emerald-900">
@@ -83,7 +81,7 @@ export default async function MerchantDetailPage({
               {messages.importShipments}
             </Link>
           ) : null}
-          <StatusBadge status={merchant.status} locale={locale} />
+          <StatusBadge kind="account" status={merchant.status} locale={locale} />
         </div>
       </PageHeader>
 
@@ -214,7 +212,7 @@ function Performance({ stats, locale }: { stats: MerchantStats; locale: Locale }
         <ul className="flex flex-wrap gap-2">
           {stats.byStatus.map((s) => (
             <li key={s.status} className="flex items-center gap-2">
-              <StatusBadge status={s.status} locale={locale} />
+              <StatusBadge kind="shipment" status={s.status} locale={locale} />
               <span className="text-sm tabular-nums text-slate-600">{s.count}</span>
             </li>
           ))}

@@ -4,6 +4,7 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
@@ -67,10 +68,4 @@ async function decide(
   // The layout too: the sidebar badge counts what is still waiting.
   revalidatePath(`/${toLocale(locale)}`, "layout");
   return { error: null, fieldErrors: {} };
-}
-
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
 }

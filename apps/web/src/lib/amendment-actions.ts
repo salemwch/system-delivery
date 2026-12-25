@@ -4,11 +4,13 @@ import { revalidatePath } from "next/cache";
 import { z } from "zod";
 
 import { ApiError, apiFetch } from "./api";
+import { optional, spread, text } from "./form-data";
 import { fieldErrorsFrom } from "./form-state";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
 import { toE164 } from "./phone";
 import { toMinorUnits } from "./minor-units";
+import { decimalAmount } from "./schemas";
 
 /**
  * Modification Colis — requesting and deciding a change to a parcel.
@@ -19,22 +21,6 @@ import { toMinorUnits } from "./minor-units";
  * now" flag — one would be a way to approve your own change without the
  * authority to do so.
  */
-
-/** `FormData.get` returns `string | File | null`; a File coerces to "[object File]". */
-function text(formData: FormData, field: string): string {
-  const value = formData.get(field);
-  return typeof value === "string" ? value : "";
-}
-
-function optional(formData: FormData, field: string): string | undefined {
-  const value = text(formData, field).trim();
-  return value === "" ? undefined : value;
-}
-
-const decimalAmount = z
-  .string()
-  .trim()
-  .regex(/^\d{1,12}([.,]\d{1,6})?$/u, "invalid");
 
 const requestSchema = z
   .object({
@@ -178,9 +164,4 @@ async function decide(
   // say. Revalidating the layout covers every page that shows one.
   revalidatePath(`/${safeLocale}`, "layout");
   return { error: null, fieldErrors: {} };
-}
-
-/** Spread-friendly optional field — `exactOptionalPropertyTypes` forbids `undefined`. */
-function spread(key: string, value: string | undefined): Record<string, string> {
-  return value === undefined ? {} : { [key]: value };
 }

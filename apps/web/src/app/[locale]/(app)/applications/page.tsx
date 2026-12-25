@@ -3,7 +3,7 @@ import { notFound } from "next/navigation";
 
 import { ApplicationDecision } from "@/components/application-decision";
 import { LeadForm } from "@/components/lead-form";
-import { DataTable, PageHeader } from "@/components/ui";
+import { DataTable, NextPage, PageHeader, Tabs } from "@/components/ui";
 import { timezone } from "@/lib/config";
 import { formatDateTime } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
@@ -54,22 +54,13 @@ export default async function ApplicationsPage({
     <div className="space-y-4">
       <PageHeader title={messages.applications} />
 
-      <div className="flex gap-2">
-        {TABS.map((tab) => (
-          <Link
-            key={tab}
-            href={tab === "PENDING" ? base : `${base}?status=${tab}`}
-            aria-current={tab === status ? "page" : undefined}
-            className={
-              tab === status
-                ? "rounded-full bg-brand px-3 py-1.5 text-xs font-semibold text-white"
-                : "rounded-full border border-slate-300 bg-white px-3 py-1.5 text-xs font-medium text-slate-700 transition hover:bg-slate-50"
-            }
-          >
-            {tabLabel(tab, messages)}
-          </Link>
-        ))}
-      </div>
+      <Tabs
+        tabs={TABS.map((tab) => ({
+          label: tabLabel(tab, messages),
+          href: tab === "PENDING" ? base : `${base}?status=${tab}`,
+          active: tab === status,
+        }))}
+      />
 
       {canLog ? <LeadForm locale={locale} /> : null}
 
@@ -137,16 +128,7 @@ export default async function ApplicationsPage({
         ))}
       </DataTable>
 
-      {result.cursor === null ? null : (
-        <div className="flex justify-center">
-          <Link
-            href={`${base}?status=${status}&cursor=${encodeURIComponent(result.cursor)}`}
-            className="rounded-lg border border-slate-300 bg-white px-4 py-2 text-sm font-medium text-slate-800 transition hover:bg-slate-50"
-          >
-            {messages.loadMore}
-          </Link>
-        </div>
-      )}
+      <NextPage cursor={result.cursor} base={base} query={{ status }} locale={locale} />
     </div>
   );
 }

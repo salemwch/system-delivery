@@ -31,7 +31,7 @@ import { fetchShipments } from "@/lib/queries";
 const RELEVANT: Readonly<Record<DocumentKind, ReadonlySet<string>>> = {
   "delivery-note": new Set([
     "CREATED",
-    "PICKUP_ASSIGNED",
+    "ASSIGNED",
     "PICKED_UP",
     "AT_HUB",
     "IN_TRANSIT",
@@ -40,7 +40,7 @@ const RELEVANT: Readonly<Record<DocumentKind, ReadonlySet<string>>> = {
   ]),
   // The consignment note travels with the parcel from the merchant, so it is
   // wanted before anyone has collected it.
-  "consignment-note": new Set(["CREATED", "PICKUP_ASSIGNED", "PICKED_UP"]),
+  "consignment-note": new Set(["CREATED", "ASSIGNED", "PICKED_UP"]),
   "return-note": new Set(["RETURN_PENDING", "RETURNED"]),
 };
 
@@ -125,7 +125,7 @@ export default async function DocumentsPage({
               </td>
               <td className="px-4 py-3 text-sm">{shipment.recipientName}</td>
               <td className="px-4 py-3">
-                <StatusBadge status={shipment.status} locale={locale} />
+                <StatusBadge kind="shipment" status={shipment.status} locale={locale} />
               </td>
               <td className="px-4 py-3 text-sm text-slate-500">
                 {formatDateTime(shipment.createdAt, locale, tz)}
