@@ -1,6 +1,8 @@
 import { z } from "zod";
 
 import type { ApiClient } from "./api";
+import { myCashSchema } from "./cash";
+import type { MyCash } from "./cash";
 import { scanBatchResponseSchema, syncResponseSchema } from "./outbox";
 import type { MediaItem, MediaSlot, OutboxPorts, ScanBatchResponse, SyncResponse } from "./outbox";
 
@@ -171,6 +173,10 @@ const remittanceSchema = z
   .loose();
 export type Remittance = z.infer<typeof remittanceSchema>;
 
+export function myCash(api: ApiClient): Promise<MyCash> {
+  return api.request("GET", "/v1/finance/me/cash", myCashSchema);
+}
+
 /**
  * Declares the cash handed over at the hub. When `idempotencyKey` is provided
  * the call is safe to retry: a replay returns the existing remittance and the
@@ -183,7 +189,7 @@ export function submitRemittance(
     readonly hubId: string;
     readonly declaredAmountMinor: string;
     readonly currency: string;
-    readonly shipmentIds: readonly string[];
+    /** Why more is handed over than expected; the server asks for it. */
     readonly notes?: string;
     readonly idempotencyKey?: string;
   },

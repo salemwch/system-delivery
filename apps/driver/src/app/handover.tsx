@@ -5,18 +5,18 @@ import { useEffect, useRef, useState } from "react";
 import { StyleSheet, Text, View } from "react-native";
 
 import { ApiError } from "../core/api";
+import { unsentCash } from "../core/cash";
 import { submitRemittance } from "../core/field-endpoints";
 import type { Remittance } from "../core/field-endpoints";
 import { fill } from "../core/i18n";
-import { cashCollected, collectedParcels } from "../core/manifest";
-import { GROUP_SEPARATOR, formatAmount, formatMoney, parseAmount, remaining } from "../core/money";
+import { collectedParcels } from "../core/manifest";
+import { GROUP_SEPARATOR, formatAmount, formatMoney, isZero, parseAmount } from "../core/money";
 import type { Money } from "../core/money";
-import { handoversToday, recordHandover } from "../services/cash";
-import { useField } from "../services/field";
+import { currentField, refreshCash, syncNow, useField } from "../services/field";
 import { api, newId } from "../services/runtime";
 import { BackHeader } from "../ui/back-header";
 import { useI18n } from "../ui/i18n-context";
-import { Banner, Button, Card, Field, Icon, Screen } from "../ui/kit";
+import { Banner, Button, Card, Chip, Field, Icon, Screen } from "../ui/kit";
 import { colors, space, type } from "../ui/theme";
 
 /**
@@ -24,20 +24,26 @@ import { colors, space, type } from "../ui/theme";
  * counted in front of the hub agent; the hub confirms or disputes it on their
  * side, against the ledger.
  *
- * An idempotency key is minted when the screen opens and sent with every
- * attempt. The backend returns the same remittance on replay, so a retry
- * after a lost answer is safe — it never creates a second remittance.
+ * Every delivery on this phone is sent first. The expected amount comes from the
+ * ledger, so a delivery still waiting here would make an honest handover look
+ * like too much money.
+ *
+ * An idempotency key is minted when the screen opens and kept until the amount or
+ * the reason changes. The backend returns the same remittance on replay, so a
+ * retry after a lost answer never creates a second one.
  */
 export default function Handover() {
   const { t, locale } = useI18n();
   const field = useField();
-  const [handed, setHanded] = useState<Money[] | null>(null);
-  const [typed, setTyped] = useState("");
+  const { cash } = field;
+  const [typed, setTyped] = useState<string | null>(null);
+  const [hubId, setHubId] = useState<string | null>(null);
+  const [reason, setReason] = useState("");
+  const [askReason, setAskReason] = useState(false);
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState<string | null>(null);
   const [done, setDone] = useState<{ remittance: Remittance; exponent: number } | null>(null);
-  const prefilled = useRef(false);
-  const idempotencyKey = useRef(newId());
+  const attempt = useRef({ key: newId(), of: "" });
 
   const screenshotPrevention = field.features["DRIVER_SCREENSHOT_PREVENTION_ENABLED"] === true;
   useEffect(() => {
@@ -49,61 +55,73 @@ export default function Handover() {
   }, [screenshotPrevention]);
 
   useEffect(() => {
-    void handoversToday().then((list) =>
-      setHanded(
-        list.map((h) => ({
-          amountMinor: h.amountMinor,
-          currency: h.currency,
-          currencyExponent: h.currencyExponent,
-        })),
-      ),
-    );
+    // Sends what is waiting, then reads the ledger: the figure on screen is the
+    // one the hub will expect.
+    void syncNow()
+      .then(refreshCash)
+      .catch(() => undefined);
   }, []);
 
-  const due =
-    remaining(cashCollected(field.todayManifests, field.pending), handed ?? [])[0] ?? null;
-  const hubId = field.todayManifests.find((m) => m.startHubId !== null)?.startHubId ?? null;
-  const driverId = field.shift?.driverId ?? null;
-
-  useEffect(() => {
-    // Prefilled once with what is due; the driver types what they actually counted.
-    if (due !== null && !prefilled.current) {
-      prefilled.current = true;
-      setTyped(
-        formatAmount(due.amountMinor, due.currencyExponent, "en").split(GROUP_SEPARATOR).join(""),
-      );
-    }
-  }, [due]);
+  const due = cash?.toHandOver ?? null;
+  const routeHub = field.todayManifests.find((m) => m.startHubId !== null)?.startHubId ?? null;
+  const hubs = cash?.hubs ?? [];
+  const chosen = hubId ?? hubs.find((hub) => hub.id === routeHub)?.id ?? hubs[0]?.id ?? null;
+  // Prefilled with what is due; the driver types what they actually counted.
+  const amount =
+    typed ??
+    (due === null
+      ? ""
+      : formatAmount(due.amountMinor, due.currencyExponent, "en").split(GROUP_SEPARATOR).join(""));
 
   const declare = async () => {
-    if (due === null || hubId === null || driverId === null) return;
-    const minor = parseAmount(typed, due.currencyExponent);
-    if (minor === null) return setError(t.amountInvalid);
-    setBusy(true);
     setError(null);
+    setBusy(true);
     try {
+      await syncNow();
+      const latest = await refreshCash();
+      const { todayManifests, pending } = currentField();
+      if (latest === null) return setError(t.needsNetwork);
+      if (unsentCash(collectedParcels(todayManifests, pending)).length > 0) {
+        return setError(t.unsentCashBlocks);
+      }
+      if (chosen === null) return setError(t.noHub);
+      // The figure moved while they were counting (a delivery just got through):
+      // they must see it before declaring against it.
+      if (latest.toHandOver.amountMinor !== due?.amountMinor) return setError(t.amountMoved);
+      const { currency, currencyExponent } = latest.toHandOver;
+      const minor = parseAmount(amount, currencyExponent);
+      if (minor === null) return setError(t.amountInvalid);
+      const notes = reason.trim();
+      if (askReason && notes === "") return setError(t.overReason);
+
+      // One key per declaration: the same amount again is a retry, another
+      // amount is another declaration.
+      const of = JSON.stringify([chosen, minor, currency, notes]);
+      if (attempt.current.of !== of) {
+        attempt.current = {
+          key: attempt.current.of === "" ? attempt.current.key : newId(),
+          of,
+        };
+      }
       const remittance = await submitRemittance(await api(), {
-        driverId,
-        hubId,
+        driverId: latest.driverId,
+        hubId: chosen,
         declaredAmountMinor: minor,
-        currency: due.currency,
-        shipmentIds: collectedParcels(field.todayManifests, field.pending).map(
-          (p) => p.shipment.shipmentId,
-        ),
-        idempotencyKey: idempotencyKey.current,
+        currency,
+        idempotencyKey: attempt.current.key,
+        ...(notes === "" ? {} : { notes }),
       });
-      await recordHandover(remittance.code, {
-        amountMinor: minor,
-        currency: due.currency,
-        currencyExponent: due.currencyExponent,
-      });
+      await refreshCash();
       void Haptics.notificationAsync(Haptics.NotificationFeedbackType.Success);
-      setDone({ remittance, exponent: due.currencyExponent });
+      setDone({ remittance, exponent: currencyExponent });
     } catch (failure) {
-      if (failure instanceof ApiError && failure.status === 429) {
-        setError(t.needsNetwork);
+      if (!(failure instanceof ApiError)) throw failure;
+      if (failure.code === "OVER_REMITTANCE_REASON_REQUIRED") {
+        setAskReason(true);
+      } else if (failure.code === "NOTHING_TO_REMIT") {
+        setError(t.nothingToRemit);
       } else {
-        setError(t.tryAgain);
+        setError(failure.transient ? t.needsNetwork : t.tryAgain);
       }
     } finally {
       setBusy(false);
@@ -141,7 +159,7 @@ export default function Handover() {
     );
   }
 
-  const blocked = hubId === null ? t.noHub : driverId === null ? t.needsNetwork : null;
+  const blocked = cash === null ? t.cashUnknown : hubs.length === 0 ? t.noHub : null;
 
   return (
     <Screen
@@ -152,7 +170,7 @@ export default function Handover() {
           icon="bank-transfer-in"
           variant="cash"
           busy={busy}
-          disabled={due === null || blocked !== null}
+          disabled={blocked !== null}
           onPress={() => void declare()}
         />
       }
@@ -163,15 +181,41 @@ export default function Handover() {
         <Card tone="cash">
           <Text style={[type.label, { color: colors.cash }]}>{t.toHandOver.toUpperCase()}</Text>
           <Text style={ho.amount}>{formatMoney(due, locale)}</Text>
+          {isZero(due) ? <Text style={type.caption}>{t.nothingToRemit}</Text> : null}
         </Card>
       )}
       <Field
         label={`${t.amountCounted} (${due?.currency ?? ""})`}
-        value={typed}
+        value={amount}
         onChangeText={setTyped}
         keyboardType="decimal-pad"
         style={ho.input}
       />
+      {hubs.length < 2 ? null : (
+        <View style={{ gap: space.sm }}>
+          <Text style={type.label}>{t.chooseHub}</Text>
+          <View style={ho.hubs}>
+            {hubs.map((hub) => (
+              <Chip
+                key={hub.id}
+                label={hub.name}
+                tone={hub.id === chosen ? "info" : "neutral"}
+                icon={hub.id === chosen ? "check" : "warehouse"}
+                onPress={() => setHubId(hub.id)}
+              />
+            ))}
+          </View>
+        </View>
+      )}
+      {askReason ? (
+        <Field
+          label={t.overReason}
+          placeholder={t.overReasonHint}
+          value={reason}
+          onChangeText={setReason}
+          maxLength={500}
+        />
+      ) : null}
       {blocked === null ? null : <Banner tone="warning" icon="alert-outline" text={blocked} />}
       {error === null ? null : <Banner tone="danger" icon="alert-circle-outline" text={error} />}
     </Screen>
@@ -209,6 +253,7 @@ const ho = StyleSheet.create({
     textAlign: "center",
     fontVariant: ["tabular-nums"],
   },
+  hubs: { flexDirection: "row", flexWrap: "wrap", gap: space.sm },
   line: {
     flexDirection: "row",
     justifyContent: "space-between",

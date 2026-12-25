@@ -85,20 +85,3 @@ export function parseAmount(input: string, exponent: number): string | null {
   const minor = `${whole}${fraction.padEnd(exponent, "0")}`.replace(/^0+(?=\d)/u, "");
   return minor;
 }
-
-/**
- * What is left to hand over, per currency: collected minus already declared,
- * never below zero (an over-declaration is the hub's variance, not a debt the
- * app invents).
- */
-export function remaining(collected: readonly Money[], handed: readonly Money[]): Money[] {
-  return collected
-    .map((money) => {
-      const paid = handed
-        .filter((h) => h.currency === money.currency)
-        .reduce((sum, h) => sum + BigInt(h.amountMinor), 0n);
-      const left = BigInt(money.amountMinor) - paid;
-      return { ...money, amountMinor: (left > 0n ? left : 0n).toString() };
-    })
-    .filter((money) => !isZero(money));
-}

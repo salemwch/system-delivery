@@ -1,11 +1,11 @@
 import { describe, expect, it } from "vitest";
 
+import { handoverState, inPocket, myCashSchema, unsentCash } from "../src/core/cash";
 import { ApiError } from "../src/core/api";
 import { MESSAGES, MESSAGE_KEYS, fill } from "../src/core/i18n";
 import { mapsUrl, telUrl, wazeUrl, whatsappUrl } from "../src/core/links";
 import {
   canComplete,
-  cashCollected,
   collectedParcels,
   currentRoute,
   dayProgress,
@@ -21,7 +21,6 @@ import {
   formatAmount,
   formatMoney,
   parseAmount,
-  remaining,
   sumByCurrency,
 } from "../src/core/money";
 import { flushOutbox } from "../src/core/outbox";
@@ -60,7 +59,7 @@ describe("money", () => {
     expect(parseAmount("-3", 3)).toBeNull();
   });
 
-  it("sums per currency and never across, and what is left never goes below zero", () => {
+  it("sums per currency and never across", () => {
     const sums = sumByCurrency([
       tnd("1000"),
       tnd("2500"),
@@ -70,9 +69,6 @@ describe("money", () => {
       { amountMinor: "300", currency: "EUR", currencyExponent: 2 },
       tnd("3500"),
     ]);
-    expect(remaining([tnd("3500")], [tnd("1000")])).toEqual([tnd("2500")]);
-    expect(remaining([tnd("3500")], [tnd("4000")])).toEqual([]);
-    expect(remaining([tnd("3500")], [])).toEqual([tnd("3500")]);
   });
 });
 
@@ -195,12 +191,11 @@ describe("manifest read models", () => {
     expect(dayProgress([m], pending)).toEqual({ total: 3, done: 2, delivered: 1, failed: 1 });
   });
 
-  it("counts the cash of delivered COD parcels only, once each", () => {
+  it("lists delivered COD parcels only, once each", () => {
     const pending: Pending[] = [
       { shipmentId: id(11), outcome: "DELIVERED" },
       { shipmentId: id(13), outcome: "FAILED" },
     ];
-    expect(cashCollected([manifest()], pending)).toEqual([tnd("12500")]);
     expect(collectedParcels([manifest()], pending).map((p) => p.shipment.trackingNumber)).toEqual([
       "TN-0001",
     ]);
@@ -234,6 +229,68 @@ describe("manifest read models", () => {
     expect(findShipment([m], id(12))?.trackingNumber).toBe("TN-0002");
     const later = manifestSchema.parse({ ...m, routeId: id(99), code: "R-0", status: "PUBLISHED" });
     expect(currentRoute([later, m])?.routeId).toBe(ROUTE);
+  });
+});
+
+// ── Cash ────────────────────────────────────────────────────────────────────
+
+describe("the driver's cash", () => {
+  const cash = myCashSchema.parse({
+    driverId: id(1),
+    toHandOver: { amountMinor: "20000", currency: "TND", currencyExponent: 3 },
+    pendingMinor: "5000",
+    carriedMinor: "1000",
+    unremittedCollections: [],
+    unremittedCount: 0,
+    remittanceOverdue: false,
+    handovers: [],
+    hubs: [{ id: id(2), name: "Tunis" }],
+  });
+
+  it("adds what this phone has not sent to the ledger's figure, once each", () => {
+    const pending: Pending[] = [
+      { shipmentId: id(11), outcome: "DELIVERED" },
+      { shipmentId: id(13), outcome: "FAILED" },
+    ];
+    const unsent = unsentCash(collectedParcels([manifest()], pending));
+    expect(unsent.map((p) => p.shipment.trackingNumber)).toEqual(["TN-0001"]);
+    expect(inPocket(cash, unsent)).toEqual(tnd("32500"));
+
+    // Confirmed by the server, so it is already in the ledger's figure.
+    const confirmed = manifestSchema.parse({
+      ...manifest(),
+      stops: manifest().stops.map((stop) => ({
+        ...stop,
+        shipments: stop.shipments.map((s) =>
+          s.shipmentId === id(11) ? { ...s, status: "DELIVERED" } : s,
+        ),
+      })),
+    });
+    expect(inPocket(cash, unsentCash(collectedParcels([confirmed], pending)))).toEqual(
+      tnd("20000"),
+    );
+    expect(inPocket(null, unsent)).toBeNull();
+  });
+
+  it("says where each handover stands", () => {
+    const handover = {
+      id: id(3),
+      code: "RM-1",
+      status: "SUBMITTED",
+      expectedAmountMinor: "20000",
+      declaredAmountMinor: "20000",
+      countedAmountMinor: null,
+      submittedAt: "2026-12-24T17:00:00Z",
+    };
+    const counted = (countedAmountMinor: string) => ({
+      ...handover,
+      status: "CONFIRMED",
+      countedAmountMinor,
+    });
+    expect(handoverState(handover)).toBe("WAITING");
+    expect(handoverState({ ...handover, status: "DISPUTED" })).toBe("DISPUTED");
+    expect(handoverState(counted("20000"))).toBe("EXACT");
+    expect(handoverState(counted("19000"))).toBe("DIFFERENT");
   });
 });
 

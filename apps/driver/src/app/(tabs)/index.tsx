@@ -10,17 +10,16 @@ import { completeRoute, startRoute } from "../../core/field-endpoints";
 import { fill } from "../../core/i18n";
 import {
   canComplete,
-  cashCollected,
+  collectedParcels,
   currentRoute,
   dayProgress,
   nextStop,
 } from "../../core/manifest";
-import { formatMoney, remaining } from "../../core/money";
-import type { Money } from "../../core/money";
+import { inPocket, unsentCash } from "../../core/cash";
+import { formatMoney, isZero } from "../../core/money";
 import { mapsUrl } from "../../core/links";
 import { telUrl } from "../../core/links";
 import { permissions } from "../../platform/device";
-import { handoversToday } from "../../services/cash";
 import { syncNow, useField } from "../../services/field";
 import { api } from "../../services/runtime";
 import { closeShift, openShift, reconcileTracking } from "../../services/shift";
@@ -44,7 +43,6 @@ export default function Today() {
   const [busy, setBusy] = useState(false);
   const [notice, setNotice] = useState<string | null>(null);
   const [background, setBackground] = useState(true);
-  const [handed, setHanded] = useState<Money[]>([]);
   const [batteryPercent, setBatteryPercent] = useState<number | null>(null);
   const [callDismissed, setCallDismissed] = useState(false);
 
@@ -53,7 +51,6 @@ export default function Today() {
   useFocusEffect(
     useCallback(() => {
       void permissions().then((p) => setBackground(p.background));
-      void handoversToday().then(setHanded);
       void Battery.getBatteryLevelAsync().then((level) =>
         setBatteryPercent(level >= 0 ? Math.round(level * PERCENT_SCALE) : null),
       );
@@ -69,7 +66,10 @@ export default function Today() {
   // Progress counts the whole day, completed routes included.
   const progress = dayProgress(field.todayManifests, field.pending);
   const next = nextStop(field.manifests, field.pending);
-  const toHand = remaining(cashCollected(field.todayManifests, field.pending), handed);
+  const pocket = inPocket(
+    field.cash,
+    unsentCash(collectedParcels(field.todayManifests, field.pending)),
+  );
   const unsent = field.actions.filter((a) => a.state === "PENDING").length;
   const escalated = field.actions.filter((a) => a.state === "ESCALATED").length;
   const shift = field.shift?.shift ?? null;
@@ -354,11 +354,11 @@ export default function Today() {
             <Stat value={progress.delivered} label={t.delivered} />
             <Stat value={progress.failed} label={t.failed} />
           </View>
-          {toHand.length > 0 ? (
+          {pocket !== null && !isZero(pocket) ? (
             <View style={td.row}>
               <Icon name="cash" color={colors.cash} size={18} />
               <Text style={[type.body, { color: colors.cash, fontWeight: "700" }]}>
-                {toHand.map((m) => formatMoney(m, locale)).join(" · ")}
+                {formatMoney(pocket, locale)}
               </Text>
             </View>
           ) : null}
@@ -381,11 +381,7 @@ export default function Today() {
         />
         <QuickAction
           icon="cash-multiple"
-          label={
-            toHand.length === 0
-              ? t.cashToHand
-              : toHand.map((m) => formatMoney(m, locale)).join(" · ")
-          }
+          label={pocket === null || isZero(pocket) ? t.cashToHand : formatMoney(pocket, locale)}
           tone="cash"
           onPress={() => router.push("/(tabs)/wallet")}
         />

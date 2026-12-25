@@ -28,6 +28,15 @@ export function greetingKey(now: Date): MessageKey {
   return hour < 12 ? "goodMorning" : hour < 18 ? "goodAfternoon" : "goodEvening";
 }
 
+/** "24 Dec", with Western digits. */
+export function shortDate(value: string, locale: Locale): string {
+  return new Date(value).toLocaleDateString(intlTag(locale), {
+    day: "numeric",
+    month: "short",
+    numberingSystem: "latn",
+  });
+}
+
 /** A ratio (0..1) as a whole percentage. */
 const PERCENT = 100;
 export function percent(ratio: number): string {

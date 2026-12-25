@@ -188,21 +188,7 @@ export function dayProgress(
   };
 }
 
-/**
- * The cash the driver is carrying from today's routes: COD of every parcel
- * delivered (server-confirmed or still queued), per currency.
- */
-export function cashCollected(
-  manifests: readonly Manifest[],
-  pending: readonly Pending[],
-): Money[] {
-  return sumByCurrency(
-    uniqueParcels(manifests, pending)
-      .filter((p) => p.state === "DELIVERED")
-      .map((p) => p.shipment.cod),
-  );
-}
-
+/** COD parcels delivered on today's routes, sent or still queued. */
 export function collectedParcels(
   manifests: readonly Manifest[],
   pending: readonly Pending[],
