@@ -1,5 +1,7 @@
 import { z } from "zod";
 
+import { queryFlag } from "../../../shared/http/index.js";
+
 /**
  * Validated input contracts for the dispatch module (docs/05-api-contracts.md §4).
  *
@@ -78,7 +80,7 @@ export const workQueueSchema = z.strictObject({
   hubId: z.uuid().optional(),
   city: z.string().trim().min(1).max(100).optional(),
   /** Only the addresses somebody has to look at first. */
-  needsReview: z.enum(["true", "false"]).optional(),
+  needsReview: queryFlag.optional(),
   /** Tracking number, name or phone. */
   q: z.string().trim().min(2).max(100).optional(),
 });

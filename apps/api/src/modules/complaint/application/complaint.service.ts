@@ -1,6 +1,8 @@
 import { Injectable } from "@nestjs/common";
-import { and, desc, eq, isNotNull, lt, lte, sql } from "drizzle-orm";
+import { and, desc, eq, getTableColumns, isNotNull, lt, lte, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 
+import { rolesHolding } from "../../identity/index.js";
 import { AuditService, OutboxService } from "../../platform/index.js";
 import { CodCollectionService } from "../../finance/index.js";
 import { ShipmentService } from "../../shipment/index.js";
@@ -21,6 +23,7 @@ import {
   transitionComplaintSchema,
 } from "../domain/dtos.js";
 import {
+  COMPLAINT_TYPES,
   DEFAULT_COMPLAINT_SLA_HOURS,
   TERMINAL_COMPLAINT_STATUSES,
   canComplaintTransition,
@@ -29,7 +32,7 @@ import {
 } from "../domain/complaint-status.js";
 import type { ComplaintStatus, ComplaintType } from "../domain/complaint-status.js";
 import { complaintActivity, complaintSlaPolicies, complaints } from "../domain/schema.js";
-import type { Complaint, ComplaintActivityRow } from "../domain/schema.js";
+import type { Complaint } from "../domain/schema.js";
 import { formatComplaintCode } from "../domain/complaint-code.js";
 
 const DEFAULT_PAGE_SIZE = 50;
@@ -38,14 +41,30 @@ const MAX_PAGE_SIZE = 200;
 /** How many times to retry a code collision before giving up. */
 const CODE_ALLOCATION_ATTEMPTS = 5;
 
+/** A complaint with the names of what it is about: ids alone cannot be worked. */
+export type ComplaintView = Awaited<ReturnType<typeof selectViews>>[number];
+
 export interface ComplaintPage {
-  readonly items: readonly Complaint[];
+  readonly items: readonly ComplaintView[];
   readonly nextCursor: string | null;
 }
 
 export interface ComplaintDetail {
-  readonly complaint: Complaint;
-  readonly activity: readonly ComplaintActivityRow[];
+  readonly complaint: ComplaintView;
+  readonly activity: Awaited<ReturnType<typeof selectActivity>>;
+}
+
+/** Someone a case can be handed to. */
+export interface ComplaintHandler {
+  readonly id: string;
+  readonly fullName: string;
+}
+
+/** The hours promised for one kind of complaint, and whether the courier chose them. */
+export interface ComplaintSla {
+  readonly type: ComplaintType;
+  readonly dueHours: number;
+  readonly isDefault: boolean;
 }
 
 /**
@@ -94,7 +113,7 @@ export class ComplaintService {
     private readonly shipments: ShipmentService,
   ) {}
 
-  async create(input: unknown, rawActor: ComplaintActor = {}): Promise<Complaint> {
+  async create(input: unknown, rawActor: ComplaintActor = {}): Promise<ComplaintView> {
     const dto = parseWithZod(createComplaintSchema, input);
     const actor = this.resolveActor(rawActor);
 
@@ -107,7 +126,7 @@ export class ComplaintService {
       // wasted work of a doomed insert.
       const replay = await this.findByIdempotencyKey(tx, dto.idempotencyKey);
       if (replay !== null) {
-        return replay;
+        return viewOf(tx, replay.id);
       }
 
       // A shipment named by a complaint must be one this caller can see. RLS
@@ -144,7 +163,6 @@ export class ComplaintService {
       await this.appendActivity(tx, row, {
         kind: "STATUS_CHANGED",
         toStatus: "OPEN",
-        note: `Complaint raised (${dto.type})`,
         actor,
       });
 
@@ -165,7 +183,7 @@ export class ComplaintService {
         },
       });
 
-      return row;
+      return viewOf(tx, row.id);
     });
   }
 
@@ -177,7 +195,11 @@ export class ComplaintService {
    * in ONE transaction. A reversal that survived a rolled-back resolution would
    * move money for a dispute the record says is still open.
    */
-  async transition(id: string, input: unknown, rawActor: ComplaintActor = {}): Promise<Complaint> {
+  async transition(
+    id: string,
+    input: unknown,
+    rawActor: ComplaintActor = {},
+  ): Promise<ComplaintView> {
     const dto = parseWithZod(transitionComplaintSchema, input);
     const actor = this.resolveActor(rawActor);
 
@@ -188,9 +210,8 @@ export class ComplaintService {
       // Idempotent replay: the same key against this complaint is the caller
       // retrying, not a second decision. Critical for `reverseCod` — a retried
       // resolution must not move the money twice.
-      const replayed = await this.findActivityByKey(tx, id, dto.idempotencyKey);
-      if (replayed !== null) {
-        return current;
+      if (await this.alreadyRecorded(tx, id, dto.idempotencyKey)) {
+        return viewOf(tx, id);
       }
 
       // ⚠️ The terminal check comes BEFORE the same-status short-circuit, and the
@@ -207,7 +228,7 @@ export class ComplaintService {
       // Re-requesting a non-terminal status the complaint already holds is a
       // genuine no-op: nothing changed and nothing is owed.
       if (from === dto.status) {
-        return current;
+        return viewOf(tx, id);
       }
 
       if (!canComplaintTransition(from, dto.status)) {
@@ -258,7 +279,6 @@ export class ComplaintService {
       if (reversalTransactionId !== null) {
         await this.appendActivity(tx, row, {
           kind: "REVERSAL_POSTED",
-          note: `COD reversed — ledger transaction ${reversalTransactionId}`,
           actor,
         });
       }
@@ -282,11 +302,17 @@ export class ComplaintService {
         });
       }
 
-      return row;
+      return viewOf(tx, id);
     });
   }
 
-  async assign(id: string, input: unknown, rawActor: ComplaintActor = {}): Promise<Complaint> {
+  /**
+   * Hands the case to somebody who can close it.
+   *
+   * The person must be active and hold `complaint:resolve`: a case given to
+   * someone who can only read it waits until its deadline has passed.
+   */
+  async assign(id: string, input: unknown, rawActor: ComplaintActor = {}): Promise<ComplaintView> {
     const dto = parseWithZod(assignComplaintSchema, input);
     const actor = this.resolveActor(rawActor);
 
@@ -298,26 +324,38 @@ export class ComplaintService {
           "A closed complaint cannot be reassigned.",
         );
       }
-
-      const updated = await tx
-        .update(complaints)
-        .set({ assignedToUserId: dto.assignedToUserId, updatedAt: sql`now()` })
-        .where(eq(complaints.id, id))
-        .returning();
-
-      const row = updated[0];
-      if (row === undefined) {
-        throw new NotFoundError("Complaint");
+      // Already theirs: a repeated click adds nothing to the trail.
+      if (current.assignedToUserId === dto.assignedToUserId && dto.note === undefined) {
+        return viewOf(tx, id);
       }
 
-      await this.appendActivity(tx, row, {
+      const handlers = await selectHandlers(tx);
+      if (!handlers.some((handler) => handler.id === dto.assignedToUserId)) {
+        throw new BusinessRuleError(
+          "COMPLAINT_ASSIGNEE_CANNOT_RESOLVE",
+          "This person cannot handle complaints. Choose an active user who can close them.",
+        );
+      }
+
+      await tx
+        .update(complaints)
+        .set({ assignedToUserId: dto.assignedToUserId, updatedAt: sql`now()` })
+        .where(eq(complaints.id, id));
+
+      await this.appendActivity(tx, current, {
         kind: "ASSIGNED",
-        note: dto.note ?? `Assigned to ${dto.assignedToUserId}`,
+        assignedToUserId: dto.assignedToUserId,
+        ...(dto.note === undefined ? {} : { note: dto.note }),
         actor,
       });
 
-      return row;
+      return viewOf(tx, id);
     });
+  }
+
+  /** Who a case can be handed to: active users who can close one. */
+  async handlers(): Promise<readonly ComplaintHandler[]> {
+    return this.database.withTenant(selectHandlers);
   }
 
   /** Adds a comment. Comments are entries, never edits to the description. */
@@ -327,24 +365,23 @@ export class ComplaintService {
 
     await this.database.withTenant(async (tx) => {
       const current = await this.loadForUpdate(tx, id);
+      if (await this.alreadyRecorded(tx, id, dto.idempotencyKey)) {
+        return;
+      }
       await this.appendActivity(tx, current, {
         kind: "COMMENT",
         note: dto.note,
+        idempotencyKey: dto.idempotencyKey,
         actor,
       });
     });
   }
 
   async getById(id: string): Promise<ComplaintDetail> {
-    return this.database.withTenant(async (tx) => {
-      const complaint = await this.loadForUpdate(tx, id, false);
-      const activity = await tx
-        .select()
-        .from(complaintActivity)
-        .where(eq(complaintActivity.complaintId, id))
-        .orderBy(complaintActivity.createdAt);
-      return { complaint, activity };
-    });
+    return this.database.withTenant(async (tx) => ({
+      complaint: await viewOf(tx, id),
+      activity: await selectActivity(tx, id),
+    }));
   }
 
   async list(query: unknown): Promise<ComplaintPage> {
@@ -371,10 +408,7 @@ export class ComplaintService {
         ...(params.cursor === undefined ? [] : [lt(complaints.id, params.cursor)]),
       ];
 
-      const rows = await tx
-        .select()
-        .from(complaints)
-        .where(conditions.length > 0 ? and(...conditions) : undefined)
+      const rows = await selectViews(tx, conditions.length > 0 ? and(...conditions) : undefined)
         // UUIDv7, so id descending is chronological with no second sort key.
         .orderBy(desc(complaints.id))
         .limit(limit + 1);
@@ -384,6 +418,21 @@ export class ComplaintService {
         return { items, nextCursor: items[items.length - 1]?.id ?? null };
       }
       return { items: rows, nextCursor: null };
+    });
+  }
+
+  /** The hours promised for every type, the courier's own or the default. */
+  async slaPolicies(): Promise<readonly ComplaintSla[]> {
+    return this.database.withTenant(async (tx) => {
+      const rows = await tx
+        .select({ type: complaintSlaPolicies.type, dueHours: complaintSlaPolicies.dueHours })
+        .from(complaintSlaPolicies);
+      const chosen = new Map(rows.map((row) => [row.type, row.dueHours]));
+      return COMPLAINT_TYPES.map((type) => ({
+        type,
+        dueHours: chosen.get(type) ?? DEFAULT_COMPLAINT_SLA_HOURS[type],
+        isDefault: !chosen.has(type),
+      }));
     });
   }
 
@@ -536,16 +585,20 @@ export class ComplaintService {
   }
 
   /**
-   * Loads a complaint, optionally locking it.
+   * Loads a complaint and locks it.
    *
    * `FOR UPDATE` on every mutation: two dispatchers resolving the same complaint
    * at once would otherwise both read OPEN, both pass the transition check, and
    * both append a closing entry — and if both set `reverseCod`, the money would
    * move twice.
    */
-  private async loadForUpdate(tx: TenantTransaction, id: string, lock = true): Promise<Complaint> {
-    const query = tx.select().from(complaints).where(eq(complaints.id, id)).limit(1);
-    const rows = await (lock ? query.for("update") : query);
+  private async loadForUpdate(tx: TenantTransaction, id: string): Promise<Complaint> {
+    const rows = await tx
+      .select()
+      .from(complaints)
+      .where(eq(complaints.id, id))
+      .limit(1)
+      .for("update");
     const row = rows[0];
     if (row === undefined) {
       throw new NotFoundError("Complaint");
@@ -553,22 +606,23 @@ export class ComplaintService {
     return row;
   }
 
-  private async findActivityByKey(
+  /** Whether this request already wrote its entry: the caller is retrying. */
+  private async alreadyRecorded(
     tx: TenantTransaction,
     complaintId: string,
     idempotencyKey: string,
-  ): Promise<ComplaintActivityRow | null> {
+  ): Promise<boolean> {
     const rows = await tx
-      .select()
+      .select({ id: complaintActivity.id })
       .from(complaintActivity)
       .where(
         and(
           eq(complaintActivity.complaintId, complaintId),
-          eq(complaintActivity.note, `idempotency:${idempotencyKey}`),
+          eq(complaintActivity.idempotencyKey, idempotencyKey),
         ),
       )
       .limit(1);
-    return rows[0] ?? null;
+    return rows[0] !== undefined;
   }
 
   private async appendActivity(
@@ -579,6 +633,7 @@ export class ComplaintService {
       fromStatus?: ComplaintStatus;
       toStatus?: ComplaintStatus;
       note?: string;
+      assignedToUserId?: string;
       idempotencyKey?: string;
       actor: ComplaintActor;
     },
@@ -590,26 +645,18 @@ export class ComplaintService {
       ...(entry.fromStatus === undefined ? {} : { fromStatus: entry.fromStatus }),
       ...(entry.toStatus === undefined ? {} : { toStatus: entry.toStatus }),
       ...(entry.note === undefined ? {} : { note: entry.note }),
+      ...(entry.assignedToUserId === undefined ? {} : { assignedToUserId: entry.assignedToUserId }),
+      ...(entry.idempotencyKey === undefined ? {} : { idempotencyKey: entry.idempotencyKey }),
       actorType: entry.actor.actorType ?? "STAFF",
       ...(entry.actor.userId === undefined ? {} : { actorId: entry.actor.userId }),
     });
-
-    if (entry.idempotencyKey !== undefined) {
-      await tx.insert(complaintActivity).values({
-        tenantId: complaint.tenantId,
-        complaintId: complaint.id,
-        kind: "COMMENT",
-        note: `idempotency:${entry.idempotencyKey}`,
-        actorType: entry.actor.actorType ?? "STAFF",
-      });
-    }
 
     // Status changes and reversals are audited; ordinary comments are not. The
     // audit trail is for actions that change what is true, and it stays useful
     // only if it is not diluted with chatter.
     if (entry.kind === "STATUS_CHANGED" || entry.kind === "REVERSAL_POSTED") {
       await this.audit.record(tx, {
-        action: entry.kind === "REVERSAL_POSTED" ? "ledger.adjusted" : "shipment.status_overridden",
+        action: entry.kind === "REVERSAL_POSTED" ? "ledger.adjusted" : "complaint.status_changed",
         resourceType: "complaint",
         resourceId: complaint.id,
         ...(entry.fromStatus === undefined || entry.toStatus === undefined
@@ -630,4 +677,67 @@ function clampLimit(limit: number | undefined): number {
     return DEFAULT_PAGE_SIZE;
   }
   return Math.max(1, Math.min(MAX_PAGE_SIZE, Math.trunc(limit)));
+}
+
+/** Complaints with their names. Cross-module names are RLS-filtered SQL (docs/04 §5). */
+function selectViews(tx: TenantTransaction, where: SQL | undefined) {
+  return tx
+    .select({
+      ...getTableColumns(complaints),
+      trackingNumber: sql<
+        string | null
+      >`(select s.tracking_number from shipments s where s.id = complaints.shipment_id)`,
+      merchantName: sql<
+        string | null
+      >`(select m.name from merchants m where m.id = complaints.merchant_id)`,
+      recipientName: sql<
+        string | null
+      >`(select r.full_name from recipients r where r.id = complaints.recipient_id)`,
+      driverName: sql<
+        string | null
+      >`(select d.full_name from drivers d where d.id = complaints.driver_id)`,
+      assignedToName: sql<
+        string | null
+      >`(select u.full_name from users u where u.id = complaints.assigned_to_user_id)`,
+    })
+    .from(complaints)
+    .where(where);
+}
+
+async function viewOf(tx: TenantTransaction, id: string) {
+  const [view] = await selectViews(tx, eq(complaints.id, id)).limit(1);
+  if (view === undefined) {
+    throw new NotFoundError("Complaint");
+  }
+  return view;
+}
+
+function selectActivity(tx: TenantTransaction, complaintId: string) {
+  return tx
+    .select({
+      ...getTableColumns(complaintActivity),
+      actorName: sql<
+        string | null
+      >`(select u.full_name from users u where u.id = complaint_activity.actor_id)`,
+      assignedToName: sql<
+        string | null
+      >`(select u.full_name from users u where u.id = complaint_activity.assigned_to_user_id)`,
+    })
+    .from(complaintActivity)
+    .where(eq(complaintActivity.complaintId, complaintId))
+    .orderBy(complaintActivity.id);
+}
+
+async function selectHandlers(tx: TenantTransaction): Promise<ComplaintHandler[]> {
+  const roles = sql.join(
+    rolesHolding("complaint:resolve").map((role) => sql`${role}`),
+    sql`, `,
+  );
+  const rows = await tx.execute<{ id: string; full_name: string }>(sql`
+    select u.id, u.full_name
+    from users u
+    where u.status = 'ACTIVE'
+      and exists (select 1 from user_roles r where r.user_id = u.id and r.role in (${roles}))
+    order by u.full_name`);
+  return rows.map((row) => ({ id: row.id, fullName: row.full_name }));
 }

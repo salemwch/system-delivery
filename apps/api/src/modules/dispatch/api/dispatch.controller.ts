@@ -4,11 +4,10 @@ import type { z } from "zod";
 import { zodBody } from "../../../shared/http/index.js";
 import { CurrencyService, toMoney } from "../../../shared/money/index.js";
 import type { MoneyResponse } from "../../../shared/money/index.js";
-import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
+import { CurrentPrincipal, RequirePermissions, mayReadCod } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { DispatchExceptionService } from "../application/exception.service.js";
 import type { ExceptionView } from "../application/exception.service.js";
-import { mayReadCod } from "../application/manifest-response.js";
 import { WorkQueueService } from "../application/work-queue.service.js";
 import type {
   DispatchMap,

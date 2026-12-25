@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from "@nestjs/common";
 import { z } from "zod";
 
-import { zodBody } from "../../../shared/http/index.js";
+import { zodBody, queryFlag } from "../../../shared/http/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { NoteService } from "../application/note.service.js";
@@ -14,10 +14,7 @@ const listQuerySchema = z.object({
   subjectType: z.enum(SUBJECT_TYPES).optional(),
   subjectId: z.string().min(1).optional(),
   authorUserId: z.string().min(1).optional(),
-  resolved: z
-    .enum(["true", "false"])
-    .transform((v) => v === "true")
-    .optional(),
+  resolved: queryFlag.optional(),
 });
 
 interface NoteResponse {

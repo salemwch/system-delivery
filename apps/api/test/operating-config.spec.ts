@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { afterAll, afterEach, beforeAll, describe, expect, it } from "vitest";
 
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
+import { OperatingSettingsService } from "../src/modules/platform/application/operating-settings.service.js";
 import {
   addWorkingHours,
   instantAtLocalTime,
@@ -38,6 +39,7 @@ describe("operating config", () => {
   let database: TestDatabase;
   let db: DatabaseService;
   let config: OperatingConfigService;
+  let settings: OperatingSettingsService;
   let shipments: ShipmentService;
   let merchants: MerchantService;
   let createdTenants: string[] = [];
@@ -79,6 +81,7 @@ describe("operating config", () => {
     database = await createTestDatabase();
     db = new DatabaseService(database.app);
     config = new OperatingConfigService(db);
+    settings = new OperatingSettingsService(db, new AuditService(db));
 
     const outbox = new OutboxService();
     const addresses = new AddressService(db, new ManualGeocodingProvider());
@@ -246,7 +249,7 @@ describe("operating config", () => {
   describe("failure reasons", () => {
     it("seeds a taxonomy a driver can render in their own language", async () => {
       const tenantId = await seedTenant("opcfg");
-      const reasons = await asStaff(tenantId, () => config.listFailureReasons());
+      const reasons = await inTenantTx(tenantId, (tx) => config.activeFailureReasons(tx));
 
       expect(reasons.length).toBeGreaterThan(0);
       const refused = reasons.find((r) => r.code === "CUSTOMER_REFUSED");
@@ -257,16 +260,16 @@ describe("operating config", () => {
     it("lets a tenant add its own reason", async () => {
       const tenantId = await seedTenant("opcfg");
       await asStaff(tenantId, () =>
-        config.upsertFailureReason({
-          code: "RAMADAN_HOURS",
+        settings.saveFailureReason("RAMADAN_HOURS", {
           labels: { fr: "Horaires Ramadan", ar: "توقيت رمضان" },
           allowsReattempt: true,
           fault: "EXTERNAL",
           displayOrder: 15,
+          active: true,
         }),
       );
 
-      const reasons = await asStaff(tenantId, () => config.listFailureReasons());
+      const reasons = await inTenantTx(tenantId, (tx) => config.activeFailureReasons(tx));
       // DM5 wants the taxonomy confirmed with a real courier — impossible if
       // changing it is a deploy.
       expect(reasons.some((r) => r.code === "RAMADAN_HOURS")).toBe(true);
@@ -276,10 +279,12 @@ describe("operating config", () => {
       const tenantId = await seedTenant("opcfg");
       await expect(
         asStaff(tenantId, () =>
-          config.upsertFailureReason({
-            code: "customer refused",
+          settings.saveFailureReason("customer refused", {
             labels: { fr: "x" },
             allowsReattempt: true,
+            fault: "RECIPIENT",
+            displayOrder: 10,
+            active: true,
           }),
         ),
       ).rejects.toBeInstanceOf(ValidationError);
@@ -287,14 +292,22 @@ describe("operating config", () => {
 
     it("DEACTIVATES rather than deletes, so past attempts keep their reason", async () => {
       const tenantId = await seedTenant("opcfg");
-      await asStaff(tenantId, () => config.deactivateFailureReason("INSUFFICIENT_CASH"));
+      await asStaff(tenantId, () =>
+        settings.saveFailureReason("INSUFFICIENT_CASH", {
+          labels: { fr: "Fonds insuffisants" },
+          allowsReattempt: true,
+          fault: "RECIPIENT",
+          displayOrder: 30,
+          active: false,
+        }),
+      );
 
-      const active = await asStaff(tenantId, () => config.listFailureReasons());
+      const active = await inTenantTx(tenantId, (tx) => config.activeFailureReasons(tx));
       expect(active.some((r) => r.code === "INSUFFICIENT_CASH")).toBe(false);
 
       // Still there. `code` is written to shipment_events, so deleting it would
       // orphan every past attempt and silently shrink last quarter's report.
-      const all = await asStaff(tenantId, () => config.listFailureReasons(true));
+      const all = await asStaff(tenantId, () => settings.read().then((all) => all.failureReasons));
       expect(all.some((r) => r.code === "INSUFFICIENT_CASH")).toBe(true);
     });
 
@@ -302,14 +315,16 @@ describe("operating config", () => {
       const tenantA = await seedTenant("opcfg-a");
       const tenantB = await seedTenant("opcfg-b");
       await asStaff(tenantA, () =>
-        config.upsertFailureReason({
-          code: "TENANT_A_ONLY",
+        settings.saveFailureReason("TENANT_A_ONLY", {
           labels: { fr: "x" },
           allowsReattempt: true,
+          fault: "EXTERNAL",
+          displayOrder: 100,
+          active: true,
         }),
       );
 
-      const forB = await asStaff(tenantB, () => config.listFailureReasons());
+      const forB = await inTenantTx(tenantB, (tx) => config.activeFailureReasons(tx));
       expect(forB.some((r) => r.code === "TENANT_A_ONLY")).toBe(false);
     });
   });
@@ -460,7 +475,9 @@ describe("operating config", () => {
 
     it("stores the taxonomy and calendar per tenant", async () => {
       const tenantId = await seedTenant("opcfg");
-      const templates = await asStaff(tenantId, () => config.listSlaTemplates());
+      const templates = await asStaff(tenantId, () => settings.read()).then(
+        (all) => all.slaTemplates,
+      );
       // ⚠️ Exactly the three `shipments.service_level` allows. It used to read
       // SAME_DAY, which no shipment can ever be — so those rows could never
       // apply, while a SCHEDULED shipment had no template at all and silently
@@ -480,7 +497,7 @@ describe("operating config", () => {
     it("sets a whole working week at once", async () => {
       const tenantId = await seedTenant("opcfg");
       await asStaff(tenantId, () =>
-        config.setWorkingHours({
+        settings.setWorkingHours({
           days: [
             { dayOfWeek: 1, opensAt: "09:00", closesAt: "17:00", isWorking: true },
             { dayOfWeek: 2, opensAt: "09:00", closesAt: "17:00", isWorking: true },
@@ -498,11 +515,24 @@ describe("operating config", () => {
       expect(calendar.days.find((d) => d.dayOfWeek === 7)?.isWorking).toBe(true);
     });
 
+    it("refuses a week with no working day: no parcel could be given a date", async () => {
+      const tenantId = await seedTenant("opcfg");
+      const closed = [1, 2, 3, 4, 5, 6, 7].map((dayOfWeek) => ({
+        dayOfWeek,
+        opensAt: "09:00",
+        closesAt: "17:00",
+        isWorking: false,
+      }));
+      await expect(
+        asStaff(tenantId, () => settings.setWorkingHours({ days: closed })),
+      ).rejects.toBeInstanceOf(ValidationError);
+    });
+
     it("refuses a partial week", async () => {
       const tenantId = await seedTenant("opcfg");
       await expect(
         asStaff(tenantId, () =>
-          config.setWorkingHours({
+          settings.setWorkingHours({
             days: [{ dayOfWeek: 1, opensAt: "09:00", closesAt: "17:00", isWorking: true }],
           }),
         ),
@@ -514,13 +544,13 @@ describe("operating config", () => {
     it("adds and removes a holiday", async () => {
       const tenantId = await seedTenant("opcfg");
       await asStaff(tenantId, () =>
-        config.addHoliday({ day: "2026-08-13", label: "Fête de la Femme" }),
+        settings.addHoliday({ day: "2026-08-13", label: "Fête de la Femme" }),
       );
 
       let calendar = await inTenantTx(tenantId, (tx) => config.calendarFor(tx));
       expect(calendar.holidays.has("2026-08-13")).toBe(true);
 
-      await asStaff(tenantId, () => config.removeHoliday("2026-08-13"));
+      await asStaff(tenantId, () => settings.removeHoliday("2026-08-13"));
       calendar = await inTenantTx(tenantId, (tx) => config.calendarFor(tx));
       expect(calendar.holidays.has("2026-08-13")).toBe(false);
     });
@@ -528,15 +558,16 @@ describe("operating config", () => {
     it("updates an SLA template rather than duplicating it", async () => {
       const tenantId = await seedTenant("opcfg");
       await asStaff(tenantId, () =>
-        config.setSlaTemplate({
-          serviceLevel: "EXPRESS",
+        settings.setSlaTemplate("EXPRESS", {
           deliveryHours: 6,
           reattemptDelayHours: 3,
           maxAttempts: 2,
         }),
       );
 
-      const templates = await asStaff(tenantId, () => config.listSlaTemplates());
+      const templates = await asStaff(tenantId, () => settings.read()).then(
+        (all) => all.slaTemplates,
+      );
       const express = templates.filter((t) => t.serviceLevel === "EXPRESS");
       expect(express).toHaveLength(1);
       expect(express[0]?.deliveryHours).toBe(6);

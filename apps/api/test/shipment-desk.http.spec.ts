@@ -52,8 +52,9 @@ describe("the parcel desk over HTTP", () => {
     driverCaller = { tenantId, roles: ["DRIVER"], userId: driver.userId };
   });
 
-  const parcel = (extra: { externalReference?: string; merchantId?: string } = {}) =>
-    parcelAtTheDoor(app, { tenantId, merchantId, driverId: driver.driverId, ...extra });
+  const parcel = (
+    extra: { externalReference?: string; merchantId?: string; codAmountMinor?: number } = {},
+  ) => parcelAtTheDoor(app, { tenantId, merchantId, driverId: driver.driverId, ...extra });
 
   async function find(query: string, caller = dispatcher): Promise<Row[]> {
     const response = await app.call<{ data: Row[] }>(caller, "GET", `/v1/shipments?${query}`);
@@ -102,6 +103,37 @@ describe("the parcel desk over HTTP", () => {
     for (const what of ["", "/events", "/proof"]) {
       const response = await app.call(merchant, "GET", `/v1/shipments/${theirs}${what}`);
       expect(response.status, what).toBe(404);
+    }
+  });
+
+  it("keeps what parcels collect from whoever may not read it, on every route", async () => {
+    const id = await parcel({ codAmountMinor: 45_000 });
+    const trackingNumber = (await find("status=OUT_FOR_DELIVERY"))[0]?.trackingNumber ?? "";
+    const finance: TestCaller = { tenantId, roles: ["FINANCE"], userId: randomUUID() };
+    const paths = [
+      "/v1/shipments",
+      `/v1/shipments/${id}`,
+      `/v1/shipments/lookup/${trackingNumber}`,
+      "/v1/shipments/dashboard",
+      `/v1/shipments/merchant/${merchantId}/stats`,
+    ];
+    // `deliveredCodMinor` is 0 until the parcel is handed over, hence "some".
+    const amounts = async (caller: TestCaller, path: string) =>
+      JSON.stringify((await app.call(caller, "GET", path)).body).match(
+        /"(?:cod\w+|\w+Cod)Minor":[^,}]+/gu,
+      ) ?? [];
+
+    for (const path of paths) {
+      const hidden = await amounts(dispatcher, path);
+      expect(hidden.length, path).toBeGreaterThan(0);
+      expect(
+        hidden.every((amount) => amount.endsWith(":null")),
+        path,
+      ).toBe(true);
+      expect(
+        (await amounts(finance, path)).some((amount) => /:"[1-9]/u.test(amount)),
+        path,
+      ).toBe(true);
     }
   });
 

@@ -11,6 +11,15 @@ export { TenantService } from "./application/tenant.service.js";
 export type { TenantProfile } from "./application/tenant.service.js";
 export { AuditService, ensureAuditPartitions } from "./application/audit.service.js";
 export { OperatingConfigService } from "./application/operating-config.service.js";
+export { OperatingSettingsService } from "./application/operating-settings.service.js";
+export type { OperatingSettings } from "./application/operating-settings.service.js";
+export { isInsideWorkingDay } from "./domain/working-calendar.js";
+export {
+  failureReasonSchema,
+  holidaySchema,
+  slaTemplateSchema,
+  workingHoursSchema,
+} from "./domain/operating-dtos.js";
 export { DeadLetterService } from "./application/dead-letter.service.js";
 export { WORKLOAD_QUEUES, WorkloadService } from "./application/workload.service.js";
 export type { WorkloadCounts, WorkloadQueue } from "./application/workload.service.js";

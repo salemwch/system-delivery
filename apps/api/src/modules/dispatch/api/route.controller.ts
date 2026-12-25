@@ -13,7 +13,7 @@ import {
 import { z } from "zod";
 
 import { parseWithZod, zodBody } from "../../../shared/http/index.js";
-import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
+import { CurrentPrincipal, RequirePermissions, mayReadCod } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { RouteService } from "../application/route.service.js";
 import { RouteStopService } from "../application/route-stop.service.js";
@@ -27,7 +27,7 @@ import type {
 } from "../application/route.service.js";
 import { AssignmentService } from "../application/assignment.service.js";
 import { DistributionNoteService } from "../application/distribution-note.service.js";
-import { mayReadCod, toManifestResponse } from "../application/manifest-response.js";
+import { toManifestResponse } from "../application/manifest-response.js";
 import type { ManifestResponse } from "../application/manifest-response.js";
 import { CurrencyService } from "../../../shared/money/index.js";
 import type { ScoredDriver } from "../application/assignment.service.js";

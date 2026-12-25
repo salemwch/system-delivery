@@ -9,6 +9,7 @@ import {
   Post,
   Query,
   Res,
+  UseInterceptors,
 } from "@nestjs/common";
 import type { FastifyReply } from "fastify";
 import { z } from "zod";
@@ -17,7 +18,12 @@ import { asTenantId } from "../../../shared/database/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
 import { NotFoundError } from "../../../shared/errors/index.js";
 import { parseWithZod, zodBody } from "../../../shared/http/index.js";
-import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
+import {
+  CurrentPrincipal,
+  RequirePermissions,
+  CodVisibilityInterceptor,
+  mayReadCod,
+} from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { AddressService, MerchantService } from "../../directory/index.js";
 import type { AddressView } from "../../directory/index.js";
@@ -244,6 +250,7 @@ const statsQuerySchema = z.object({
 });
 
 @Controller("v1/shipments")
+@UseInterceptors(CodVisibilityInterceptor)
 export class ShipmentController {
   constructor(
     private readonly shipments: ShipmentService,
@@ -403,8 +410,11 @@ export class ShipmentController {
   @Header("content-type", "text/csv; charset=utf-8")
   @Header("content-disposition", 'attachment; filename="etat-colis.csv"')
   @Header("cache-control", "no-store")
-  async parcelStateCsv(@Query() query: unknown): Promise<string> {
-    return this.parcelState.csv(query);
+  async parcelStateCsv(
+    @Query() query: unknown,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<string> {
+    return this.parcelState.csv(query, mayReadCod(principal.permissions));
   }
 
   @Get("dashboard")

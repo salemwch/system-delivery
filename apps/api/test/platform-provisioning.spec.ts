@@ -2,6 +2,7 @@ import { afterAll, beforeAll, describe, expect, it } from "vitest";
 import { drizzle } from "drizzle-orm/postgres-js";
 
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
+import { OperatingSettingsService } from "../src/modules/platform/application/operating-settings.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
 import { TenantService } from "../src/modules/platform/application/tenant.service.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
@@ -25,7 +26,7 @@ describe("platform provisioning", () => {
   let database: TestDatabase;
   let features: FeatureService;
   let provisioning: ProvisioningService;
-  let operatingConfig: OperatingConfigService;
+  let dbService: DatabaseService;
   const createdTenants: string[] = [];
 
   const uniqueSlug = (label: string): string =>
@@ -58,9 +59,9 @@ describe("platform provisioning", () => {
 
   beforeAll(async () => {
     database = await createTestDatabase();
-    const dbService = new DatabaseService(database.app);
+    dbService = new DatabaseService(database.app);
     const outbox = new OutboxService();
-    operatingConfig = new OperatingConfigService(dbService);
+    const operatingConfig = new OperatingConfigService(dbService);
     const tenantService = new TenantService(
       dbService,
       outbox,
@@ -138,33 +139,25 @@ describe("platform provisioning", () => {
     it("gives the new tenant the operating configuration every code path assumes", async () => {
       const tenantId = await provisionTenant(uniqueSlug("opcfg"));
 
-      const [reasons, templates, calendar] = await TenantContext.run(
+      const { failureReasons, slaTemplates, workingHours } = await TenantContext.run(
         { tenantId, actorType: "system" },
-        async () =>
-          Promise.all([
-            operatingConfig.listFailureReasons(),
-            operatingConfig.listSlaTemplates(),
-            withTenantContext(
-              database.migrator,
-              tenantId,
-              (tx) =>
-                tx<{ count: string }[]>`
-                select count(*)::text from working_hours where tenant_id = ${tenantId}
-              `,
-            ),
-          ]),
+        () => new OperatingSettingsService(dbService, new AuditService(dbService)).read(),
       );
 
-      expect(reasons.find((r) => r.code === "CUSTOMER_REFUSED")?.allowsReattempt).toBe(false);
-      expect(reasons.find((r) => r.code === "CUSTOMER_UNAVAILABLE")?.allowsReattempt).toBe(true);
+      expect(failureReasons.find((r) => r.code === "CUSTOMER_REFUSED")?.allowsReattempt).toBe(
+        false,
+      );
+      expect(failureReasons.find((r) => r.code === "CUSTOMER_UNAVAILABLE")?.allowsReattempt).toBe(
+        true,
+      );
       // One per `shipments.service_level`. A level with no template gets no
       // promised-by date and silently falls back to a hardcoded delay.
-      expect(templates.map((t) => t.serviceLevel).sort()).toEqual([
+      expect(slaTemplates.map((t) => t.serviceLevel).sort()).toEqual([
         "EXPRESS",
         "SCHEDULED",
         "STANDARD",
       ]);
-      expect(Number(calendar[0]?.count)).toBe(7);
+      expect(workingHours).toHaveLength(7);
     });
 
     it("writes the provisioned event unpublished, for the relay to pick up", async () => {

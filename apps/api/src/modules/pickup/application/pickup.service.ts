@@ -1,5 +1,6 @@
 import { Injectable } from "@nestjs/common";
-import { and, asc, count, desc, eq, gt, lt, sql } from "drizzle-orm";
+import { and, asc, count, desc, eq, getTableColumns, gt, lt, sql } from "drizzle-orm";
+import type { SQL } from "drizzle-orm";
 
 import type { TenantTransaction } from "../../../shared/database/index.js";
 import { DatabaseService, TenantContext } from "../../../shared/database/index.js";
@@ -11,7 +12,7 @@ import {
   NotFoundError,
 } from "../../../shared/errors/index.js";
 import { parseWithZod } from "../../../shared/http/zod-parse.js";
-import { OutboxService } from "../../platform/index.js";
+import { OperatingConfigService, OutboxService, isInsideWorkingDay } from "../../platform/index.js";
 import {
   acceptPickupRequestSchema,
   assignPickupRequestSchema,
@@ -51,8 +52,11 @@ export interface ListPickupRequestsParams {
   readonly driverId?: string;
 }
 
+/** A pickup with the names of who goes and where: ids alone cannot be worked. */
+export type PickupView = Awaited<ReturnType<typeof selectViews>>[number];
+
 export interface PickupRequestPage {
-  readonly items: readonly PickupRequest[];
+  readonly items: readonly PickupView[];
   readonly nextCursor: string | null;
 }
 
@@ -132,6 +136,7 @@ export class PickupService {
   constructor(
     private readonly database: DatabaseService,
     private readonly outbox: OutboxService,
+    private readonly operatingConfig: OperatingConfigService,
   ) {}
 
   async request(input: unknown, ctx: CommandContext): Promise<PickupRequest> {
@@ -147,6 +152,7 @@ export class PickupService {
       try {
         return await this.database.withTenant(async (tx) => {
           await validateMerchantActive(tx, dto.merchantId);
+          await this.assertCourierOpen(tx, dto);
 
           // EXPLICIT vs MERCHANT_READY differ in how they treat a parcel that is
           // already out with another driver. Named by the merchant → tell them it
@@ -157,7 +163,7 @@ export class PickupService {
           if (explicitIds === undefined) {
             resolved = await findMerchantReadyShipments(tx, dto.merchantId);
           } else {
-            resolved = await resolveExplicitShipments(tx, explicitIds);
+            resolved = await resolveExplicitShipments(tx, dto.merchantId, explicitIds);
             await validateNotAlreadyLinked(
               tx,
               resolved.map((s) => s.id),
@@ -255,10 +261,28 @@ export class PickupService {
    * id here gave one column two meanings: a dispatched driver could never be
    * matched as the collector of their own run, and the web's "assigned to you"
    * never lit up for them.
+   *
+   * Until the first parcel is scanned the run can be given to somebody else: a
+   * driver falls ill, a van breaks down. Afterwards that driver holds parcels.
    */
   async assign(id: string, input: unknown, ctx: CommandContext): Promise<PickupRequest> {
     const dto = parseWithZod(assignPickupRequestSchema, input);
-    return this.assignTo(id, (tx) => collectorLoginOf(tx, dto.driverId), dto.routeStopId, ctx);
+    return this.transition(
+      id,
+      "ASSIGNED",
+      ctx,
+      async (tx, row) => {
+        if ((await countByStatus(tx, row.id, "SCANNED")) > 0) {
+          throw new BusinessRuleError(
+            "PICKUP_ALREADY_SCANNED",
+            "Parcels have been scanned, so the driver can no longer be changed.",
+          );
+        }
+        const collector = await collectorLoginOf(tx, dto.driverId);
+        return this.giveTo(tx, row, collector, dto.routeStopId);
+      },
+      (from) => from === "ACCEPTED" || from === "ASSIGNED",
+    );
   }
 
   /**
@@ -280,41 +304,38 @@ export class PickupService {
    */
   async claim(id: string, input: unknown, ctx: CommandContext): Promise<PickupRequest> {
     parseWithZod(claimPickupRequestSchema, input);
-    return this.assignTo(id, () => Promise.resolve(ctx.actorId), undefined, ctx);
+    return this.transition(id, "ASSIGNED", ctx, (tx, row) =>
+      this.giveTo(tx, row, ctx.actorId, undefined),
+    );
   }
 
   /**
-   * The one implementation of "this pickup now has a collector".
-   *
-   * Shared so the state-machine check, the outbox event, and the audit trail
-   * are identical whichever way the collector was chosen — a second copy would
-   * be a second place for `assign` and `claim` to drift apart.
+   * The one write of "this pickup now has a collector", for {@link assign} and
+   * {@link claim} alike.
    *
    * The collector is a bare USER id by design: `assigned_driver_id` carries no
    * foreign key to `drivers`, because the person who physically collects is not
-   * always a driver. A commercial is the case that proves it. It is resolved
-   * inside the transition's transaction, so it is read under the row lock.
+   * always a driver. A commercial is the case that proves it.
    */
-  private async assignTo(
-    id: string,
-    collector: (tx: TenantTransaction) => Promise<string>,
+  private async giveTo(
+    tx: TenantTransaction,
+    row: PickupRequest,
+    collectorUserId: string,
     routeStopId: string | undefined,
-    ctx: CommandContext,
   ): Promise<PickupRequest> {
-    return this.transition(id, "ASSIGNED", ctx, async (tx, row) =>
-      tx
-        .update(pickupRequests)
-        .set({
-          status: "ASSIGNED" as const,
-          assignedDriverId: await collector(tx),
-          assignedAt: new Date(),
-          ...(routeStopId === undefined ? {} : { assignedRouteStopId: routeStopId }),
-          updatedAt: new Date(),
-        })
-        .where(eq(pickupRequests.id, row.id))
-        .returning()
-        .then((rows) => requireRow(rows)),
-    );
+    const rows = await tx
+      .update(pickupRequests)
+      .set({
+        status: "ASSIGNED",
+        assignedDriverId: collectorUserId,
+        assignedAt: new Date(),
+        // A stop on the previous driver's route means nothing to the next one.
+        assignedRouteStopId: routeStopId ?? null,
+        updatedAt: new Date(),
+      })
+      .where(eq(pickupRequests.id, row.id))
+      .returning();
+    return requireRow(rows);
   }
 
   /** Online single scan. The driver is connected, so `scannedAt` may be omitted. */
@@ -462,22 +483,18 @@ export class PickupService {
     );
   }
 
-  async getById(id: string): Promise<PickupRequest> {
+  async getById(id: string): Promise<PickupView> {
     return this.database.withTenant(async (tx) => {
-      const rows = await tx.select().from(pickupRequests).where(eq(pickupRequests.id, id)).limit(1);
+      const rows = await selectViews(tx, eq(pickupRequests.id, id)).limit(1);
       const row = rows[0];
       if (row === undefined) throw new NotFoundError("PickupRequest");
       return row;
     });
   }
 
-  async getByCode(code: string): Promise<PickupRequest> {
+  async getByCode(code: string): Promise<PickupView> {
     return this.database.withTenant(async (tx) => {
-      const rows = await tx
-        .select()
-        .from(pickupRequests)
-        .where(eq(pickupRequests.code, code))
-        .limit(1);
+      const rows = await selectViews(tx, eq(pickupRequests.code, code)).limit(1);
       const row = rows[0];
       if (row === undefined) throw new NotFoundError("PickupRequest");
       return row;
@@ -502,10 +519,7 @@ export class PickupService {
       }
 
       const where = conditions.length > 0 ? and(...conditions) : undefined;
-      const rows = await tx
-        .select()
-        .from(pickupRequests)
-        .where(where)
+      const rows = await selectViews(tx, where)
         .orderBy(desc(pickupRequests.id))
         .limit(limit + 1);
 
@@ -518,7 +532,7 @@ export class PickupService {
     });
   }
 
-  async listByWindow(from: Date, to: Date, status?: string): Promise<readonly PickupRequest[]> {
+  async listByWindow(from: Date, to: Date, status?: string): Promise<readonly PickupView[]> {
     return this.database.withTenant(async (tx) => {
       const conditions = [
         lt(pickupRequests.requestedWindowFrom, to),
@@ -527,11 +541,7 @@ export class PickupService {
       if (status !== undefined) {
         conditions.push(eq(pickupRequests.status, status));
       }
-      return tx
-        .select()
-        .from(pickupRequests)
-        .where(and(...conditions))
-        .orderBy(asc(pickupRequests.requestedWindowFrom));
+      return selectViews(tx, and(...conditions)).orderBy(asc(pickupRequests.requestedWindowFrom));
     });
   }
 
@@ -567,6 +577,20 @@ export class PickupService {
   }
 
   // ── Private ────────────────────────────────────────────────────────────────
+
+  /** Domain §3.18 rule 6: the window falls inside the courier's hours that day. */
+  private async assertCourierOpen(
+    tx: TenantTransaction,
+    window: { readonly requestedWindowFrom: Date; readonly requestedWindowTo: Date },
+  ): Promise<void> {
+    const calendar = await this.operatingConfig.calendarFor(tx);
+    if (!isInsideWorkingDay(window.requestedWindowFrom, window.requestedWindowTo, calendar)) {
+      throw new BusinessRuleError(
+        "PICKUP_OUTSIDE_WORKING_HOURS",
+        "Nobody works at that time. Choose a window inside one working day.",
+      );
+    }
+  }
 
   /**
    * The single scan path — both endpoints funnel through here so the barcode
@@ -663,11 +687,12 @@ export class PickupService {
     target: PickupStatus,
     ctx: CommandContext,
     apply: (tx: TenantTransaction, row: PickupRequest) => Promise<PickupRequest>,
+    allowedFrom = (from: PickupStatus) => canPickupTransition(from, target),
   ): Promise<PickupRequest> {
     return this.database.withTenant(async (tx) => {
       const row = await lockPickup(tx, id);
       const current = toPickupStatus(row.status);
-      if (!canPickupTransition(current, target)) {
+      if (!allowedFrom(current)) {
         throw new BusinessRuleError(
           "PICKUP_INVALID_TRANSITION",
           `Cannot transition pickup request from ${current} to ${target}`,
@@ -755,6 +780,23 @@ function validateWindow(dto: CreatePickupRequestInput): void {
   }
 }
 
+/** Pickups with their names. Cross-module names are RLS-filtered SQL (docs/04 §5). */
+function selectViews(tx: TenantTransaction, where: SQL | undefined) {
+  return tx
+    .select({
+      ...getTableColumns(pickupRequests),
+      // A USER, not a driver: whoever collects is matched by their login (0044).
+      collectorName: sql<
+        string | null
+      >`(select u.full_name from users u where u.id = pickup_requests.assigned_driver_id)`,
+      pickupAddress: sql<
+        string | null
+      >`(select a.raw_input from addresses a where a.id = pickup_requests.pickup_address_id)`,
+    })
+    .from(pickupRequests)
+    .where(where);
+}
+
 async function validateMerchantActive(tx: TenantTransaction, merchantId: string): Promise<void> {
   const rows = await tx
     .select({ status: sql<string>`status` })
@@ -796,18 +838,29 @@ function uuidList(ids: readonly string[]): ReturnType<typeof sql.join> {
  * A cross-module read by raw SQL, not an import — pickup and shipment are both
  * Layer 2 (context-map §2.1). RLS scopes it to the tenant automatically, so a
  * shipment from another tenant reads as "not found", never as someone else's row.
+ *
+ * ⚠️ Every parcel must belong to the merchant being collected from. The driver is
+ * sent to ONE address, and a parcel of another merchant is not there: it would be
+ * reported missing at a counter that never had it.
  */
 async function resolveExplicitShipments(
   tx: TenantTransaction,
+  merchantId: string,
   shipmentIds: readonly string[],
 ): Promise<ResolvedShipment[]> {
   if (shipmentIds.length === 0) return [];
 
-  const rows: Array<{ id: string; trackingNumber: string; status: string }> = await tx
+  const rows: Array<{
+    id: string;
+    trackingNumber: string;
+    status: string;
+    merchantId: string | null;
+  }> = await tx
     .select({
       id: sql<string>`id`,
       trackingNumber: sql<string>`tracking_number`,
       status: sql<string>`status`,
+      merchantId: sql<string | null>`merchant_id`,
     })
     .from(sql`shipments`)
     .where(sql`id IN (${uuidList(shipmentIds)})`);
@@ -816,6 +869,14 @@ async function resolveExplicitShipments(
     const found = new Set(rows.map((r) => r.id));
     const missing = shipmentIds.find((id) => !found.has(id));
     throw new NotFoundError(`Shipment ${missing}`);
+  }
+
+  const foreign = rows.find((r) => r.merchantId !== merchantId);
+  if (foreign !== undefined) {
+    throw new BusinessRuleError(
+      "SHIPMENT_OF_ANOTHER_MERCHANT",
+      `Shipment ${foreign.trackingNumber} does not belong to this merchant, so it cannot be collected there.`,
+    );
   }
 
   const nonCreated = rows.find((r) => r.status !== "CREATED");

@@ -7,6 +7,7 @@ import { OutboxService } from "./application/outbox.service.js";
 import { AuditService } from "./application/audit.service.js";
 import { DeadLetterService } from "./application/dead-letter.service.js";
 import { OperatingConfigService } from "./application/operating-config.service.js";
+import { OperatingSettingsService } from "./application/operating-settings.service.js";
 import { TenantService } from "./application/tenant.service.js";
 import { WorkloadService } from "./application/workload.service.js";
 import { NOTIFICATION_PROVIDER } from "./domain/notification-provider.js";
@@ -28,6 +29,7 @@ import { ConsoleNotificationProvider } from "./infrastructure/console-notificati
     ConfigBootstrapService,
     AuditService,
     OperatingConfigService,
+    OperatingSettingsService,
     DeadLetterService,
     WorkloadService,
     // The single binding of the outbound-message transport. Both `notification`
@@ -46,6 +48,7 @@ import { ConsoleNotificationProvider } from "./infrastructure/console-notificati
     TenantService,
     AuditService,
     OperatingConfigService,
+    OperatingSettingsService,
     DeadLetterService,
     WorkloadService,
     NOTIFICATION_PROVIDER,

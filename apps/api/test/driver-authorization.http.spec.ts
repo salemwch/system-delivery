@@ -36,6 +36,7 @@ import { MfaService } from "../src/modules/identity/application/mfa.service.js";
 import { OtpService } from "../src/modules/identity/application/otp.service.js";
 import { PasswordService } from "../src/modules/identity/application/password.service.js";
 import { TokenService } from "../src/modules/identity/application/token.service.js";
+import { UserService } from "../src/modules/identity/application/user.service.js";
 import { permissionsForRoles } from "../src/modules/identity/domain/permissions.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { FeatureService } from "../src/modules/platform/application/feature.service.js";
@@ -328,6 +329,7 @@ describe("driver authorization over HTTP", () => {
         OperatingConfigService,
         DriverService,
         unused(HubService),
+        unused(UserService),
         ShipmentStatsService,
         AddressBookService,
         unused(ParcelStateService),

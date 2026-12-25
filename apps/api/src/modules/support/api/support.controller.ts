@@ -12,7 +12,7 @@ import {
 import { z } from "zod";
 
 import { TenantContext } from "../../../shared/database/index.js";
-import { zodBody } from "../../../shared/http/index.js";
+import { zodBody, queryFlag } from "../../../shared/http/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { SupportService } from "../application/support.service.js";
@@ -33,10 +33,7 @@ const listQuerySchema = z.object({
   category: z.enum(TICKET_CATEGORIES).optional(),
   merchantId: z.string().min(1).optional(),
   assignedToUserId: z.string().min(1).optional(),
-  openOnly: z
-    .enum(["true", "false"])
-    .transform((v) => v === "true")
-    .optional(),
+  openOnly: queryFlag.optional(),
 });
 
 interface MessageResponse {

@@ -1,16 +1,6 @@
-import type { Permission } from "../../identity/index.js";
 import { toMoney } from "../../../shared/money/index.js";
 import type { CurrencyService, MoneyResponse } from "../../../shared/money/index.js";
 import type { ManifestView } from "./route.service.js";
-
-/**
- * Who may see what a parcel collects: the roles that read cash, and the driver
- * who has to ask for it. A dispatcher does not (01-mvp-scope §3): the amount is
- * left out of the answer, not hidden by the screen.
- */
-export function mayReadCod(permissions: ReadonlySet<Permission>): boolean {
-  return permissions.has("cod:read_amount") || permissions.has("cod:collect");
-}
 
 export interface ManifestResponse {
   readonly routeId: string;

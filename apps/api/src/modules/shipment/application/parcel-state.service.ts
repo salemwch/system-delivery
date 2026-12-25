@@ -158,8 +158,9 @@ export class ParcelStateService {
    *
    * Built from the same {@link report} rather than its own query, so the file a
    * courier archives can never disagree with the screen it was exported from.
+   * Whoever may not read amounts gets the file without those columns.
    */
-  async csv(input: unknown): Promise<string> {
+  async csv(input: unknown, showCod: boolean): Promise<string> {
     const { from, to, rows } = await this.report(input);
 
     const headers = [
@@ -170,9 +171,7 @@ export class ParcelStateService {
       "total",
       ...SHIPMENT_STATUSES.map((status) => status.toLowerCase()),
       "delivery_rate",
-      "cod_collected",
-      "cod_pending",
-      "currency",
+      ...(showCod ? ["cod_collected", "cod_pending", "currency"] : []),
     ];
 
     const body = rows.map((row) => [
@@ -185,9 +184,13 @@ export class ParcelStateService {
       row.deliveryRate,
       // Formatted as a decimal, not minor units: this file is opened in a
       // spreadsheet by a human, and 45000 in a money column is a bug report.
-      formatMinorUnits(BigInt(row.codCollectedMinor), row.currencyExponent),
-      formatMinorUnits(BigInt(row.codPendingMinor), row.currencyExponent),
-      row.currency,
+      ...(showCod
+        ? [
+            formatMinorUnits(BigInt(row.codCollectedMinor), row.currencyExponent),
+            formatMinorUnits(BigInt(row.codPendingMinor), row.currencyExponent),
+            row.currency,
+          ]
+        : []),
     ]);
 
     return toCsv(headers, body);

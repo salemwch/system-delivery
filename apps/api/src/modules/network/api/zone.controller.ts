@@ -1,7 +1,7 @@
 import { Body, Controller, Get, Param, Patch, Post, Query } from "@nestjs/common";
 import { z } from "zod";
 
-import { zodBody } from "../../../shared/http/index.js";
+import { zodBody, queryFlag } from "../../../shared/http/index.js";
 import { RequirePermissions } from "../../identity/index.js";
 import { ZoneService } from "../application/zone.service.js";
 import type { ZoneView } from "../application/zone.service.js";
@@ -10,10 +10,7 @@ import { createZoneSchema, updateZoneSchema } from "../domain/dtos.js";
 const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.string().min(1).optional(),
-  active: z
-    .enum(["true", "false"])
-    .transform((v) => v === "true")
-    .optional(),
+  active: queryFlag.optional(),
 });
 
 interface ZoneResponse {

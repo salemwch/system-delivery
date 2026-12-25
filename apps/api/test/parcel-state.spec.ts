@@ -327,7 +327,7 @@ describe("parcel state report", () => {
     it("exports the same numbers as the screen, with money as decimals", async () => {
       await seedShipment(tenantId, alpha, { codAmountMinor: 45_000 });
 
-      const csv = await asStaff(tenantId, () => parcelState.csv(period()));
+      const csv = await asStaff(tenantId, () => parcelState.csv(period(), true));
 
       expect(csv).toContain("merchant_id,merchant,period_from");
       expect(csv).toContain("Alpha");
@@ -337,11 +337,21 @@ describe("parcel state report", () => {
       expect(csv).not.toContain(",45000,");
     });
 
+    it("leaves the amounts out of a file for somebody who may not read them", async () => {
+      await seedShipment(tenantId, alpha, { codAmountMinor: 45_000 });
+
+      const csv = await asStaff(tenantId, () => parcelState.csv(period(), false));
+
+      expect(csv).toContain("Alpha");
+      expect(csv).not.toContain("cod_");
+      expect(csv).not.toContain("45.000");
+    });
+
     it("⚠️ neutralises a malicious merchant name in the exported file", async () => {
       const evil = await seedMerchant(tenantId, '=HYPERLINK("https://evil.tn")');
       await seedShipment(tenantId, evil);
 
-      const csv = await asStaff(tenantId, () => parcelState.csv(period()));
+      const csv = await asStaff(tenantId, () => parcelState.csv(period(), true));
 
       // The apostrophe is what stops Excel evaluating it. Quoting alone does
       // not: Excel strips the quotes and then evaluates what is inside.

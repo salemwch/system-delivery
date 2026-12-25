@@ -79,6 +79,10 @@ export const AUDIT_ACTIONS = [
   // `address.geocode_corrected`, with the decision in its context.
   "address.geocode_correction_rejected",
 
+  // ── Complaints ─────────────────────────────────────────────────────────────
+  // How a claim against the company was decided, and by whom.
+  "complaint.status_changed",
+
   // ── Dispatch ───────────────────────────────────────────────────────────────
   // A route called off takes parcels off a driver, and an exception closed says
   // that somebody dealt with it. Both are a person's word, recorded nowhere else.

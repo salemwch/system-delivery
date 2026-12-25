@@ -23,6 +23,7 @@ import {
   createTestDatabase,
   deleteTenants,
   withTenantContext,
+  seedStaffUser,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
 
@@ -200,6 +201,18 @@ describe("complaints", () => {
   afterAll(async () => {
     await database.close();
   });
+
+  /** Someone with one role, for who may be handed a case. */
+  async function seedHandler(tenantId: string, role: string): Promise<string> {
+    const userId = await seedStaffUser(database.migrator, tenantId);
+    await withTenantContext(
+      database.migrator,
+      tenantId,
+      (tx) =>
+        tx`insert into user_roles (tenant_id, user_id, role) values (${tenantId}, ${userId}, ${role})`,
+    );
+    return userId;
+  }
 
   // ── Raising ────────────────────────────────────────────────────────────────
 
@@ -788,7 +801,9 @@ describe("complaints", () => {
 
       const detail = await asStaff(tenantId, () => complaints.getById(complaintId));
       const reversal = detail.activity.find((a) => a.kind === "REVERSAL_POSTED");
-      expect(reversal?.note).toContain("COD reversed");
+      expect(reversal).toBeDefined();
+      // The retry key is the request's, not something anybody said.
+      expect(detail.activity.filter((a) => a.kind === "COMMENT")).toEqual([]);
     });
 
     it("audits the reversal as a ledger adjustment", async () => {
@@ -874,7 +889,7 @@ describe("complaints", () => {
       expect(bySeverity.items).toHaveLength(1);
 
       // Nothing is overdue yet.
-      const overdue = await asStaff(tenantId, () => complaints.list({ overdueOnly: true }));
+      const overdue = await asStaff(tenantId, () => complaints.list({ overdueOnly: "true" }));
       expect(overdue.items).toHaveLength(0);
 
       await withTenantContext(
@@ -883,23 +898,52 @@ describe("complaints", () => {
         (tx) =>
           tx`update complaints set sla_due_at = now() - interval '1 hour' where id = ${late.id}`,
       );
-      const nowOverdue = await asStaff(tenantId, () => complaints.list({ overdueOnly: true }));
+      const nowOverdue = await asStaff(tenantId, () => complaints.list({ overdueOnly: "true" }));
       expect(nowOverdue.items.map((c) => c.id)).toEqual([late.id]);
+
+      // "false" is a non-empty string, and used to filter exactly as "true" did.
+      const all = await asStaff(tenantId, () => complaints.list({ overdueOnly: "false" }));
+      expect(all.items).toHaveLength(2);
     });
 
     it("assigns and records it", async () => {
       const tenantId = await seedTenant("cx");
       const merchantId = await seedMerchant(tenantId, "Boutique");
       const { id } = await raise(tenantId, { merchantId });
-      const assignee = randomUUID();
+      const assignee = await seedHandler(tenantId, "FINANCE");
 
       const assigned = await asStaff(tenantId, () =>
         complaints.assign(id, { assignedToUserId: assignee }),
       );
-      expect(assigned.assignedToUserId).toBe(assignee);
+      expect(assigned).toMatchObject({
+        assignedToUserId: assignee,
+        assignedToName: "Test Staff",
+        merchantName: "Boutique",
+      });
+      // The same click twice is one hand-over.
+      await asStaff(tenantId, () => complaints.assign(id, { assignedToUserId: assignee }));
 
       const detail = await asStaff(tenantId, () => complaints.getById(id));
-      expect(detail.activity.some((a) => a.kind === "ASSIGNED")).toBe(true);
+      expect(detail.activity.filter((a) => a.kind === "ASSIGNED")).toEqual([
+        expect.objectContaining({ assignedToName: "Test Staff", note: null }),
+      ]);
+    });
+
+    it("hands a case only to somebody who can close it", async () => {
+      const tenantId = await seedTenant("cx");
+      const merchantId = await seedMerchant(tenantId, "Boutique");
+      const { id } = await raise(tenantId, { merchantId });
+      const finance = await seedHandler(tenantId, "FINANCE");
+      const counter = await seedHandler(tenantId, "HUB_OPERATOR");
+
+      const handlers = await asStaff(tenantId, () => complaints.handlers());
+      expect(handlers.map((handler) => handler.id)).toEqual([finance]);
+
+      for (const nobody of [counter, randomUUID()]) {
+        await expect(
+          asStaff(tenantId, () => complaints.assign(id, { assignedToUserId: nobody })),
+        ).rejects.toMatchObject({ code: "COMPLAINT_ASSIGNEE_CANNOT_RESOLVE" });
+      }
     });
 
     it("refuses to reassign a closed complaint", async () => {
@@ -925,12 +969,15 @@ describe("complaints", () => {
       const merchantId = await seedMerchant(tenantId, "Boutique");
       const { id } = await raise(tenantId, { merchantId });
 
-      await asStaff(tenantId, () => complaints.comment(id, { note: "Called the buyer" }));
+      const comment = { note: "Called the buyer", idempotencyKey: randomUUID() };
+      await asStaff(tenantId, () => complaints.comment(id, comment));
+      await asStaff(tenantId, () => complaints.comment(id, comment));
 
       const detail = await asStaff(tenantId, () => complaints.getById(id));
-      expect(
-        detail.activity.some((a) => a.kind === "COMMENT" && a.note === "Called the buyer"),
-      ).toBe(true);
+      // Sent twice by a slow connection, said once.
+      expect(detail.activity.filter((a) => a.kind === "COMMENT").map((a) => a.note)).toEqual([
+        "Called the buyer",
+      ]);
       expect(detail.complaint.description).toBe("Parcel arrived crushed");
     });
 

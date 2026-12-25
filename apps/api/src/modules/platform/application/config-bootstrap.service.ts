@@ -2,25 +2,28 @@ import { Injectable } from "@nestjs/common";
 import { eq } from "drizzle-orm";
 
 import { DatabaseService, TenantContext } from "../../../shared/database/index.js";
-import { tenantFeatures, tenants } from "../domain/schema.js";
+import { NotFoundError } from "../../../shared/errors/index.js";
+import { CurrencyService } from "../../../shared/money/index.js";
 import { FEATURE_KEYS } from "../domain/feature-keys.js";
-
-interface FailureReason {
-  readonly code: string;
-  readonly labels: Record<string, string>;
-  readonly allowsReattempt: boolean;
-}
+import { tenantFeatures, tenants } from "../domain/schema.js";
+import { OperatingConfigService } from "./operating-config.service.js";
+import type { FailureReasonView } from "./operating-config.service.js";
 
 export interface BootstrapConfig {
   readonly features: Record<string, boolean>;
-  readonly failureReasons: readonly FailureReason[];
+  readonly failureReasons: readonly Pick<
+    FailureReasonView,
+    "code" | "labels" | "allowsReattempt"
+  >[];
   readonly podTypes: readonly string[];
   readonly currency: { readonly code: string; readonly exponent: number; readonly symbol: string };
   readonly timezone: string;
   readonly locales: readonly string[];
+  /** ISO-8601 days nobody works: 1 = Monday … 7 = Sunday. */
   readonly weekendDays: readonly number[];
 }
 
+/** Display only. A currency without one here is shown by its ISO code. */
 const CURRENCY_SYMBOLS: Record<string, string> = {
   TND: "د.ت",
   USD: "$",
@@ -31,100 +34,75 @@ const CURRENCY_SYMBOLS: Record<string, string> = {
   MAD: "د.م.",
 };
 
-const CURRENCY_EXPONENTS: Record<string, number> = {
-  TND: 3,
-  BHD: 3,
-  KWD: 3,
-  OMR: 3,
-};
-
-const DEFAULT_FAILURE_REASONS: readonly FailureReason[] = [
-  {
-    code: "CUSTOMER_UNAVAILABLE",
-    labels: { ar: "العميل غير متوفر", fr: "Client absent", en: "Customer unavailable" },
-    allowsReattempt: true,
-  },
-  {
-    code: "INSUFFICIENT_CASH",
-    labels: { ar: "نقص في السيولة", fr: "Fonds insuffisants", en: "Insufficient cash" },
-    allowsReattempt: true,
-  },
-  {
-    code: "CUSTOMER_REFUSED",
-    labels: { ar: "رفض العميل", fr: "Refus du client", en: "Customer refused" },
-    allowsReattempt: false,
-  },
-  {
-    code: "WRONG_ADDRESS",
-    labels: { ar: "عنوان خاطئ", fr: "Mauvaise adresse", en: "Wrong address" },
-    allowsReattempt: true,
-  },
-  {
-    code: "DAMAGED_PACKAGE",
-    labels: { ar: "طرد تالف", fr: "Colis endommagé", en: "Damaged package" },
-    allowsReattempt: false,
-  },
-  {
-    code: "ACCESS_RESTRICTED",
-    labels: { ar: "دخول ممنوع", fr: "Accès restreint", en: "Access restricted" },
-    allowsReattempt: true,
-  },
-];
-
+/**
+ * Everything an app needs before it can draw its first screen.
+ *
+ * Every value is the tenant's own row. The failure reasons, the languages and the
+ * weekend used to be constants here, so a courier that added a reason or worked on
+ * Saturdays saw no change on any driver's phone.
+ */
 @Injectable()
 export class ConfigBootstrapService {
-  constructor(private readonly database: DatabaseService) {}
+  constructor(
+    private readonly database: DatabaseService,
+    private readonly operatingConfig: OperatingConfigService,
+    private readonly currencies: CurrencyService,
+  ) {}
 
   async getBootstrap(): Promise<BootstrapConfig> {
-    return this.database.withTenant(async (tx) => {
+    const { currencyCode, ...config } = await this.database.withTenant(async (tx) => {
       const tenantId = TenantContext.requireTenantId();
 
-      const tenantRows = await tx
+      const [tenant] = await tx
         .select({
-          defaultCurrency: tenants.defaultCurrency,
-          defaultTimezone: tenants.defaultTimezone,
+          currencyCode: tenants.defaultCurrency,
+          timezone: tenants.defaultTimezone,
+          locales: tenants.supportedLocales,
         })
         .from(tenants)
         .where(eq(tenants.id, tenantId))
         .limit(1);
-      const tenant = tenantRows[0];
-      const currencyCode = tenant?.defaultCurrency ?? "TND";
-      const timezone = tenant?.defaultTimezone ?? "Africa/Tunis";
+      if (tenant === undefined) {
+        throw new NotFoundError("Tenant");
+      }
 
       const featureRows = await tx
-        .select({
-          featureKey: tenantFeatures.featureKey,
-          enabled: tenantFeatures.enabled,
-        })
+        .select({ key: tenantFeatures.featureKey, enabled: tenantFeatures.enabled })
         .from(tenantFeatures)
         .where(eq(tenantFeatures.tenantId, tenantId));
+      const features: Record<string, boolean> = {
+        ...Object.fromEntries(FEATURE_KEYS.map((key) => [key, false])),
+        ...Object.fromEntries(featureRows.map((row) => [row.key, row.enabled])),
+      };
 
-      const features: Record<string, boolean> = {};
-      for (const key of FEATURE_KEYS) {
-        features[key] = false;
-      }
-      for (const row of featureRows) {
-        features[row.featureKey] = row.enabled;
-      }
-
-      const podTypes: string[] = ["SIGNATURE", "PHOTO", "OTP", "CONTACTLESS"];
-      if (features["POD_PHOTO_REQUIRED"]) {
-        const idx = podTypes.indexOf("CONTACTLESS");
-        if (idx !== -1) podTypes.splice(idx, 1);
-      }
-
-      const exponent = CURRENCY_EXPONENTS[currencyCode] ?? 2;
-      const symbol = CURRENCY_SYMBOLS[currencyCode] ?? currencyCode;
+      const reasons = await this.operatingConfig.activeFailureReasons(tx);
+      const calendar = await this.operatingConfig.calendarFor(tx);
 
       return {
+        ...tenant,
         features,
-        failureReasons: DEFAULT_FAILURE_REASONS,
-        podTypes,
-        currency: { code: currencyCode, exponent, symbol },
-        timezone,
-        locales: ["ar", "fr", "en"],
-        weekendDays: [6, 7],
+        failureReasons: reasons.map(({ code, labels, allowsReattempt }) => ({
+          code,
+          labels,
+          allowsReattempt,
+        })),
+        weekendDays: calendar.days.filter((day) => !day.isWorking).map((day) => day.dayOfWeek),
+        // A courier that requires a photo cannot also accept "left at the door
+        // with nothing to show for it".
+        podTypes:
+          features["POD_PHOTO_REQUIRED"] === true
+            ? ["SIGNATURE", "PHOTO", "OTP"]
+            : ["SIGNATURE", "PHOTO", "OTP", "CONTACTLESS"],
       };
     });
+
+    return {
+      ...config,
+      currency: {
+        code: currencyCode,
+        exponent: await this.currencies.exponentOf(currencyCode),
+        symbol: CURRENCY_SYMBOLS[currencyCode] ?? currencyCode,
+      },
+    };
   }
 }

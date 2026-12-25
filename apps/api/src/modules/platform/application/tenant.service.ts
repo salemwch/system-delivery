@@ -155,66 +155,52 @@ export class TenantService {
     return this.database.withTenant(async (tx) => {
       const tenantId = TenantContext.requireTenantId();
 
+      const before = await this.profileIn(tx);
+      const after = {
+        name: dto.name ?? before.name,
+        timezone: dto.timezone ?? before.timezone,
+        defaultLocale: dto.defaultLocale ?? before.defaultLocale,
+        supportedLocales: dto.supportedLocales ?? before.supportedLocales,
+      };
+
       // ⚠️ The default locale must be one the courier offers, or every document
       // renders in a language they do not publish. Checked against the NEW
       // supported set when both change together.
-      const supported = dto.supportedLocales ?? (await this.currentLocales(tx, tenantId));
-      const nextDefault = dto.defaultLocale ?? (await this.currentDefault(tx, tenantId));
-      if (!supported.includes(nextDefault)) {
+      if (!after.supportedLocales.includes(after.defaultLocale)) {
         throw new BusinessRuleError(
           "DEFAULT_LOCALE_NOT_SUPPORTED",
-          `The default language "${nextDefault}" is not one of the supported languages.`,
+          `The default language "${after.defaultLocale}" is not one of the supported languages.`,
         );
       }
 
-      const updated = await tx
+      await tx
         .update(tenants)
         .set({
           updatedAt: sql`now()`,
-          ...(dto.name === undefined ? {} : { name: dto.name }),
-          ...(dto.timezone === undefined ? {} : { defaultTimezone: dto.timezone }),
-          ...(dto.defaultLocale === undefined ? {} : { defaultLocale: dto.defaultLocale }),
-          ...(dto.supportedLocales === undefined
-            ? {}
-            : { supportedLocales: [...dto.supportedLocales] }),
+          name: after.name,
+          defaultTimezone: after.timezone,
+          defaultLocale: after.defaultLocale,
+          supportedLocales: [...after.supportedLocales],
         })
-        .where(eq(tenants.id, tenantId))
-        .returning({ id: tenants.id });
-
-      if (updated[0] === undefined) {
-        throw new NotFoundError("Tenant");
-      }
+        .where(eq(tenants.id, tenantId));
 
       await this.audit.record(tx, {
         action: "tenant.updated",
         resourceType: "tenant",
         resourceId: tenantId,
         changes: {
-          ...(dto.name === undefined ? {} : { name: { from: null, to: dto.name } }),
-          ...(dto.timezone === undefined ? {} : { timezone: { from: null, to: dto.timezone } }),
+          name: { from: before.name, to: after.name },
+          timezone: { from: before.timezone, to: after.timezone },
+          defaultLocale: { from: before.defaultLocale, to: after.defaultLocale },
+          supportedLocales: {
+            from: before.supportedLocales.join(","),
+            to: after.supportedLocales.join(","),
+          },
         },
       });
 
-      return this.profile();
+      return this.profileIn(tx);
     });
-  }
-
-  private async currentLocales(tx: TenantTransaction, tenantId: string): Promise<string[]> {
-    const rows = await tx
-      .select({ locales: tenants.supportedLocales })
-      .from(tenants)
-      .where(eq(tenants.id, tenantId))
-      .limit(1);
-    return rows[0]?.locales ?? ["fr"];
-  }
-
-  private async currentDefault(tx: TenantTransaction, tenantId: string): Promise<string> {
-    const rows = await tx
-      .select({ locale: tenants.defaultLocale })
-      .from(tenants)
-      .where(eq(tenants.id, tenantId))
-      .limit(1);
-    return rows[0]?.locale ?? "fr";
   }
 
   /**
@@ -228,26 +214,28 @@ export class TenantService {
    * Scoped by `withTenant`, so a tenant can only ever resolve itself.
    */
   async profile(): Promise<TenantProfile> {
-    return this.database.withTenant(async (tx) => {
-      const tenantId = TenantContext.requireTenantId();
-      const rows = await tx
-        .select({
-          name: tenants.name,
-          timezone: tenants.defaultTimezone,
-          defaultLocale: tenants.defaultLocale,
-          supportedLocales: tenants.supportedLocales,
-          defaultCurrency: tenants.defaultCurrency,
-          countryCode: tenants.countryCode,
-        })
-        .from(tenants)
-        .where(eq(tenants.id, tenantId))
-        .limit(1);
-      const row = rows[0];
-      if (row === undefined) {
-        throw new NotFoundError("Tenant");
-      }
-      return row;
-    });
+    return this.database.withTenant((tx) => this.profileIn(tx));
+  }
+
+  /** The same inside a transaction, which is the only place its own change is visible. */
+  private async profileIn(tx: TenantTransaction): Promise<TenantProfile> {
+    const rows = await tx
+      .select({
+        name: tenants.name,
+        timezone: tenants.defaultTimezone,
+        defaultLocale: tenants.defaultLocale,
+        supportedLocales: tenants.supportedLocales,
+        defaultCurrency: tenants.defaultCurrency,
+        countryCode: tenants.countryCode,
+      })
+      .from(tenants)
+      .where(eq(tenants.id, TenantContext.requireTenantId()))
+      .limit(1);
+    const row = rows[0];
+    if (row === undefined) {
+      throw new NotFoundError("Tenant");
+    }
+    return row;
   }
 
   /**

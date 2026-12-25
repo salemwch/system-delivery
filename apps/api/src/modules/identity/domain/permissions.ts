@@ -554,6 +554,20 @@ export const MFA_REQUIRED_ROLES: ReadonlySet<Role> = new Set<Role>([
   "PLATFORM_ADMIN",
 ]);
 
+/** The roles that grant one permission, for asking "who could do this?". */
+export function rolesHolding(permission: Permission): readonly Role[] {
+  return ROLES.filter((role) => ROLE_PERMISSIONS[role].includes(permission));
+}
+
+/**
+ * Who may see what a parcel collects: the roles that read cash, and the driver
+ * who has to ask for it. A dispatcher does not (01-mvp-scope §3): the amount is
+ * left out of the answer, not hidden by the screen.
+ */
+export function mayReadCod(permissions: ReadonlySet<Permission>): boolean {
+  return permissions.has("cod:read_amount") || permissions.has("cod:collect");
+}
+
 /** Resolves the union of permissions granted by a set of roles. */
 export function permissionsForRoles(roles: readonly Role[]): ReadonlySet<Permission> {
   const granted = new Set<Permission>();

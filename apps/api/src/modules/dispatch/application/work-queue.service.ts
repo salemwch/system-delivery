@@ -463,7 +463,7 @@ function filtersOf(dto: WorkQueueInput): SQL {
       ? []
       : [sql`s.current_custody_type = 'HUB' and s.current_custody_id = ${dto.hubId}`]),
     ...(dto.city === undefined ? [] : [sql`lower(a.city) = lower(${dto.city})`]),
-    ...(dto.needsReview === "true" ? [NEEDS_REVIEW] : []),
+    ...(dto.needsReview === true ? [NEEDS_REVIEW] : []),
   ];
   if (dto.q !== undefined) {
     const like = containsPattern(dto.q);

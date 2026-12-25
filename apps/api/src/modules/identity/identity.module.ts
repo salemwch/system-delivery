@@ -13,6 +13,7 @@ import { OtpService } from "./application/otp.service.js";
 import { UserService } from "./application/user.service.js";
 import { AuditController } from "./api/audit.controller.js";
 import { FeatureController } from "./api/feature.controller.js";
+import { OperatingSettingsController } from "./api/operating-settings.controller.js";
 import { TenantSettingsController } from "./api/tenant-settings.controller.js";
 import { DeadLetterController } from "./api/dead-letter.controller.js";
 import { MfaController } from "./api/mfa.controller.js";
@@ -45,6 +46,7 @@ import { TenantContextInterceptor } from "./api/tenant-context.interceptor.js";
     MfaController,
     DeadLetterController,
     TenantSettingsController,
+    OperatingSettingsController,
     FeatureController,
     WorkloadController,
   ],

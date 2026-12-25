@@ -6,7 +6,7 @@ import { MerchantService } from "../../directory/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { PickupService } from "../application/pickup.service.js";
-import type { BatchScanResult, ScanSummary } from "../application/pickup.service.js";
+import type { BatchScanResult, PickupView, ScanSummary } from "../application/pickup.service.js";
 import {
   acceptPickupRequestSchema,
   assignPickupRequestSchema,
@@ -42,15 +42,14 @@ interface PickupResponse {
   /**
    * The merchant's name, resolved through directory.
    *
-   * Null on the single-row routes, where the caller already knows which
-   * merchant they asked about, and on list rows whose merchant is not visible
-   * to this caller — a commercial sees pickups only for their own portfolio, so
-   * that second case should not arise, and a null is the honest rendering if it
-   * ever does.
+   * Null in the answer to a command, which returns the pickup it changed and
+   * looks nothing else up. The same goes for the two names below.
    */
   readonly merchantName: string | null;
   readonly status: string;
   readonly pickupAddressId: string;
+  /** The address as it was written down. */
+  readonly pickupAddress: string | null;
   readonly contactName: string;
   readonly contactPhone: string;
   readonly requestedWindowFrom: string;
@@ -65,6 +64,8 @@ interface PickupResponse {
   readonly acceptedAt: string | null;
   readonly acceptedByUserId: string | null;
   readonly assignedDriverId: string | null;
+  /** Who goes and collects. */
+  readonly collectorName: string | null;
   readonly assignedRouteStopId: string | null;
   readonly assignedAt: string | null;
   readonly collectedAt: string | null;
@@ -126,17 +127,13 @@ export class PickupController {
   @RequirePermissions("pickup:read")
   async listByWindow(@Query() query: unknown): Promise<{ data: readonly PickupResponse[] }> {
     const { from, to, status } = windowQuerySchema.parse(query);
-    const items = await this.pickups.listByWindow(from, to, status);
-    // Wrapped, not point-free: `map` would pass the index into the optional
-    // second parameter and label every row with a number.
-    return { data: items.map((p) => toResponse(p)) };
+    return { data: await this.named(await this.pickups.listByWindow(from, to, status)) };
   }
 
   @Get("by-code/:code")
   @RequirePermissions("pickup:read")
   async getByCode(@Param("code") code: string): Promise<PickupResponse> {
-    const result = await this.pickups.getByCode(code);
-    return toResponse(result);
+    return this.namedOne(await this.pickups.getByCode(code));
   }
 
   @Get()
@@ -150,14 +147,8 @@ export class PickupController {
       ...(parsed.merchantId === undefined ? {} : { merchantId: parsed.merchantId }),
       ...(parsed.driverId === undefined ? {} : { driverId: parsed.driverId }),
     });
-
-    // ONE extra query for the whole page, not one per row. A dispatcher
-    // scanning collection runs needs to see WHICH merchant, and `pickup_requests`
-    // stores only the id.
-    const names = await this.merchants.namesByIds(page.items.map((p) => p.merchantId));
-
     return {
-      data: page.items.map((p) => toResponse(p, names.get(p.merchantId) ?? null)),
+      data: await this.named(page.items),
       page: { nextCursor: page.nextCursor, hasMore: page.nextCursor !== null },
     };
   }
@@ -183,8 +174,7 @@ export class PickupController {
   @Get(":id")
   @RequirePermissions("pickup:read")
   async getById(@Param("id") id: string): Promise<PickupResponse> {
-    const result = await this.pickups.getById(id);
-    return toResponse(result);
+    return this.namedOne(await this.pickups.getById(id));
   }
 
   @Post(":id/accept")
@@ -299,9 +289,26 @@ export class PickupController {
     const result = await this.pickups.cancel(id, body, { actorId: principal.userId });
     return toResponse(result);
   }
+
+  /** One query for the whole page's merchants, not one per row. */
+  private async named(pickups: readonly PickupView[]): Promise<readonly PickupResponse[]> {
+    const names = await this.merchants.namesByIds(pickups.map((p) => p.merchantId));
+    return pickups.map((p) => toResponse({ ...p, merchantName: names.get(p.merchantId) ?? null }));
+  }
+
+  private async namedOne(pickup: PickupView): Promise<PickupResponse> {
+    const names = await this.merchants.namesByIds([pickup.merchantId]);
+    return toResponse({ ...pickup, merchantName: names.get(pickup.merchantId) ?? null });
+  }
 }
 
-function toResponse(p: PickupRequest, merchantName: string | null = null): PickupResponse {
+interface PickupNames {
+  readonly merchantName?: string | null;
+  readonly collectorName?: string | null;
+  readonly pickupAddress?: string | null;
+}
+
+function toResponse(p: PickupRequest & PickupNames): PickupResponse {
   const countVariance =
     p.actualParcelCount !== null ? p.estimatedParcelCount - p.actualParcelCount : null;
 
@@ -309,9 +316,10 @@ function toResponse(p: PickupRequest, merchantName: string | null = null): Picku
     id: p.id,
     code: p.code,
     merchantId: p.merchantId,
-    merchantName,
+    merchantName: p.merchantName ?? null,
     status: p.status,
     pickupAddressId: p.pickupAddressId,
+    pickupAddress: p.pickupAddress ?? null,
     contactName: p.contactName,
     contactPhone: p.contactPhone,
     requestedWindowFrom: p.requestedWindowFrom.toISOString(),
@@ -326,6 +334,7 @@ function toResponse(p: PickupRequest, merchantName: string | null = null): Picku
     acceptedAt: p.acceptedAt?.toISOString() ?? null,
     acceptedByUserId: p.acceptedByUserId,
     assignedDriverId: p.assignedDriverId,
+    collectorName: p.collectorName ?? null,
     assignedRouteStopId: p.assignedRouteStopId,
     assignedAt: p.assignedAt?.toISOString() ?? null,
     collectedAt: p.collectedAt?.toISOString() ?? null,

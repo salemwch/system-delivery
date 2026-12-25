@@ -35,6 +35,7 @@ import {
 import type { DriverLogin, TestDatabase } from "./database.harness.js";
 import { dispatchServices } from "./dispatch.harness.js";
 import { driverService } from "./fleet.harness.js";
+import { workingWindow } from "./working-window.harness.js";
 
 /**
  * Driver read scope (invariant I28, migration 0045).
@@ -180,7 +181,7 @@ describe("driver read scope (I28)", () => {
     corrections = new AddressCorrectionService(db, outbox, new AuditService(db));
     merchants = new MerchantService(db, outbox, new AuditService(db), addresses);
     recipients = new RecipientService(db);
-    pickups = new PickupService(db, outbox);
+    pickups = new PickupService(db, outbox, new OperatingConfigService(db));
     shipments = new ShipmentService(
       db,
       new ShipmentEventService(outbox),
@@ -548,7 +549,7 @@ describe("driver read scope (I28)", () => {
       return asStaff(tenantId, async () => {
         const merchant = await merchants.create({ name: `M ${randomUUID().slice(0, 6)}` });
         const addressId = pickupAddressId ?? (await merchantPickupAddress(tenantId));
-        const from = new Date(Date.now() + 3_600_000);
+        const { from, to } = workingWindow();
         const pickup = await pickups.request(
           {
             idempotencyKey: randomUUID(),
@@ -557,7 +558,7 @@ describe("driver read scope (I28)", () => {
             contactName: "Contact",
             contactPhone: "+21620123456",
             requestedWindowFrom: from.toISOString(),
-            requestedWindowTo: new Date(from.getTime() + 7_200_000).toISOString(),
+            requestedWindowTo: to.toISOString(),
           },
           { actorId: staff.actor.actorId ?? "" },
         );

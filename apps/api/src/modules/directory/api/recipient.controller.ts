@@ -11,7 +11,7 @@ import {
 } from "@nestjs/common";
 import { z } from "zod";
 
-import { zodBody } from "../../../shared/http/index.js";
+import { zodBody, queryFlag } from "../../../shared/http/index.js";
 import { RequirePermissions } from "../../identity/index.js";
 import { RecipientService } from "../application/recipient.service.js";
 import type { Recipient } from "../domain/schema.js";
@@ -24,10 +24,7 @@ import {
 const listQuerySchema = z.object({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.string().min(1).optional(),
-  blocked: z
-    .enum(["true", "false"])
-    .transform((v) => v === "true")
-    .optional(),
+  blocked: queryFlag.optional(),
 });
 
 interface RecipientResponse {

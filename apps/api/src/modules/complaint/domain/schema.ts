@@ -83,7 +83,12 @@ export const complaintActivity = pgTable(
     kind: text("kind").notNull(),
     fromStatus: text("from_status"),
     toStatus: text("to_status"),
+    /** What a person wrote. The facts of an entry have their own columns. */
     note: text("note"),
+    /** Who the case was handed to. Set on ASSIGNED entries. */
+    assignedToUserId: uuid("assigned_to_user_id"),
+    /** The request that made this entry; a retry finds it and changes nothing. */
+    idempotencyKey: uuid("idempotency_key"),
 
     actorType: text("actor_type").notNull().default("STAFF"),
     actorId: uuid("actor_id"),
