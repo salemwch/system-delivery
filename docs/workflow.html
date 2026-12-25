@@ -1,0 +1,853 @@
+<!doctype html>
+<html lang="en">
+  <!-- cspell:ignore PXQH rania walid hatem ines yasmine gharbi anis nadia sami karim millime barlow -->
+  <head>
+    <meta charset="utf-8" />
+    <title>One parcel's journey</title>
+    <meta name="viewport" content="width=device-width,initial-scale=1" />
+    <link rel="preconnect" href="https://fonts.googleapis.com" />
+    <link
+      rel="stylesheet"
+      href="https://fonts.googleapis.com/css2?family=Barlow+Condensed:wght@600;700&family=Barlow:wght@400;500;600&display=swap"
+    />
+    <style>
+      :root {
+        color-scheme: light dark;
+        --kraft: light-dark(#dfb27c, #3a2716);
+        --fold: light-dark(#cf9c61, #4b331d);
+        --hill: light-dark(#e9c598, #46301b);
+        --paper: light-dark(#fff, #1b130c);
+        --ink: light-dark(#1c140c, #f6eadb);
+        --soft: light-dark(#66584a, #c3b09a);
+        --line: light-dark(#e6dccf, #443323);
+        --tape: light-dark(#c8202c, #ff6b6b);
+        --wall: light-dark(#fff, #e9dcca);
+        --road: light-dark(#4a3d32, #120c07);
+        --door: #1f6fc4;
+        --on: light-dark(#fff, #1b130c);
+      }
+      :root[data-theme="light"] {
+        color-scheme: light;
+      }
+      :root[data-theme="dark"] {
+        color-scheme: dark;
+      }
+      * {
+        box-sizing: border-box;
+        min-width: 0;
+      }
+      html {
+        scroll-behavior: smooth;
+      }
+      body {
+        margin: 0;
+        background: var(--paper);
+        color: var(--ink);
+        font:
+          17px/1.55 Barlow,
+          "Segoe UI",
+          sans-serif;
+        overflow-x: clip;
+      }
+      h1,
+      h2,
+      h3 {
+        font-family: "Barlow Condensed", "Arial Narrow", sans-serif;
+        line-height: 1.05;
+        margin: 0;
+        text-wrap: balance;
+      }
+      h1 {
+        font-size: clamp(38px, 5vw, 52px);
+      }
+      h2 {
+        font-size: clamp(32px, 4vw, 42px);
+        margin-bottom: 12px;
+      }
+      h3 {
+        font-size: 25px;
+      }
+      p {
+        margin: 0;
+        max-width: 66ch;
+      }
+      .band {
+        padding: clamp(32px, 5vw, 68px) max(5vw, 16px);
+      }
+      .in {
+        max-width: 1240px;
+        margin: auto;
+      }
+      .kraft {
+        background: var(--kraft);
+      }
+      .lead {
+        font-size: 19px;
+        margin-top: 12px;
+      }
+      .scroll {
+        overflow-x: auto;
+      }
+      header {
+        padding-bottom: 0 !important;
+      }
+      header .top {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 20px 48px;
+        align-items: end;
+        justify-content: space-between;
+      }
+      .ticket {
+        background: var(--paper);
+        padding: 14px 18px;
+        border-radius: 4px;
+        display: flex;
+        gap: 18px;
+        align-items: center;
+        transform: rotate(-1.2deg);
+      }
+      .ticket b {
+        display: block;
+        font:
+          700 24px/1.1 "Barlow Condensed",
+          "Arial Narrow",
+          sans-serif;
+      }
+      header .top > div:first-child {
+        flex: 1 1 480px;
+      }
+      .scene {
+        margin: 26px calc(-1 * max(5vw, 16px)) 0;
+      }
+      .scene svg {
+        display: block;
+        width: 100%;
+        min-width: 900px;
+        height: auto;
+      }
+      .scene text {
+        font:
+          600 17px Barlow,
+          "Segoe UI",
+          sans-serif;
+        fill: #fff;
+      }
+      .scene .small {
+        font-size: 14px;
+        font-weight: 500;
+        fill: #e8d9c7;
+      }
+      .scene .sign {
+        fill: #1c140c;
+        font-size: 15px;
+      }
+      .team {
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(min(100%, 270px), 1fr));
+        gap: 30px 34px;
+        margin-top: 30px;
+      }
+      .who {
+        display: grid;
+        grid-template-columns: 64px 1fr;
+        gap: 4px 16px;
+        align-content: start;
+      }
+      .who svg {
+        width: 64px;
+        height: 64px;
+        grid-row: span 2;
+        border-radius: 50%;
+      }
+      .job {
+        font-weight: 600;
+        color: var(--soft);
+      }
+      .who p:last-child {
+        grid-column: 1/-1;
+        margin-top: 8px;
+      }
+      .pick {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 10px;
+        margin: 22px 0 8px;
+      }
+      button {
+        font:
+          600 16px Barlow,
+          "Segoe UI",
+          sans-serif;
+        min-height: 44px;
+        padding: 8px 16px;
+        border-radius: 4px;
+        border: 2px solid var(--ink);
+        background: none;
+        color: var(--ink);
+        cursor: pointer;
+      }
+      button[aria-pressed="true"] {
+        background: var(--ink);
+        color: var(--paper);
+      }
+      button:focus-visible {
+        outline: 3px solid var(--tape);
+        outline-offset: 2px;
+      }
+      .day {
+        font:
+          700 30px/1 "Barlow Condensed",
+          "Arial Narrow",
+          sans-serif;
+        margin: 34px 0 4px;
+      }
+      ol {
+        list-style: none;
+        margin: 0;
+        padding: 0;
+      }
+      .steps li {
+        display: grid;
+        grid-template-columns: 64px 190px minmax(0, 1fr) 210px;
+        gap: 4px 22px;
+        padding: 20px 0;
+        border-top: 1px solid var(--line);
+        transition: opacity 0.2s;
+      }
+      .steps li.off {
+        opacity: 0.22;
+      }
+      .steps svg {
+        width: 64px;
+        height: 64px;
+        border-radius: 50%;
+      }
+      .steps time {
+        color: var(--soft);
+        display: block;
+      }
+      .state {
+        font-weight: 600;
+      }
+      .state span {
+        display: block;
+        font-weight: 400;
+        color: var(--soft);
+      }
+      .tag {
+        display: inline-block;
+        background: var(--tape);
+        color: var(--on);
+        padding: 2px 10px;
+        border-radius: 3px;
+      }
+      .cash {
+        display: grid;
+        grid-template-columns: repeat(5, minmax(0, 1fr));
+        margin-top: 30px;
+      }
+      .cash li {
+        padding: 18px 18px 20px;
+        background: var(--paper);
+        position: relative;
+        border-inline-end: 2px dashed var(--kraft);
+      }
+      .cash li:last-child {
+        border: 0;
+      }
+      .cash strong {
+        display: block;
+        font:
+          700 40px/1 "Barlow Condensed",
+          "Arial Narrow",
+          sans-serif;
+        margin-bottom: 8px;
+      }
+      .cash li:last-child strong {
+        color: var(--tape);
+      }
+      .note {
+        margin-top: 20px;
+      }
+      .fork {
+        display: grid;
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+        gap: 34px;
+        margin-top: 28px;
+      }
+      .fork div {
+        border-top: 8px solid var(--fold);
+        padding-top: 14px;
+      }
+      .fork div:last-child {
+        border-color: var(--tape);
+      }
+      .fork p {
+        margin-top: 8px;
+      }
+      table {
+        border-collapse: collapse;
+        width: 100%;
+        margin-top: 22px;
+      }
+      th,
+      td {
+        text-align: start;
+        vertical-align: top;
+        padding: 12px 16px 12px 0;
+        border-top: 1px solid var(--line);
+      }
+      thead th {
+        border: 0;
+        color: var(--soft);
+        font-weight: 600;
+      }
+      td:first-child {
+        font-weight: 600;
+      }
+      .no {
+        color: var(--tape);
+        font-weight: 600;
+      }
+      footer {
+        color: var(--ink);
+      }
+      @media (max-width: 900px) {
+        .steps li {
+          grid-template-columns: 52px minmax(0, 1fr);
+        }
+        .steps svg {
+          width: 52px;
+          height: 52px;
+          grid-row: span 3;
+        }
+        .cash {
+          grid-template-columns: 1fr;
+        }
+        .cash li {
+          border-inline-end: 0;
+          border-bottom: 2px dashed var(--kraft);
+        }
+        .fork {
+          grid-template-columns: 1fr;
+        }
+      }
+      @media (max-width: 600px) {
+        .stack thead {
+          display: none;
+        }
+        .stack tr {
+          display: block;
+          padding: 12px 0;
+          border-top: 1px solid var(--line);
+        }
+        .stack td {
+          display: grid;
+          grid-template-columns: 110px minmax(0, 1fr);
+          gap: 10px;
+          border: 0;
+          padding: 3px 0;
+        }
+        .stack td::before {
+          content: attr(data-l);
+          color: var(--soft);
+          font-weight: 400;
+        }
+      }
+      @media (prefers-reduced-motion: reduce) {
+        * {
+          transition: none !important;
+          scroll-behavior: auto !important;
+        }
+      }
+      @media print {
+        .pick {
+          display: none;
+        }
+        .steps li,
+        .who {
+          break-inside: avoid;
+        }
+      }
+      .ticket div:last-child {
+        white-space: nowrap;
+        flex: none;
+      }
+    </style>
+  </head>
+  <body>
+    <header class="band kraft">
+      <div class="in">
+        <div class="top">
+          <div>
+            <h1>From the shop to the door, and the money back</h1>
+            <p class="lead">
+              Yasmine sells a dress in Tunis. Ahmed is waiting for it in Sfax and pays in cash.
+              Eight people at Express Sud make that work.
+            </p>
+          </div>
+          <div class="ticket">
+            <div><b>SD-7K2M-41PXQH</b>Boutique Yasmine to Ahmed Gharbi, Sfax</div>
+            <div><b>85 TND</b>to collect</div>
+          </div>
+        </div>
+      </div>
+      <div class="scene scroll" tabindex="0" role="region" aria-label="The parcel's route">
+        <svg
+          viewBox="0 0 1240 372"
+          role="img"
+          aria-label="The parcel goes from a shop in Tunis to the Tunis hub by van, to the Sfax hub by truck, and to the customer's door by van."
+        >
+          <defs>
+            <g id="wheel">
+              <circle r="13" fill="#1c140c" />
+              <circle r="5" fill="#cdbba6" />
+            </g>
+            <g id="van">
+              <path d="M0 0h62q20 2 30 28l10 6v26H0z" fill="var(--wall)" />
+              <path d="M0 40h102v20H0z" fill="var(--tape)" />
+              <path d="M62 7q13 4 20 21H62z" fill="#9cc9ee" />
+              <use href="#wheel" x="22" y="61" />
+              <use href="#wheel" x="80" y="61" />
+            </g>
+            <g id="hub">
+              <path d="M0 46 95 0l95 46v124H0z" fill="var(--wall)" />
+              <path d="M95 0l95 46v124H95z" fill="#1c140c" opacity=".08" />
+              <path d="M0 46 95 0l95 46v14L95 14 0 60z" fill="var(--tape)" />
+              <path d="M26 96h60v74H26zM104 96h60v74h-60z" fill="#4a3d32" />
+              <path
+                d="M34 140h22v30H34zM58 150h20v20H58zM114 132h24v38h-24zM140 146h16v24h-16z"
+                fill="#c98f50"
+              />
+              <path d="M43 140h4v30h-4zM124 132h4v38h-4z" fill="#f0d3ab" />
+            </g>
+          </defs>
+          <path d="M0 210Q150 120 330 190T700 170T1000 190T1240 150V300H0z" fill="var(--hill)" />
+          <path d="M0 250Q240 190 470 240T920 225T1240 235V300H0z" fill="var(--fold)" />
+          <rect y="290" width="1240" height="82" fill="var(--road)" />
+          <!-- shop -->
+          <path d="M34 130h166v160H34z" fill="var(--wall)" />
+          <path d="M168 130h32v160h-32z" fill="#1c140c" opacity=".08" />
+          <path d="M24 130h186l12 40H12z" fill="var(--tape)" />
+          <path d="M50 130h28l-3 40H42zM104 130h28v40h-29zM158 130h28l8 40h-31z" fill="#fff" />
+          <path d="M52 192h74v64H52z" fill="#9cc9ee" />
+          <path d="M142 190h40v100h-40z" fill="var(--door)" />
+          <path d="M89 204l12 14 10 34H67l10-34z" fill="var(--tape)" />
+          <text class="sign" x="117" y="120" text-anchor="middle" style="fill: var(--ink)">
+            Boutique Yasmine
+          </text>
+          <use href="#van" x="244" y="216" />
+          <use href="#hub" x="384" y="120" />
+          <text class="sign" x="479" y="112" text-anchor="middle" style="fill: var(--ink)">
+            Tunis hub
+          </text>
+          <!-- truck -->
+          <path d="M612 186h128v90H612z" fill="var(--wall)" />
+          <path d="M612 222h128v18H612z" fill="var(--tape)" />
+          <path d="M746 210h34q16 4 22 32v34h-56z" fill="var(--door)" />
+          <path d="M756 219h22q9 4 13 20h-35z" fill="#9cc9ee" />
+          <path d="M612 272h190v8H612z" fill="#1c140c" />
+          <use href="#wheel" x="640" y="279" />
+          <use href="#wheel" x="672" y="279" />
+          <use href="#wheel" x="776" y="279" />
+          <use href="#hub" x="836" y="120" />
+          <text class="sign" x="931" y="112" text-anchor="middle" style="fill: var(--ink)">
+            Sfax hub
+          </text>
+          <use href="#van" x="1040" y="216" transform="translate(208 58) scale(.8)" />
+          <!-- house -->
+          <path d="M1146 140h84v150h-84z" fill="var(--wall)" />
+          <path d="M1140 130h96v14h-96z" fill="var(--door)" />
+          <path d="M1168 230q0-32 22-32t22 32v60h-44z" fill="var(--door)" />
+          <circle cx="1203" cy="248" r="3" fill="#fff" />
+          <path d="M1160 162h20v22h-20zM1198 162h20v22h-20z" fill="#9cc9ee" />
+          <text class="sign" x="1188" y="120" text-anchor="middle" style="fill: var(--ink)">
+            Ahmed
+          </text>
+          <g text-anchor="middle">
+            <text x="117" y="326">Order</text>
+            <text class="small" x="117" y="348">label printed</text>
+            <text x="295" y="326">Pickup</text>
+            <text class="small" x="295" y="348">Walid</text>
+            <text x="479" y="326">Sorting</text>
+            <text class="small" x="479" y="348">Ines</text>
+            <text x="706" y="326">Night truck</text>
+            <text class="small" x="706" y="348">sealed list of parcels</text>
+            <text x="931" y="326">Check-in</text>
+            <text class="small" x="931" y="348">Hatem</text>
+            <text x="1118" y="326">Delivery</text>
+            <text class="small" x="1118" y="348">Anis collects 85 TND</text>
+          </g>
+        </svg>
+      </div>
+    </header>
+
+    <main>
+      <section class="band">
+        <div class="in">
+          <h2>The people at Express Sud</h2>
+          <p>
+            Express Sud and everyone here are made up as an example. The jobs, steps and rules are
+            the ones built into the platform.
+          </p>
+          <div class="team" id="team"></div>
+        </div>
+      </section>
+
+      <section class="band" style="padding-top: 0">
+        <div class="in">
+          <h2>The journey, handover by handover</h2>
+          <p>
+            Each scan moves responsibility to the next person, so there is always one answer to “who
+            has it?”. Choose a person to highlight their part.
+          </p>
+          <div class="pick" id="pick" role="group" aria-label="Show one person's steps"></div>
+          <div id="steps"></div>
+        </div>
+      </section>
+
+      <section class="band kraft">
+        <div class="in">
+          <h2>Where the 85 TND is at each moment</h2>
+          <p>
+            The cash follows its own trail. The platform always knows who is holding it, down to the
+            last millime.
+          </p>
+          <ol class="cash" id="cash"></ol>
+          <p class="note">
+            The 7 TND fee is an example: finance enters it when preparing the payment. Every night
+            the system checks that cash and parcels still agree, and raises an alert if they don't.
+          </p>
+        </div>
+      </section>
+
+      <section class="band">
+        <div class="in">
+          <h2>When Ahmed doesn't take the parcel</h2>
+          <p>
+            The driver must choose a reason. The reason decides what happens next, and the courier
+            can change this list.
+          </p>
+          <div class="fork">
+            <div>
+              <h3>It can be tried again</h3>
+              <p>
+                Customer absent, unreachable, short of cash, wrong address or no access. The parcel
+                goes back to the hub and out again, up to 3 attempts.
+              </p>
+            </div>
+            <div>
+              <h3>No second try</h3>
+              <p>
+                Customer refused it, or the parcel is damaged. Sending a driver back would waste the
+                trip.
+              </p>
+            </div>
+            <div>
+              <h3>Back to the shop</h3>
+              <p>
+                After a refusal, damage or the last failed attempt, the return starts by itself. A
+                driver takes the parcel back to Yasmine, who gets an SMS. The 85 TND is cancelled,
+                so nobody expects it any more.
+              </p>
+            </div>
+          </div>
+        </div>
+      </section>
+
+      <section class="band" style="padding-top: 0">
+        <div class="in">
+          <h2>What each person can see</h2>
+          <p>
+            Everyone gets what their job needs. The person who plans deliveries never sees cash
+            amounts, and the person who counts the cash can't change a delivery.
+          </p>
+          <table class="stack">
+            <thead>
+              <tr>
+                <th>Person</th>
+                <th>Parcels</th>
+                <th>Cash amounts</th>
+                <th>Live map</th>
+              </tr>
+            </thead>
+            <tbody id="see"></tbody>
+          </table>
+        </div>
+      </section>
+    </main>
+
+    <script>
+      {
+        const P = {
+          karim: [
+            "Karim",
+            "Owner",
+            "#1f6fc4",
+            "#2b1a10",
+            "short",
+            "Runs the company. Creates staff accounts, decides which commercial looks after which shop, and approves payments prepared by finance.",
+            "Web console",
+          ],
+          rania: [
+            "Rania",
+            "Commercial",
+            "#c8202c",
+            "#4a2412",
+            "long",
+            "Visits shops and signs them up. Creates their portal login, follows their volume, and can collect their parcels in person.",
+            "Web console",
+          ],
+          sami: [
+            "Sami",
+            "Dispatcher",
+            "#2f7d6b",
+            "#1c120b",
+            "short",
+            "Sends collectors to the shops, plans the delivery routes and follows the drivers on the map. Handles problems as they happen.",
+            "Web console",
+          ],
+          walid: [
+            "Walid",
+            "Pickup driver",
+            "#b5651d",
+            "#1c120b",
+            "cap",
+            "Goes to the shops and scans every parcel before loading it. The scan is the proof of what was really handed over.",
+            "Android app",
+          ],
+          ines: [
+            "Ines",
+            "Hub operator, Tunis",
+            "#7a4fa3",
+            "#6b3a1c",
+            "long",
+            "Scans parcels in, sorts them by city and seals the list for the night truck.",
+            "Web console",
+          ],
+          hatem: [
+            "Hatem",
+            "Hub operator, Sfax",
+            "#4d6b8a",
+            "#2b1a10",
+            "short",
+            "Checks the truck in, hands parcels to the drivers and counts their cash in the evening.",
+            "Web console",
+          ],
+          anis: [
+            "Anis",
+            "Delivery driver",
+            "#d1761a",
+            "#1c120b",
+            "cap",
+            "Follows the route in the app, calls the customer, delivers, takes the cash and records the proof. It works without internet too.",
+            "Android app",
+          ],
+          nadia: [
+            "Nadia",
+            "Finance",
+            "#8a2f55",
+            "#1c120b",
+            "long",
+            "Compares cash with deliveries, prepares each shop's payment and issues invoices. Cannot change a delivery.",
+            "Web console",
+          ],
+          yasmine: ["Yasmine", "Merchant", "#d14f7a", "#3a1d0f", "long"],
+          ahmed: ["Ahmed", "Customer", "#5b7f2f", "#1c120b", "short"],
+        };
+        const face = (k) => {
+          const [n, , c, h, s] = P[k];
+          return `<svg viewBox="0 0 64 64" aria-hidden="true"><rect width="64" height="64" fill="#f3dfc5"/>${s === "long" ? `<path d="M15 30q0-20 17-20t17 20v20H15z" fill="${h}"/>` : ""}<path d="M10 66q2-20 22-20t22 20z" fill="${c}"/><path d="M27 38h10v11q-5 5-10 0z" fill="#c98d62"/><ellipse cx="32" cy="30" rx="11" ry="13" fill="#dda478"/>${s === "cap" ? `<path d="M20 25q0-13 12-13t12 13l8 2v3H20z" fill="${c}"/>` : `<path d="M20 29q-1-17 12-17t12 17q-4-8-12-9-8 1-12 9z" fill="${h}"/>`}</svg>`;
+        };
+        const $ = (i) => document.getElementById(i),
+          staff = Object.keys(P).slice(0, 8);
+        $("team").innerHTML = staff
+          .map(
+            (k) =>
+              `<div class="who">${face(k)}<h3>${P[k][0]}</h3><p class="job">${P[k][1]} · ${P[k][6]}</p><p>${P[k][5]}</p></div>`,
+          )
+          .join("");
+        const S = [
+          [
+            "Before the first parcel",
+            [
+              [
+                "rania",
+                "",
+                "Signs the shop up",
+                "Rania visits Boutique Yasmine, registers it and creates its portal login. From now on the shop is in Rania's portfolio, and no other commercial can see it.",
+                "No parcel yet",
+                "",
+              ],
+            ],
+          ],
+          [
+            "Day 1: Tunis",
+            [
+              [
+                "yasmine",
+                "09:10",
+                "Creates the parcel",
+                "Yasmine enters Ahmed's name, phone, address and the 85 TND to collect, then prints the label with its QR code and sticks it on.",
+                "Created",
+                "85 TND to collect",
+              ],
+              [
+                "yasmine",
+                "09:15",
+                "Asks for a pickup",
+                "One request for the 6 parcels ready today, with the time that suits the shop.",
+                "Created",
+                "",
+              ],
+              [
+                "sami",
+                "09:30",
+                "Sends a collector",
+                "Sami accepts the request and gives it to Walid. Rania could also take it, because the shop is Rania's.",
+                "Created",
+                "",
+              ],
+              [
+                "walid",
+                "11:20",
+                "Collects at the shop",
+                "Walid scans all 6 parcels. If the shop announced 6 and only 5 are there, the difference shows straight away. Yasmine gets an SMS confirming the count.",
+                "Picked up",
+                "Walid has the parcel",
+              ],
+              [
+                "ines",
+                "16:00",
+                "Scans it into the Tunis hub",
+                "Ines scans each parcel off the van and sorts it by city.",
+                "At hub",
+                "The hub has the parcel",
+              ],
+              [
+                "ines",
+                "18:30",
+                "Seals the Sfax truck",
+                "The parcels for Sfax are scanned onto one list. Once sealed, the list can't be changed, and the truck leaves.",
+                "In transit",
+                "On the night truck",
+              ],
+            ],
+          ],
+          [
+            "Day 2: Sfax",
+            [
+              [
+                "hatem",
+                "06:50",
+                "Checks the truck in",
+                "Hatem scans what arrives and compares it with the sealed list. Anything missing or extra is flagged at once.",
+                "At hub",
+                "The Sfax hub has it",
+              ],
+              [
+                "sami",
+                "07:30",
+                "Plans the route",
+                "Sami gives Anis the parcels for one area. The system puts the stops in a sensible order, and Anis gets the route on the phone.",
+                "At hub",
+                "Planned for Anis",
+              ],
+              [
+                "anis",
+                "08:15",
+                "Leaves for delivery",
+                "Ahmed gets an SMS with a link to follow the parcel. Sami sees Anis move on the live map.",
+                "Out for delivery",
+                "Anis has the parcel",
+              ],
+              [
+                "anis",
+                "10:40",
+                "Delivers and takes the cash",
+                "Anis calls first, hands over the parcel and takes 85 TND. The proof is a photo or signature, the name and the place. Ahmed gets a confirmation SMS.",
+                "Delivered",
+                "Anis holds 85 TND",
+              ],
+              [
+                "hatem",
+                "17:45",
+                "Counts the driver's cash",
+                "Anis declares the day's cash and Hatem counts it. The system knows what it should be, so any gap is recorded under a name.",
+                "Delivered",
+                "The hub holds 85 TND",
+              ],
+            ],
+          ],
+          [
+            "Day 3: the shop is paid",
+            [
+              [
+                "nadia",
+                "10:00",
+                "Prepares the payment",
+                "Nadia gathers everything collected for Boutique Yasmine and takes off the delivery fee.",
+                "Delivered",
+                "78 TND due to the shop",
+              ],
+              [
+                "karim",
+                "11:30",
+                "Approves it",
+                "Whoever prepares a payment can't approve it, so Karim does. Once it is paid, Yasmine gets an SMS and sees every parcel it covers in the portal.",
+                "Delivered",
+                "Paid: 78 TND",
+              ],
+            ],
+          ],
+        ];
+        $("steps").innerHTML = S.map(
+          ([d, l]) =>
+            `<p class="day">${d}</p><ol class="steps">${l.map(([k, t, h, x, s, c]) => `<li data-k="${k}">${face(k)}<div><b>${P[k][0]}</b>, ${P[k][1].split(",")[0].toLowerCase()}<time>${t}</time></div><div><h3>${h}</h3><p>${x}</p></div><div class="state">${s === "No parcel yet" ? s : `<b class="tag">${s}</b>`}<span>${c}</span></div></li>`).join("")}</ol>`,
+        ).join("");
+        const who = ["all", ...new Set(S.flatMap((d) => d[1].map((s) => s[0])))];
+        $("pick").innerHTML = who
+          .map(
+            (k) =>
+              `<button type="button" id="p-${k}" data-k="${k}" aria-pressed="${k === "all"}">${k === "all" ? "Everyone" : P[k][0]}</button>`,
+          )
+          .join("");
+        $("pick").onclick = (e) => {
+          const b = e.target.closest("button");
+          if (!b) return;
+          const k = b.dataset.k;
+          for (const x of $("pick").children) x.setAttribute("aria-pressed", x === b);
+          for (const li of document.querySelectorAll(".steps li"))
+            li.classList.toggle("off", k !== "all" && li.dataset.k !== k);
+        };
+        $("cash").innerHTML = [
+          ["85 TND", "Ahmed", "Pays in cash at the door."],
+          ["85 TND", "Anis, the driver", "Responsible for it until the evening."],
+          ["85 TND", "Sfax hub", "Counted by Hatem and compared with the deliveries."],
+          ["7 TND", "Express Sud", "The delivery fee it keeps."],
+          ["78 TND", "Yasmine", "Paid out, with a printable payment note."],
+        ]
+          .map(([a, b, c]) => `<li><strong>${a}</strong><b>${b}</b><br>${c}</li>`)
+          .join("");
+        const no = '<span class="no">Hidden</span>',
+          L = ["Person", "Parcels", "Cash amounts", "Live map"];
+        $("see").innerHTML = [
+          ["Owner", "All", "All", "Yes"],
+          ["Commercial", "Only their own shops'", "Only their own shops'", no],
+          ["Dispatcher", "All", no, "Yes"],
+          ["Drivers", "Only their own", "Only what they collect", no],
+          ["Hub operators", "All", "Only what they receive from drivers", "Yes"],
+          ["Finance", "All, read only", "All", no],
+          ["Merchant", "Only their own", "Only their own", no],
+          ["Customer", "One parcel, through the SMS link", "What they have to pay", no],
+        ]
+          .map(
+            (r) =>
+              `<tr>${r.map((c, i) => `<td data-l="${L[i]}"><span>${c}</span></td>`).join("")}</tr>`,
+          )
+          .join("");
+      }
+    </script>
+  </body>
+</html>
