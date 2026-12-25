@@ -9,6 +9,7 @@ import {
   NOTIFICATION_LOCALES,
   estimateSegments,
   renderTemplate,
+  tokensIn,
 } from "../domain/templates.js";
 import type { Locale } from "../domain/templates.js";
 import { notificationTemplates } from "../domain/schema.js";
@@ -25,7 +26,7 @@ import { notificationTemplates } from "../domain/schema.js";
 const KNOWN_TOKENS: ReadonlySet<string> = new Set(
   Object.values(DEFAULT_TEMPLATES)
     .flatMap((byLocale) => Object.values(byLocale))
-    .flatMap((body) => [...body.matchAll(/\{\{\s*(\w+)\s*\}\}/gu)].map((m) => m[1] ?? "")),
+    .flatMap(tokensIn),
 );
 
 const upsertTemplateSchema = z
@@ -42,9 +43,7 @@ const upsertTemplateSchema = z
     active: z.boolean().optional(),
   })
   .superRefine((value, ctx) => {
-    const unknown = [...value.body.matchAll(/\{\{\s*(\w+)\s*\}\}/gu)]
-      .map((match) => match[1] ?? "")
-      .filter((token) => !KNOWN_TOKENS.has(token));
+    const unknown = tokensIn(value.body).filter((token) => !KNOWN_TOKENS.has(token));
 
     if (unknown.length > 0) {
       ctx.addIssue({
@@ -115,7 +114,7 @@ export class TemplateService {
             body,
             active: true,
             isDefault: true,
-            estimatedSegments: estimateSegments(body),
+            estimatedSegments: segmentsOf(body),
           });
         }
       }
@@ -129,7 +128,7 @@ export class TemplateService {
           body: row.body,
           active: row.active,
           isDefault: false,
-          estimatedSegments: estimateSegments(row.body),
+          estimatedSegments: segmentsOf(row.body),
         });
       }
 
@@ -173,7 +172,7 @@ export class TemplateService {
         body: dto.body,
         active: dto.active ?? true,
         isDefault: false,
-        estimatedSegments: estimateSegments(dto.body),
+        estimatedSegments: segmentsOf(dto.body),
       };
     });
   }
@@ -249,6 +248,9 @@ export class TemplateService {
  */
 const SAMPLE_PARAMS: Readonly<Record<string, unknown>> = {
   trackingNumber: "TN-20260729-0042",
+  // As long as a real one: the link is most of what the message costs.
+  trackingUrl:
+    "https://suivi.example.tn/fr/fast-delivery/TN-20260729-0042?token=thr3k0.0123456789abcdefghijkl",
   recipientName: "محمد بن عبد الله",
   merchantName: "Boutique Ines",
   parcelCount: 12,
@@ -258,3 +260,8 @@ const SAMPLE_PARAMS: Readonly<Record<string, unknown>> = {
   plannedDate: "2026-07-30",
   reason: "Destinataire absent",
 };
+
+/** What a body costs once its placeholders are filled in, not as it is written. */
+function segmentsOf(body: string): number {
+  return estimateSegments(renderTemplate(body, SAMPLE_PARAMS));
+}

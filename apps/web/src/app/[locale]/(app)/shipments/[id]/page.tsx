@@ -138,6 +138,11 @@ export default async function ShipmentDetailPage({
               {t.accessNotes}: <bdi>{destination.accessNotes}</bdi>
             </p>
           )}
+          {shipment.trackingUrl === null ? null : (
+            <p>
+              <PrintLink href={shipment.trackingUrl} label={t.trackingPage} />
+            </p>
+          )}
         </Panel>
 
         <Panel title={t.whereNow}>

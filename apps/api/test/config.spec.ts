@@ -26,6 +26,17 @@ describe("the configuration of a running service", () => {
     expect(validateConfig(valid).MIGRATION_DATABASE_URL).toBeUndefined();
   });
 
+  it("is refused in production without the address recipients open", () => {
+    const production = {
+      ...valid,
+      NODE_ENV: "production",
+      CORS_ALLOWED_ORIGINS: "https://app.example.tn",
+    };
+    expect(() => validateConfig(production)).toThrow(/TRACKING_BASE_URL must be set/u);
+    const complete = { ...production, TRACKING_BASE_URL: "https://suivi.example.tn" };
+    expect(validateConfig(complete).TRACKING_BASE_URL).toBe("https://suivi.example.tn");
+  });
+
   it("is refused when the service would sign in as the schema owner", () => {
     expect(() => validateConfig({ ...valid, DATABASE_URL: url("dp_migrator") })).toThrow(
       /DATABASE_URL must not sign in as dp_migrator/u,

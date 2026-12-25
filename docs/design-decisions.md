@@ -164,3 +164,4 @@ Read this file before proposing changes to a module. These decisions were made d
 ## Tracking Page
 
 - **Tenant resolution via SECURITY DEFINER function** (`resolve_tenant_id_by_slug`). FORCE RLS on `tenants` creates chicken-and-egg; broader RLS would expose all tenant metadata. Migration 0029
+- **The link's token carries only its expiry and a 128-bit signature.** Courier and parcel are signed but not repeated: they are already in the path. The earlier token repeated both and was about 135 characters, which made an Arabic SMS cost four segments instead of two.

@@ -10,6 +10,7 @@ import { OperatingConfigService } from "./application/operating-config.service.j
 import { OperatingSettingsService } from "./application/operating-settings.service.js";
 import { RetentionService } from "./application/retention.service.js";
 import { TenantService } from "./application/tenant.service.js";
+import { TrackingLinkService } from "./application/tracking-link.service.js";
 import { WorkloadService } from "./application/workload.service.js";
 import { NOTIFICATION_PROVIDER } from "./domain/notification-provider.js";
 import { ChannelRoutingProvider } from "./infrastructure/channel-routing.provider.js";
@@ -27,6 +28,7 @@ import { ConsoleNotificationProvider } from "./infrastructure/console-notificati
     OutboxService,
     FeatureService,
     TenantService,
+    TrackingLinkService,
     ConfigBootstrapService,
     AuditService,
     OperatingConfigService,
@@ -48,6 +50,7 @@ import { ConsoleNotificationProvider } from "./infrastructure/console-notificati
     OutboxService,
     FeatureService,
     TenantService,
+    TrackingLinkService,
     AuditService,
     OperatingConfigService,
     OperatingSettingsService,

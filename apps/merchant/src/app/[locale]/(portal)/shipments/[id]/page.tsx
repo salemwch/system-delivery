@@ -35,12 +35,15 @@ export default async function ShipmentDetailPage({
 
   const cod = Number(shipment.codAmountMinor);
   const justCreated = query["created"] === "1";
-  const papers: readonly (readonly [string, string])[] = [
-    [`labels?ids=${shipment.id}`, inLocale(PARCEL.printLabel, locale)],
-    [`documents/${shipment.id}/consignment-note`, messages.consignmentNote],
-    [`documents/${shipment.id}/delivery-note`, messages.deliveryNote],
+  const links: readonly (readonly [string, string])[] = [
+    ...(shipment.trackingUrl === null
+      ? []
+      : [[shipment.trackingUrl, inLocale(PARCEL.trackingPage, locale)] as const]),
+    [`/${locale}/labels?ids=${shipment.id}`, inLocale(PARCEL.printLabel, locale)],
+    [`/${locale}/documents/${shipment.id}/consignment-note`, messages.consignmentNote],
+    [`/${locale}/documents/${shipment.id}/delivery-note`, messages.deliveryNote],
     ...(shipment.status === "RETURN_PENDING" || shipment.status === "RETURNED"
-      ? [[`documents/${shipment.id}/return-note`, messages.returnNote] as const]
+      ? [[`/${locale}/documents/${shipment.id}/return-note`, messages.returnNote] as const]
       : []),
   ];
 
@@ -100,11 +103,11 @@ export default async function ShipmentDetailPage({
       {/* Documents open in a new tab as print-ready HTML — the browser's own
           Print-to-PDF makes the PDF, which is what renders Arabic correctly. */}
       <section className="flex flex-wrap gap-2">
-        {papers.map(([href, label]) => (
+        {links.map(([href, label]) => (
           <a
             key={href}
             className={SECONDARY_BUTTON_CLASS}
-            href={`/${locale}/${href}`}
+            href={href}
             target="_blank"
             rel="noreferrer"
           >

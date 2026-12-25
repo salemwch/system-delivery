@@ -48,7 +48,12 @@ Clients branch on `code`, **never** on `detail` text (which is localised).
 | `FEATURE_NOT_ENTITLED` | 403 | Tenant does not have this `TenantFeature` |
 | `TENANT_SUSPENDED` | 403 | Tenant is suspended; writes blocked |
 | `NOT_FOUND` | 404 | Not found **or not visible to this tenant** (deliberately indistinguishable) |
-| `SHIPMENT_INVALID_TRANSITION` | 409 | State machine rejection |
+| `SHIPMENT_INVALID_TRANSITION` | 422 | State machine rejection |
+| `RECIPIENT_BLOCKED` | 422 | The courier no longer delivers to this phone; an owner can lift it |
+| `COD_NOT_AMENDABLE` | 422 | The amount is fixed once the parcel is collected from its merchant |
+| `SHIPMENT_ON_ROUTE` | 422 | Address change refused while a route stop carries the parcel: take it off the route first |
+| `COD_IN_PROGRESS` | 422 | `COD_ENABLED` cannot be turned off while a driver holds cash or a parcel's COD is not paid out (I15) |
+| `FEATURE_DEPENDENCY_MISSING` · `FEATURE_STILL_REQUIRED` | 422 | A feature needs another one on first, or is needed by one that is on |
 | `DRIVER_SHIFT_ALREADY_OPEN` | 409 | One open shift per driver |
 | `VEHICLE_IN_USE` | 409 | Vehicle already in an open shift |
 | `ROUTE_NOT_DRAFT` | 409 | Mutation attempted on a published route |
@@ -233,7 +238,7 @@ Refresh token is set as an `HttpOnly; Secure; SameSite=Strict` cookie — never 
     "requiresReview": true
   },
   "legs": [ { "id": "018f7b23-...", "legNumber": 1, "type": "LAST_MILE", "status": "PLANNED" } ],
-  "trackingUrl": "https://track.<domain>/courier-tn/CTN-8K3M-92XQ",
+  "trackingUrl": "https://track.<domain>/fr/courier-tn/CTN-8K3M-92XQ?token=thr3k0.…",
   "createdAt": "2026-07-22T09:14:03.221Z"
 }
 ```
@@ -242,6 +247,7 @@ Refresh token is set as an `HttpOnly; Secure; SameSite=Strict` cookie — never 
 - `destinationAddress` accepts **either** `addressId` **or** an inline address to resolve.
 - **`requiresReview: true`** is returned when `geocodeConfidence` is below the tenant threshold. The shipment is created but **blocked from auto-dispatch** — this is the MENA address-quality control surfacing in the API, not hidden in a background job.
 - `codAmountMinor` is rejected if `COD_ENABLED` is off for the tenant.
+- `trackingUrl` is ready to send to the recipient. Creating, reading one parcel and `lookup/{trackingNumber}` all return it; it is `null` while `TRACKING_PAGE_ENABLED` is off.
 - **`senderName`, `senderPhone` and `origin` are optional for a merchant's parcel** (as built the fields are flat). Whatever is left out comes from the merchant's own record: contact, phone and default pickup address. That address is also where a refused parcel returns to, so it is never guessed: with nothing on file the answer is `422 SENDER_CONTACT_REQUIRED` or `422 SENDER_ADDRESS_REQUIRED`.
 
 **Emits.** `shipment.created`
@@ -404,7 +410,7 @@ Only the pictures the proof cites are listed. A `status` other than `AVAILABLE` 
 
 **Emits (one transaction).** `delivery.attempted` → `pod.captured` → `shipment.delivered` → `cod.collected`
 
-**Errors.** `409 SHIPMENT_INVALID_TRANSITION` (already delivered/returned; reported in preference to `403`, so a late offline retry learns the parcel's real state) · `422 POD_REQUIRED` · `422 COD_AMOUNT_MISMATCH` · `403 FORBIDDEN` (caller is not a driver, or the shipment is not in their custody)
+**Errors.** `422 SHIPMENT_INVALID_TRANSITION` (already delivered/returned; reported in preference to `403`, so a late offline retry learns the parcel's real state) · `422 POD_REQUIRED` · `422 COD_AMOUNT_MISMATCH` · `403 FORBIDDEN` (caller is not a driver, or the shipment is not in their custody)
 
 ---
 
@@ -463,7 +469,7 @@ A staff closure (no driver record behind the caller) also writes an `audit_log` 
 
 **Emits.** `shipment.return_initiated`, then `shipment.returned` (carrying `codCollected: false` for the merchant SMS).
 
-**Errors.** `409 SHIPMENT_INVALID_TRANSITION` — only `RETURN_PENDING` may be completed, so a parcel still `OUT_FOR_DELIVERY` cannot be declared returned.
+**Errors.** `422 SHIPMENT_INVALID_TRANSITION` — only `RETURN_PENDING` may be completed, so a parcel still `OUT_FOR_DELIVERY` cannot be declared returned.
 
 ---
 
@@ -995,6 +1001,16 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 
 ---
 
+## 7b. Recipients
+
+### `GET /v1/recipients` · `/{id}` · `PATCH /{id}` · `POST /{id}/block` · `/{id}/unblock`
+
+`q` searches the name and the phone. The counters (`totalShipments`, `successfulDeliveries`, `failedDeliveries`) are counted from the parcels when asked for, never stored, so they cannot drift.
+
+`block` needs a reason and is for the owner alone. A blocked phone refuses new parcels with `422 RECIPIENT_BLOCKED` on every way in: the desk, the merchant portal and CSV import. Parcels already on their way are still delivered. Both actions are in the audit log.
+
+---
+
 ## 8. Media Upload
 
 ### `POST /v1/media/presign`
@@ -1049,7 +1065,7 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 
 **Notes — this is the most exposed endpoint in the system:**
 - **Minimal PII by design.** First name only, masked address, **no phone number**, no other shipments, no driver identity.
-- Token is unguessable, HMAC-verified, expiring, and scoped to **one** shipment.
+- Token is unguessable, HMAC-verified, expiring, and scoped to **one** shipment. It is `<expiry>.<128-bit signature>`; the courier and the parcel it signs are in the path, which keeps the link short enough for one SMS.
 - `statusLabel` is pre-localised into all three languages so the page renders correctly with no client-side dictionary.
 - **Live driver position is not exposed at MVP** — it reveals a courier's whereabouts to anyone holding a link.
 - Rate-limited harder than any authenticated endpoint. Gated by `TRACKING_PAGE_ENABLED`.
@@ -1102,6 +1118,16 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 ```
 
 **Notes.** One call at app start supplies everything needed to render correctly. **Failure reasons are tenant-configured data, not a hardcoded enum** — a new reason code is a config change, not a release. `allowsReattempt` drives the app's flow directly.
+
+---
+
+### `GET /health` · `GET /ready` (unauthenticated)
+
+`/health` says the process answers. `/ready` also asks PostgreSQL and Valkey, and answers `503` when either is gone: it is what the load balancer and the proxy ask, so an instance that cannot work gets no requests. Neither says why.
+
+### `/v1/operating-config` — how the courier works
+
+**Auth.** `tenant:update`. `GET` returns working hours, holidays, failure reasons and SLA templates. `PUT /working-hours`, `POST /holidays`, `PUT /failure-reasons/{code}` and `PUT /sla-templates/{serviceLevel}` replace one part, and take effect on the next attempt, promise or complaint deadline.
 
 ---
 

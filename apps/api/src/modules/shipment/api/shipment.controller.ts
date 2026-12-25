@@ -27,7 +27,7 @@ import {
 import type { Principal } from "../../identity/index.js";
 import { AddressService, MerchantService } from "../../directory/index.js";
 import type { AddressView } from "../../directory/index.js";
-import { FeatureService } from "../../platform/index.js";
+import { FeatureService, TrackingLinkService } from "../../platform/index.js";
 import { BulkShipmentService } from "../application/bulk-shipment.service.js";
 import type { BulkCreateResult } from "../application/bulk-shipment.service.js";
 import { DocumentService } from "../application/document.service.js";
@@ -52,7 +52,6 @@ import type {
   CurrentCustodyView,
   JourneyView,
 } from "../application/traceability.service.js";
-import { TrackingService } from "../application/tracking.service.js";
 import { isDocumentType } from "../domain/document.js";
 import type { Shipment } from "../domain/schema.js";
 import {
@@ -149,8 +148,14 @@ interface AddressResponse {
   readonly accessNotes: string | null;
 }
 
+/** One parcel with the link its recipient follows it by. */
+interface TrackableShipmentResponse extends ShipmentResponse {
+  /** Null while the courier has the tracking page switched off. */
+  readonly trackingUrl: string | null;
+}
+
 /** A shipment plus its resolved addresses. Returned by the single-row route only. */
-interface ShipmentDetailResponse extends ShipmentResponse {
+interface ShipmentDetailResponse extends TrackableShipmentResponse {
   readonly origin: AddressResponse;
   readonly destination: AddressResponse;
 }
@@ -257,7 +262,7 @@ export class ShipmentController {
     private readonly stats: ShipmentStatsService,
     private readonly parcelState: ParcelStateService,
     private readonly bulkService: BulkShipmentService,
-    private readonly tracking: TrackingService,
+    private readonly links: TrackingLinkService,
     private readonly traceability: ShipmentTraceabilityService,
     private readonly features: FeatureService,
     private readonly labels: LabelService,
@@ -276,6 +281,10 @@ export class ShipmentController {
     if (hasCod) {
       await this.features.requireEnabled(asTenantId(principal.tenantId), "COD_ENABLED");
     }
+  }
+
+  private trackingUrl(trackingNumber: string, principal: Principal): Promise<string | null> {
+    return this.links.linkFor(asTenantId(principal.tenantId), trackingNumber);
   }
 
   /** One currency's minor-unit exponent. Cached per process by CurrencyService. */
@@ -444,7 +453,6 @@ export class ShipmentController {
     if (result === null) {
       throw new NotFoundError("Shipment");
     }
-    const token = this.tracking.generateToken(principal.tenantId, result.trackingNumber);
     return {
       id: result.id,
       trackingNumber: result.trackingNumber,
@@ -452,7 +460,7 @@ export class ShipmentController {
       recipientName: result.recipientName,
       codAmountMinor: result.codAmountMinor,
       currency: result.currency,
-      trackingUrl: token,
+      trackingUrl: await this.trackingUrl(result.trackingNumber, principal),
       createdAt: result.createdAt.toISOString(),
       updatedAt: result.updatedAt.toISOString(),
     };
@@ -506,10 +514,14 @@ export class ShipmentController {
     @Body(zodBody(createShipmentSchema)) body: z.infer<typeof createShipmentSchema>,
     @CurrentPrincipal() principal: Principal,
     @Res({ passthrough: true }) reply: FastifyReply,
-  ): Promise<ShipmentResponse> {
+  ): Promise<TrackableShipmentResponse> {
     await this.requireCod((body.codAmountMinor ?? 0n) > 0n, principal);
     const shipment = await this.shipments.create(body, commandContextOf(principal));
-    return this.respond(shipment, reply);
+    const [response, trackingUrl] = await Promise.all([
+      this.respond(shipment, reply),
+      this.trackingUrl(shipment.trackingNumber, principal),
+    ]);
+    return { ...response, trackingUrl };
   }
 
   @Get()
@@ -541,18 +553,23 @@ export class ShipmentController {
    */
   @Get(":id")
   @RequirePermissions("shipment:read")
-  async getById(@Param("id") id: string): Promise<ShipmentDetailResponse> {
+  async getById(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<ShipmentDetailResponse> {
     const shipment = await this.shipments.getById(id);
-    const [origin, destination, exponent, names] = await Promise.all([
+    const [origin, destination, exponent, names, trackingUrl] = await Promise.all([
       this.addresses.getById(shipment.originAddressId),
       this.addresses.getById(shipment.destinationAddressId),
       this.exponentOf(shipment.currency),
       this.merchantNames([shipment]),
+      this.trackingUrl(shipment.trackingNumber, principal),
     ]);
     return {
       ...toResponse(shipment, exponent, nameIn(names, shipment)),
       origin: toAddress(origin),
       destination: toAddress(destination),
+      trackingUrl,
     };
   }
 

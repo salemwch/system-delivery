@@ -50,6 +50,7 @@ export const PARCEL = {
     "Not a valid amount. Example: 12.500",
   ],
   printLabel: ["طباعة الملصق", "Imprimer l'étiquette", "Print the label"],
+  trackingPage: ["صفحة تتبع الزبون", "Page de suivi du client", "Customer's tracking page"],
   printPage: [
     "طباعة ملصقات هذه الصفحة",
     "Imprimer les étiquettes de cette page",

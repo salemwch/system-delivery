@@ -4,6 +4,7 @@ import type { Copy } from "./copy";
 export const SHIPMENTS = {
   tracking: ["رقم التتبع", "N° de suivi", "Tracking number"],
   recipient: ["المستلم", "Destinataire", "Recipient"],
+  trackingPage: ["صفحة تتبع المستلم", "Page de suivi du destinataire", "Recipient's tracking page"],
   sender: ["المرسل", "Expéditeur", "Sender"],
   merchant: ["التاجر", "Commerçant", "Merchant"],
   phone: ["الهاتف", "Téléphone", "Phone"],

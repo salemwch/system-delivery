@@ -70,14 +70,25 @@ The first release runs the migrations.
 |---|---|---|
 | secret | `DO_TOKEN` | the DigitalOcean API token |
 | secret | `DEPLOY_SSH_KEY` | the private half of the key from Phase 0 |
-| secret | `API_ENV` | everything the API reads (`.env.example`), except `MIGRATION_DATABASE_URL`. Database and Valkey addresses come from `terraform output -raw <name>`; the keys from `pnpm --filter @delivery/api jwt:keygen` and `openssl rand -base64 32` |
+| secret | `API_ENV` | everything the API reads (`.env.example`), except `MIGRATION_DATABASE_URL`. `TRACKING_BASE_URL` is `https://<TRACK_HOST>`: recipients get it by SMS. Database and Valkey addresses come from `terraform output -raw <name>`; the keys from `pnpm --filter @delivery/api jwt:keygen` and `openssl rand -base64 32` |
 | secret | `MIGRATE_ENV` | `MIGRATION_DATABASE_URL` only |
 | secret | `WEB_ENV`, `MERCHANT_ENV`, `TRACK_ENV` | what `apps/<app>/src/lib/config.ts` reads. `API_BASE_URL` is `http://proxy:8080`: the sites reach the API inside the droplet, through the same proxy, so a release does not interrupt them |
 | variable | `PROXY_ENV` | `API_HOST=…`, `WEB_HOST=…`, `MERCHANT_HOST=…`, `TRACK_HOST=…` |
 | variable | `SSH_KNOWN_HOSTS` | the two droplets' host keys: `ssh-keyscan -t ed25519 <address>`, compared with the fingerprint each droplet prints on its console at first boot |
 
 5. Run the **Deploy** workflow. Expect `https://api.staging.<domain>/ready` → 200.
-6. Provision the staging tenant(s) and the test drivers, vehicles and routes (docs/09 §5: always at least two tenants with colliding references).
+6. Create each courier company. Only the `migrate` container may: the running services never hold the schema owner's password. On a droplet, as `deploy`:
+
+   ```bash
+   cd /opt/delivery
+   export IMAGE_PREFIX=ghcr.io/<owner>/<repo> RELEASE=$(cat current-release)
+   docker compose run --rm --no-deps \
+     -e SEED_TENANT_NAME="Fast Delivery" -e SEED_TENANT_SLUG=fast-delivery \
+     -e SEED_OWNER_EMAIL=owner@example.tn -e SEED_OWNER_NAME="..." \
+     migrate node dist/scripts/seed.js
+   ```
+
+   It prints the owner's password once. The owner sets up two-step sign-in at the first login and adds everybody else from the console. The slug must match `WEB_TENANT_SLUG` and `MERCHANT_TENANT_SLUG`. Staging always has at least two couriers with colliding references (docs/09 §5).
 
 ### Phase 4 — the driver app points at staging
 

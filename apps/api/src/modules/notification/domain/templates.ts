@@ -23,10 +23,12 @@ export function toLocale(value: string | undefined, fallback: Locale = "fr"): Lo
  * are substituted from the event params at send time.
  */
 export const DEFAULT_TEMPLATES: Readonly<Record<string, Readonly<Record<Locale, string>>>> = {
+  // The link stands alone at the end: a courier without the tracking page sends the
+  // same sentence, only shorter.
   "shipment.out_for_delivery": {
-    fr: "Votre colis {{trackingNumber}} est en cours de livraison aujourd'hui.",
-    ar: "طردك {{trackingNumber}} قيد التوصيل اليوم.",
-    en: "Your parcel {{trackingNumber}} is out for delivery today.",
+    fr: "Votre colis {{trackingNumber}} est en cours de livraison aujourd'hui. {{trackingUrl}}",
+    ar: "طردك {{trackingNumber}} قيد التوصيل اليوم. {{trackingUrl}}",
+    en: "Your parcel {{trackingNumber}} is out for delivery today. {{trackingUrl}}",
   },
   "shipment.delivered": {
     fr: "Votre colis {{trackingNumber}} a été livré. Merci.",
@@ -109,12 +111,19 @@ export function defaultTemplateBody(key: string, locale: Locale): string | undef
   return DEFAULT_TEMPLATES[key]?.[locale];
 }
 
+const TOKEN = /\{\{\s*(\w+)\s*\}\}/gu;
+
+/** The placeholders a body uses. */
+export function tokensIn(body: string): readonly string[] {
+  return [...body.matchAll(TOKEN)].map((match) => match[1] ?? "");
+}
+
 /**
  * Substitutes `{{token}}` placeholders from `params`. An unknown token renders as
  * the empty string rather than leaking the literal `{{token}}` to a customer.
  */
 export function renderTemplate(body: string, params: Readonly<Record<string, unknown>>): string {
-  return body.replace(/\{\{\s*(\w+)\s*\}\}/g, (_match, token: string) => {
+  const text = body.replace(TOKEN, (_match, token: string) => {
     const value = params[token];
     if (typeof value === "string") {
       return value;
@@ -127,6 +136,7 @@ export function renderTemplate(body: string, params: Readonly<Record<string, unk
     }
     return "";
   });
+  return text.trim();
 }
 
 /** GSM-7 fits 160 characters per segment; anything outside it forces UCS-2 at 70. */

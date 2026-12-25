@@ -1,12 +1,12 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { and, eq } from "drizzle-orm";
 
-import { FeatureService, tenants } from "../../platform/index.js";
+import { FeatureService, TrackingLinkService, tenants } from "../../platform/index.js";
 import { DatabaseService, asTenantId } from "../../../shared/database/index.js";
 import type { TenantId, TenantTransaction } from "../../../shared/database/index.js";
 import { NOTIFICATION_PROVIDER } from "../../platform/index.js";
 import type { NotificationChannel, NotificationProvider } from "../../platform/index.js";
-import { defaultTemplateBody, renderTemplate, toLocale } from "../domain/templates.js";
+import { defaultTemplateBody, renderTemplate, toLocale, tokensIn } from "../domain/templates.js";
 import type { Locale } from "../domain/templates.js";
 import { notificationLog, notificationTemplates } from "../domain/schema.js";
 import type { NotificationLogRow } from "../domain/schema.js";
@@ -47,6 +47,7 @@ export class NotificationService {
     private readonly database: DatabaseService,
     private readonly features: FeatureService,
     @Inject(NOTIFICATION_PROVIDER) private readonly provider: NotificationProvider,
+    private readonly links: TrackingLinkService,
   ) {}
 
   async send(request: SendCommand): Promise<NotificationLogRow> {
@@ -126,7 +127,21 @@ export class NotificationService {
     }, tenantId);
 
     const body = template ?? defaultTemplateBody(command.templateKey, command.locale);
-    return body === undefined ? null : renderTemplate(body, command.params);
+    return body === undefined ? null : renderTemplate(body, await this.paramsFor(body, command));
+  }
+
+  /** The event's own values, plus the tracking link when the text asks for it. */
+  private async paramsFor(
+    body: string,
+    command: LocalisedCommand,
+  ): Promise<Readonly<Record<string, unknown>>> {
+    const { trackingNumber } = command.params;
+    if (typeof trackingNumber !== "string" || !tokensIn(body).includes("trackingUrl")) {
+      return command.params;
+    }
+    const tenantId = asTenantId(command.tenantId);
+    const trackingUrl = await this.links.linkFor(tenantId, trackingNumber, command.locale);
+    return { ...command.params, trackingUrl };
   }
 
   /**

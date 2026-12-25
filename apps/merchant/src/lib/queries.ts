@@ -26,7 +26,7 @@ export interface DashboardStats {
   readonly currency: string;
 }
 
-export interface ShipmentSummary {
+interface ShipmentSummary {
   readonly id: string;
   readonly trackingNumber: string;
   readonly status: string;
@@ -39,6 +39,11 @@ export interface ShipmentSummary {
   readonly parcelCount: number;
   readonly createdAt: string;
   readonly updatedAt: string;
+}
+
+export interface ShipmentDetail extends ShipmentSummary {
+  /** The page the recipient follows it on. Null while the courier has it switched off. */
+  readonly trackingUrl: string | null;
 }
 
 export interface Page<T> {
@@ -122,8 +127,8 @@ export async function fetchShipments(params: {
   return apiFetch<ShipmentPage>(`/v1/shipments?${query.toString()}`);
 }
 
-export async function fetchShipment(id: string): Promise<ShipmentSummary> {
-  return apiFetch<ShipmentSummary>(`/v1/shipments/${encodeURIComponent(id)}`);
+export async function fetchShipment(id: string): Promise<ShipmentDetail> {
+  return apiFetch<ShipmentDetail>(`/v1/shipments/${encodeURIComponent(id)}`);
 }
 
 export async function fetchShipmentEvents(id: string): Promise<readonly ShipmentEvent[]> {

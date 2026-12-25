@@ -40,6 +40,7 @@ import { UserService } from "../src/modules/identity/application/user.service.js
 import { permissionsForRoles } from "../src/modules/identity/domain/permissions.js";
 import { AuditService } from "../src/modules/platform/application/audit.service.js";
 import { FeatureService } from "../src/modules/platform/application/feature.service.js";
+import { TrackingLinkService } from "../src/modules/platform/application/tracking-link.service.js";
 import { OperatingConfigService } from "../src/modules/platform/application/operating-config.service.js";
 import { TenantService } from "../src/modules/platform/application/tenant.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
@@ -61,7 +62,6 @@ import { ShipmentService } from "../src/modules/shipment/application/shipment.se
 import type { CommandContext } from "../src/modules/shipment/application/shipment.service.js";
 import { ShipmentTraceabilityService } from "../src/modules/shipment/application/traceability.service.js";
 import { PodMediaService } from "../src/modules/shipment/application/pod-media.service.js";
-import { TrackingService } from "../src/modules/shipment/application/tracking.service.js";
 import { AppConfigService } from "../src/shared/config/index.js";
 import { FieldCipher } from "../src/shared/crypto/field-cipher.js";
 import { FIELD_CIPHER } from "../src/shared/crypto/crypto.tokens.js";
@@ -335,9 +335,9 @@ describe("driver authorization over HTTP", () => {
         AddressBookService,
         unused(ParcelStateService),
         unused(BulkShipmentService),
-        unused(TrackingService),
+        TrackingLinkService,
         unused(ShipmentTraceabilityService),
-        unused(FeatureService),
+        FeatureService,
         unused(LabelService),
         unused(DocumentService),
         { provide: APP_GUARD, useClass: AuthGuard },

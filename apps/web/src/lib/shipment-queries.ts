@@ -30,6 +30,8 @@ export interface ShipmentDetail extends ShipmentSummary {
   readonly senderPhone: string;
   readonly origin: ShipmentAddress;
   readonly destination: ShipmentAddress;
+  /** The page the recipient follows it on. Null while the courier has it switched off. */
+  readonly trackingUrl: string | null;
   readonly codStatus: string;
   readonly serviceLevel: string;
   readonly parcelCount: number;

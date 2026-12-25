@@ -28,6 +28,9 @@ export type DeploymentMode = (typeof DeploymentMode)[keyof typeof DeploymentMode
 const nodeEnvSchema = z.enum(["development", "test", "production"]);
 export type NodeEnv = z.infer<typeof nodeEnvSchema>;
 
+/** Where `pnpm --filter @delivery/track dev` listens. */
+const LOCAL_TRACKING_PAGE = "http://localhost:3001";
+
 /** True when `value` is base64 that decodes to exactly `n` bytes. */
 function decodesToBytes(value: string, n: number): boolean {
   try {
@@ -262,6 +265,11 @@ export const configSchema = z
     JWT_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(30),
     DRIVER_ACCESS_TTL_SECONDS: durationSeconds(3600),
     DRIVER_REFRESH_TTL_DAYS: z.coerce.number().int().positive().default(90),
+    /**
+     * Where recipients open the tracking page: the public address of `apps/track`.
+     * It goes into the SMS, so production refuses to start without it (refine below).
+     */
+    TRACKING_BASE_URL: z.url().default(LOCAL_TRACKING_PAGE),
     TRACKING_TOKEN_SECRET: secretSchema,
     TRACKING_TOKEN_TTL_DAYS: z.coerce.number().int().positive().default(30),
     /**
@@ -425,7 +433,15 @@ export const configSchema = z
   .refine((config) => config.NODE_ENV !== "production" || config.CORS_ALLOWED_ORIGINS.length > 0, {
     message: "CORS_ALLOWED_ORIGINS must be set explicitly in production",
     path: ["CORS_ALLOWED_ORIGINS"],
-  });
+  })
+  .refine(
+    (config) =>
+      config.NODE_ENV !== "production" || config.TRACKING_BASE_URL !== LOCAL_TRACKING_PAGE,
+    {
+      message: "TRACKING_BASE_URL must be set in production: recipients receive it by SMS",
+      path: ["TRACKING_BASE_URL"],
+    },
+  );
 
 export type AppConfig = z.infer<typeof configSchema>;
 
