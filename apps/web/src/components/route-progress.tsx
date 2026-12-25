@@ -31,12 +31,9 @@ export function RouteProgress({
         className="flex h-2 w-full overflow-hidden rounded-full bg-slate-200"
       >
         {parts.map((part) => (
-          <span
-            key={part.label}
-            className={part.className}
-            style={{ inlineSize: `${String((part.count / total) * 100)}%` }}
-          />
+          <span key={part.label} className={part.className} style={{ flexGrow: part.count }} />
         ))}
+        <span style={{ flexGrow: total - done }} />
       </div>
       <p aria-hidden="true" className="mt-1 text-xs text-slate-600">
         {text}

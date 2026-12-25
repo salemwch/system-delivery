@@ -20,6 +20,13 @@ if ! docker info >/dev/null 2>&1; then
 fi
 
 echo "semgrep: running custom rules (.semgrep.yml)…"
-docker run --rm -v "/${ROOT}":/src -w //src "$IMAGE" \
-  semgrep --config=.semgrep.yml --error --skip-unknown-extensions \
-  --exclude=node_modules --exclude=dist .
+# The tracked files are streamed in rather than mounted: through a Windows or macOS
+# mount, reading them one by one takes longer than the scan itself. A tracked file
+# that was deleted but not committed yet is left out, or tar would stop on it.
+cd "$ROOT"
+git ls-files -z \
+  | while IFS= read -r -d '' file; do if [ -f "$file" ]; then printf '%s\0' "$file"; fi; done \
+  | tar --null -T - -cf - \
+  | docker run --rm -i "$IMAGE" sh -c \
+      'mkdir /tmp/src && cd /tmp/src && tar xf - && exec semgrep scan --config=.semgrep.yml --error \
+         --metrics=off --skip-unknown-extensions --exclude=node_modules --exclude=dist .'
