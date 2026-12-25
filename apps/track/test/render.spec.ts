@@ -105,6 +105,12 @@ describe("money", () => {
     expect(render()).toContain("Préparez le montant exact");
     expect(render({ codAmountMinor: 0 })).not.toContain("Préparez le montant exact");
   });
+
+  it("stops asking for money once the parcel is delivered or on its way back", () => {
+    for (const status of ["DELIVERED", "RETURN_PENDING", "RETURNED", "CANCELLED"]) {
+      expect(render({ status }), status).not.toContain("12,500");
+    }
+  });
 });
 
 describe("localisation", () => {

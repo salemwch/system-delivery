@@ -101,8 +101,8 @@ export const TIMELINE_LABELS: Readonly<Record<Locale, Readonly<Record<string, st
   fr: {
     CREATED: "Commande créée",
     PICKED_UP: "Colis collecté",
-    AT_HUB: "Au centre de tri",
-    IN_TRANSIT: "En transit",
+    ARRIVED_AT_HUB: "Au centre de tri",
+    DEPARTED: "En transit",
     OUT_FOR_DELIVERY: "En cours de livraison",
     DELIVERED: "Livré",
     DELIVERY_FAILED: "Tentative échouée",
@@ -113,8 +113,8 @@ export const TIMELINE_LABELS: Readonly<Record<Locale, Readonly<Record<string, st
   ar: {
     CREATED: "تم إنشاء الطلب",
     PICKED_UP: "تم استلام الطرد",
-    AT_HUB: "في مركز الفرز",
-    IN_TRANSIT: "في الطريق",
+    ARRIVED_AT_HUB: "في مركز الفرز",
+    DEPARTED: "في الطريق",
     OUT_FOR_DELIVERY: "قيد التوصيل",
     DELIVERED: "تم التسليم",
     DELIVERY_FAILED: "محاولة فاشلة",
@@ -125,8 +125,8 @@ export const TIMELINE_LABELS: Readonly<Record<Locale, Readonly<Record<string, st
   en: {
     CREATED: "Order created",
     PICKED_UP: "Parcel collected",
-    AT_HUB: "At sorting hub",
-    IN_TRANSIT: "In transit",
+    ARRIVED_AT_HUB: "At sorting hub",
+    DEPARTED: "In transit",
     OUT_FOR_DELIVERY: "Out for delivery",
     DELIVERED: "Delivered",
     DELIVERY_FAILED: "Attempt failed",

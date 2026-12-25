@@ -117,13 +117,21 @@ interface RenderInput {
   readonly supportPhone: string;
 }
 
+const NOTHING_TO_PAY: ReadonlySet<string> = new Set([
+  "DELIVERED",
+  "RETURN_PENDING",
+  "RETURNED",
+  "CANCELLED",
+]);
+
 export function renderTrackingPage(input: RenderInput): string {
   const { view, locale, timezone } = input;
   const messages = MESSAGES[locale];
   const e = escapeHtml;
   const status = view.statusLabel[locale] ?? view.status;
   const window = formatWindow(view.promisedFrom, view.promisedTo, locale, timezone);
-  const hasCod = view.codAmountMinor > 0;
+  // Once it is delivered, or on its way back, there is nothing left to prepare.
+  const hasCod = view.codAmountMinor > 0 && !NOTHING_TO_PAY.has(view.status);
 
   const body = `
   ${view.courierName === "" ? "" : `<header><p class="courier">${e(view.courierName)}</p></header>`}
