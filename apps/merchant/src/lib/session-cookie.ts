@@ -10,6 +10,13 @@
 export const SESSION_COOKIE_NAME = "merchant_session";
 
 /**
+ * Request headers the proxy adds so a server render can learn its own URL:
+ * `currentSession()` needs it to send an expired session back where it was.
+ */
+export const LOCALE_HEADER = "x-merchant-locale";
+export const PATHNAME_HEADER = "x-merchant-pathname";
+
+/**
  * The per-request CSP nonce, and the policy carrying it.
  *
  * Next reads `Content-Security-Policy` off the REQUEST to find the nonce and

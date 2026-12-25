@@ -2,8 +2,10 @@ import Link from "next/link";
 
 import { EmptyState, StatusBadge, SECONDARY_BUTTON_CLASS } from "@/components/ui";
 import { timezone } from "@/lib/config";
+import { inLocale } from "@/lib/copy";
 import { formatDate, formatMoney } from "@/lib/format";
 import { MESSAGES, STATUS_LABELS, toLocale } from "@/lib/i18n";
+import { PARCEL } from "@/lib/parcel-copy";
 import { fetchBootstrap, fetchShipments } from "@/lib/queries";
 
 /**
@@ -69,6 +71,17 @@ export default async function ShipmentsPage({
           );
         })}
       </nav>
+
+      {page.data.length === 0 ? null : (
+        <a
+          className={SECONDARY_BUTTON_CLASS}
+          href={`/${locale}/labels?ids=${page.data.map((shipment) => shipment.id).join(",")}`}
+          target="_blank"
+          rel="noreferrer"
+        >
+          {inLocale(PARCEL.printPage, locale)}
+        </a>
+      )}
 
       {page.data.length === 0 ? (
         <EmptyState title={messages.noResults} hint={messages.noResultsHint} />

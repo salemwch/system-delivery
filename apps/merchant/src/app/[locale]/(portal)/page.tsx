@@ -2,8 +2,10 @@ import Link from "next/link";
 
 import { EmptyState, StatCard, StatusBadge, BUTTON_CLASS } from "@/components/ui";
 import { timezone } from "@/lib/config";
-import { formatDate, formatMoney, formatRate } from "@/lib/format";
+import { translate } from "@/lib/copy";
+import { formatDate, formatRate, moneyText } from "@/lib/format";
 import { ACTIVE_STATUSES, ATTENTION_STATUSES, MESSAGES, toLocale } from "@/lib/i18n";
+import { PAYMENTS } from "@/lib/payments-copy";
 import { fetchBootstrap, fetchDashboard, fetchShipments } from "@/lib/queries";
 
 /**
@@ -35,8 +37,9 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
   const attention = sumOf(byStatus, ATTENTION_STATUSES);
   const delivered = byStatus.get("DELIVERED") ?? 0;
 
+  const t = translate(PAYMENTS, locale);
   const money = (minor: string): string =>
-    `${formatMoney(Number(minor), config.currency.exponent, locale)} ${config.currency.code}`;
+    moneyText(minor, config.currency.exponent, config.currency.code, locale);
 
   if (stats.totalShipments === 0) {
     return (
@@ -62,8 +65,10 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
         />
         {/* Money first among equals — it is the question merchants ask most. */}
         <StatCard
-          label={messages.codOutstanding}
-          value={money(stats.codPendingMinor)}
+          label={t.owed}
+          value={money(stats.codOwedMinor)}
+          hint={`${t.toCollect} : ${money(stats.codPendingMinor)}`}
+          href={`/${locale}/payments`}
           tone="money"
         />
         <StatCard label={messages.deliveredThisMonth} value={String(delivered)} />

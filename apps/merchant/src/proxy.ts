@@ -2,7 +2,13 @@ import { NextResponse } from "next/server";
 import type { NextRequest } from "next/server";
 
 import { contentSecurityPolicy, newNonce } from "@/lib/csp";
-import { CSP_HEADER, NONCE_HEADER, SESSION_COOKIE_NAME } from "@/lib/session-cookie";
+import {
+  CSP_HEADER,
+  LOCALE_HEADER,
+  NONCE_HEADER,
+  PATHNAME_HEADER,
+  SESSION_COOKIE_NAME,
+} from "@/lib/session-cookie";
 
 /**
  * Turns "not signed in" into a redirect, before anything renders.
@@ -40,6 +46,8 @@ export default function proxy(request: NextRequest): NextResponse {
   // The CSP goes on the REQUEST too: that is how Next finds the nonce and
   // stamps it on the scripts it generates.
   const headers = new Headers(request.headers);
+  headers.set(LOCALE_HEADER, locale);
+  headers.set(PATHNAME_HEADER, pathname + request.nextUrl.search);
   headers.set(NONCE_HEADER, nonce);
   headers.set(CSP_HEADER, csp);
 
@@ -55,6 +63,12 @@ export default function proxy(request: NextRequest): NextResponse {
   // and the application form, which is unauthenticated BY DESIGN: it is how a
   // shipper who has no account asks for one.
   if (segments[1] === "login" || segments[1] === "register") {
+    return proceed();
+  }
+
+  // Must run even though the session it carries has expired: renewing it is its
+  // whole job, and it checks the cookie itself.
+  if (segments[1] === "session") {
     return proceed();
   }
 

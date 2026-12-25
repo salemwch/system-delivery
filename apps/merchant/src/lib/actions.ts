@@ -90,7 +90,22 @@ const createSchema = z.object({
   weightGrams: z.coerce.number().int().min(0).max(1_000_000).optional(),
   parcelCount: z.coerce.number().int().min(1).max(100).optional(),
   notes: z.string().trim().max(500).optional(),
+  /** Where the courier collects it, when not at the merchant's own address. */
+  pickupAddress: z.string().trim().max(500).optional(),
 });
+
+/** Refusals that are really about one input. */
+const FIELD_OF: Readonly<Record<string, string>> = { SENDER_ADDRESS_REQUIRED: "pickupAddress" };
+
+function typedIn(formData: FormData): Readonly<Record<string, string>> {
+  const typed: Record<string, string> = {};
+  for (const [name, value] of formData) {
+    if (typeof value === "string" && !name.startsWith("$")) {
+      typed[name] = value;
+    }
+  }
+  return typed;
+}
 
 interface CreatedShipment {
   readonly id: string;
@@ -111,7 +126,9 @@ export async function createShipment(
     weightGrams: formData.get("weightGrams") || undefined,
     parcelCount: formData.get("parcelCount") || undefined,
     notes: formData.get("notes") || undefined,
+    pickupAddress: formData.get("pickupAddress") || undefined,
   });
+  const typed = typedIn(formData);
 
   if (!parsed.success) {
     const fieldErrors: Record<string, string> = {};
@@ -121,7 +138,7 @@ export async function createShipment(
         fieldErrors[field] = issue.message;
       }
     }
-    return { error: "validation", fieldErrors };
+    return { error: "validation", fieldErrors, typed };
   }
 
   const input = parsed.data;
@@ -133,7 +150,7 @@ export async function createShipment(
   if (input.codAmount !== undefined && input.codAmount !== "") {
     const amount = parseMoney(input.codAmount, currencyExponent);
     if (amount === null) {
-      return { error: "validation", fieldErrors: { codAmount: "format" } };
+      return { error: "validation", fieldErrors: { codAmount: "format" }, typed };
     }
     codAmountMinor = amount;
   }
@@ -156,11 +173,11 @@ export async function createShipment(
         idempotencyKey: randomUUID(),
         recipientName: input.recipientName,
         recipientPhone: input.recipientPhone,
-        // The merchant IS the sender. The API resolves the merchant from the
-        // token's scope, so nothing here can create a parcel "for" someone else.
-        senderName: input.recipientName,
-        senderPhone: input.recipientPhone,
-        origin: address,
+        // No sender: the API takes the name, phone and return address from the
+        // merchant the token belongs to.
+        ...(input.pickupAddress === undefined
+          ? {}
+          : { origin: { rawInput: input.pickupAddress, countryCode: "TN" } }),
         destination: address,
         currency: "TND",
         codAmountMinor,
@@ -170,7 +187,17 @@ export async function createShipment(
     });
   } catch (error) {
     if (error instanceof ApiError) {
-      return { error: error.code, fieldErrors: error.fieldErrors };
+      const field = FIELD_OF[error.code];
+      return {
+        error: error.code,
+        fieldErrors: field === undefined ? error.fieldErrors : { [field]: error.code },
+        typed,
+      };
+    }
+    // Nothing answered, or too slowly. The parcel may exist: say so, rather than
+    // showing an error page and inviting a second one.
+    if (error instanceof TypeError || (error instanceof Error && error.name === "TimeoutError")) {
+      return { error: "UNAVAILABLE", fieldErrors: {}, typed };
     }
     throw error;
   }

@@ -11,6 +11,8 @@ export interface FormState {
   readonly error: string | null;
   /** Field name to message, so an error renders beside the input that caused it. */
   readonly fieldErrors: Readonly<Record<string, string>>;
+  /** What was typed, sent back with a refusal: React empties a form after every action. */
+  readonly typed?: Readonly<Record<string, string>>;
 }
 
 export const EMPTY_FORM_STATE: FormState = { error: null, fieldErrors: {} };
