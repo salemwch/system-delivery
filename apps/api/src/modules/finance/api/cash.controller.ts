@@ -6,7 +6,7 @@ import { CurrencyService } from "../../../shared/money/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { DriverCashService } from "../application/driver-cash.service.js";
-import type { DriverCash } from "../application/driver-cash.service.js";
+import type { DriverCash, OwnCash } from "../application/driver-cash.service.js";
 import { ReconciliationService } from "../application/reconciliation.service.js";
 import { adjustDriverCashSchema } from "../domain/dtos.js";
 import { toMoney } from "./money-response.js";
@@ -44,6 +44,21 @@ interface DriverCashResponse {
   readonly unremittedCount: number;
   readonly oldestCollectionAt: string | null;
   readonly remittanceOverdue: boolean;
+}
+
+/** The driver's own wallet: the amounts share `toHandOver`'s currency. */
+interface OwnCashResponse extends DriverCashResponse {
+  readonly toHandOver: MoneyResponse;
+  readonly handovers: readonly {
+    readonly id: string;
+    readonly code: string;
+    readonly status: string;
+    readonly expectedAmountMinor: string;
+    readonly declaredAmountMinor: string;
+    readonly countedAmountMinor: string | null;
+    readonly submittedAt: string;
+  }[];
+  readonly hubs: OwnCash["hubs"];
 }
 
 interface DailyReconciliationResponse {
@@ -122,6 +137,31 @@ export class CashController {
     @Query() query: unknown,
   ): Promise<DriverCashResponse> {
     return this.toDriverCash(await this.driverCash.forDriver(driverId, query));
+  }
+
+  /**
+   * The caller's own cash. The driver is the login (I26); nothing in the request
+   * can name another one.
+   */
+  @Get("me/cash")
+  @RequirePermissions("cod:collect")
+  async mine(@CurrentPrincipal() principal: Principal): Promise<OwnCashResponse> {
+    const cash = await this.driverCash.forLogin(principal.userId);
+    const exponent = await this.currency.exponentOf(cash.currency);
+    return {
+      ...(await this.toDriverCash(cash)),
+      toHandOver: toMoney(cash.toHandOverMinor, cash.currency, exponent),
+      handovers: cash.handovers.map((handover) => ({
+        id: handover.id,
+        code: handover.code,
+        status: handover.status,
+        expectedAmountMinor: handover.expectedMinor.toString(),
+        declaredAmountMinor: handover.declaredMinor.toString(),
+        countedAmountMinor: handover.countedMinor?.toString() ?? null,
+        submittedAt: handover.submittedAt.toISOString(),
+      })),
+      hubs: cash.hubs,
+    };
   }
 
   @Post("drivers/:driverId/cash-adjustments")

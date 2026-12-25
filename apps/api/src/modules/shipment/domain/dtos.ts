@@ -89,9 +89,14 @@ export const createShipmentSchema = z.strictObject({
   externalReference: z.string().trim().min(1).max(200).optional(),
   serviceLevel: serviceLevel.optional(),
 
-  senderName: nonEmpty("senderName"),
-  senderPhone: e164,
-  origin: addressInput,
+  /**
+   * The sender, and where a return goes back to. Left out, all three come from
+   * the merchant's own record: name, contact phone, default pickup address.
+   * Required only when the parcel belongs to no merchant.
+   */
+  senderName: nonEmpty("senderName").optional(),
+  senderPhone: e164.optional(),
+  origin: addressInput.optional(),
 
   recipientName: nonEmpty("recipientName"),
   recipientPhone: e164,

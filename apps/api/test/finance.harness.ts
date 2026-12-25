@@ -91,7 +91,7 @@ export function financeServices(database: TestDatabase) {
     remittances,
     settlements: new SettlementService(db, ledger, currency, outbox, audit, tenants),
     reconciliation: new ReconciliationService(db, tenants),
-    driverCash: new DriverCashService(db, ledger, audit, tenants),
+    driverCash: new DriverCashService(db, ledger, collections, audit, tenants),
     asTenant,
     collect,
     handOverAll,

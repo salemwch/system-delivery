@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { sql } from "drizzle-orm";
+import { and, desc, eq, sql } from "drizzle-orm";
 
 import { DatabaseService, TenantContext } from "../../../shared/database/index.js";
 import type { TenantTransaction } from "../../../shared/database/index.js";
@@ -9,8 +9,10 @@ import { AuditService, TenantService } from "../../platform/index.js";
 import { driverCash, tenantAccount } from "../domain/accounts.js";
 import { FALLBACK_SETTINGS } from "../domain/billing-defaults.js";
 import { adjustDriverCashSchema, currencyQuerySchema } from "../domain/dtos.js";
-import { assertNotOwnCash, driverOrThrow } from "./drivers.js";
+import { CodCollectionService } from "./cod-collection.service.js";
+import { assertNotOwnCash, driverOfLogin, driverOrThrow } from "./drivers.js";
 import type { DriverIdentity } from "./drivers.js";
+import { codRemittances } from "../domain/schema.js";
 import { LedgerService } from "./ledger.service.js";
 
 /** One parcel whose cash the driver still holds. */
@@ -38,7 +40,28 @@ export interface DriverCash {
   readonly remittanceOverdue: boolean;
 }
 
+/** A handover as the driver who made it sees it. */
+interface OwnHandover {
+  readonly id: string;
+  readonly code: string;
+  readonly status: string;
+  readonly expectedMinor: bigint;
+  readonly declaredMinor: bigint;
+  readonly countedMinor: bigint | null;
+  readonly submittedAt: Date;
+}
+
+export interface OwnCash extends DriverCash {
+  /** What a hub would expect now: held and not declared yet. Never negative. */
+  readonly toHandOverMinor: bigint;
+  /** The latest ones, newest first. */
+  readonly handovers: readonly OwnHandover[];
+  /** Open hubs, the driver's own first. */
+  readonly hubs: readonly { readonly id: string; readonly name: string }[];
+}
+
 const MAX_LISTED = 200;
+const RECENT_HANDOVERS = 10;
 
 /** One driver's cash: what they hold, and closing a difference no handover will. */
 @Injectable()
@@ -46,6 +69,7 @@ export class DriverCashService {
   constructor(
     private readonly database: DatabaseService,
     private readonly ledger: LedgerService,
+    private readonly collections: CodCollectionService,
     private readonly audit: AuditService,
     private readonly tenants: TenantService,
   ) {}
@@ -56,6 +80,51 @@ export class DriverCashService {
     return this.database.withTenant(async (tx) =>
       this.read(tx, await driverOrThrow(tx, driverId), currency),
     );
+  }
+
+  /**
+   * The caller's own cash, for the wallet on their phone.
+   *
+   * ⚠️ Records collections the ledger consumer has not reached before reading,
+   * exactly as a handover does. Without it the phone would show less than the hub
+   * is about to expect, and an honest driver would declare a shortage.
+   */
+  async forLogin(userId: string): Promise<OwnCash> {
+    const currency = (await this.tenants.profile()).defaultCurrency;
+    return this.database.withTenant(async (tx) => {
+      const driver = await driverOrThrow(tx, await driverOfLogin(tx, userId));
+      await this.collections.catchUp(tx, TenantContext.requireTenantId(), driver.id, currency);
+      const cash = await this.read(tx, driver, currency);
+      const outstanding = cash.balanceMinor - cash.pendingMinor;
+
+      const handovers = await tx
+        .select()
+        .from(codRemittances)
+        .where(and(eq(codRemittances.driverId, driver.id), eq(codRemittances.currency, currency)))
+        .orderBy(desc(codRemittances.id))
+        .limit(RECENT_HANDOVERS);
+      const hubs = await tx.execute<{ id: string; name: string }>(sql`
+        select h.id, h.name from hubs h
+         where h.status = 'ACTIVE'
+         order by h.id = (select d.home_hub_id from drivers d where d.id = ${driver.id}) desc nulls last,
+                  h.name, h.id
+         limit ${MAX_LISTED}`);
+
+      return {
+        ...cash,
+        toHandOverMinor: outstanding > 0n ? outstanding : 0n,
+        handovers: handovers.map((row) => ({
+          id: row.id,
+          code: row.code,
+          status: row.status,
+          expectedMinor: row.expectedAmountMinor,
+          declaredMinor: row.declaredAmountMinor,
+          countedMinor: row.countedAmountMinor,
+          submittedAt: row.submittedAt ?? row.createdAt,
+        })),
+        hubs: hubs.map(({ id, name }) => ({ id, name })),
+      };
+    });
   }
 
   /**

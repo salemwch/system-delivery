@@ -13,6 +13,8 @@ const config: NextConfig = {
   reactStrictMode: true,
   // The version is a free disclosure to anyone fingerprinting the deployment.
   poweredByHeader: false,
+  // The repository has its own CLAUDE.md; `next dev` would write a second one here.
+  agentRules: false,
 
   /**
    * ⚠️ Content-Security-Policy is NOT here — `src/proxy.ts` builds it per

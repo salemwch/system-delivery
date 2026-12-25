@@ -385,6 +385,7 @@ PROVISIONING → ACTIVE ⇄ SUSPENDED → CLOSED
 10. `trackingNumber` is generated (not sequential), unique per tenant, and immutable.
 11. Terminal states (`DELIVERED`, `RETURNED`, `CANCELLED`) accept no further lifecycle events — only annotations such as a dispute note.
 12. A shipment must have **at least one `ShipmentLeg`** at creation, even for a single-hop same-city delivery.
+13. **The sender comes from the merchant's record when it is not given.** The origin is where a refused parcel returns to, so a missing one is refused, never guessed.
 
 **Lifecycle.** See the state machine in §5.1.
 

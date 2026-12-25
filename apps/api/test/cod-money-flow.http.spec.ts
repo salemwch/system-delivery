@@ -536,6 +536,50 @@ describe("COD money flow over HTTP", () => {
     });
   });
 
+  it("shows a driver their own cash, before and after the hub counts it", async () => {
+    interface Wallet {
+      readonly driverId: string;
+      readonly toHandOver: { readonly amountMinor: string; readonly currencyExponent: number };
+      readonly pendingMinor: string;
+      readonly carriedMinor: string;
+      readonly unremittedCount: number;
+      readonly handovers: { status: string; countedAmountMinor: string | null }[];
+      readonly hubs: { id: string }[];
+    }
+    const wallet = (): Promise<Wallet> => ok<Wallet>(driverCaller, "GET", "/v1/finance/me/cash");
+
+    await deliver(12_500);
+    await deliver(7_500);
+    // No events delivered: the phone must not show less than the hub will expect.
+    expect(await wallet()).toMatchObject({
+      driverId: driver.driverId,
+      toHandOver: { amountMinor: "20000", currencyExponent: 3 },
+      unremittedCount: 2,
+      hubs: [{ id: hubId }],
+    });
+
+    const { id } = await handOver("19000");
+    expect(await wallet()).toMatchObject({
+      toHandOver: { amountMinor: "0" },
+      pendingMinor: "20000",
+      unremittedCount: 0,
+      handovers: [{ status: "SUBMITTED", countedAmountMinor: null }],
+    });
+
+    await count(id, "19000", { varianceReason: "one note missing" });
+    expect(await wallet()).toMatchObject({
+      toHandOver: { amountMinor: "1000" },
+      pendingMinor: "0",
+      carriedMinor: "1000",
+      handovers: [{ status: "CONFIRMED", countedAmountMinor: "19000" }],
+    });
+
+    // Nobody else has one: not a hub's clerk, not a login that is no driver.
+    const counter: TestCaller = { tenantId, roles: ["HUB_OPERATOR"], userId: randomUUID() };
+    expect((await app.call(counter, "GET", "/v1/finance/me/cash")).status).toBe(403);
+    expect((await app.call(owner, "GET", "/v1/finance/me/cash")).status).toBe(403);
+  });
+
   it("shows a merchant their own numbers, not the whole courier's", async () => {
     const other = await seedMerchantRow(app.database.migrator, tenantId, "Another shop");
     await deliver(10_000);

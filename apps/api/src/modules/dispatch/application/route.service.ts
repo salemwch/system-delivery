@@ -1,7 +1,7 @@
 import { Inject, Injectable } from "@nestjs/common";
 import { and, asc, desc, eq, inArray, lt, ne, sql } from "drizzle-orm";
 
-import { AddressService } from "../../directory/index.js";
+import { AddressService, streetLine } from "../../directory/index.js";
 import { DriverService, VehicleService } from "../../fleet/index.js";
 import type { Capacity } from "../../fleet/index.js";
 import { HubService } from "../../network/index.js";
@@ -862,7 +862,7 @@ export class RouteService {
     for (const addressId of addressIds) {
       const a = await this.addresses.getById(addressId);
       addressById.set(addressId, {
-        line1: a.normalisedLine1,
+        line1: streetLine(a),
         city: a.city,
         accessNotes: a.accessNotes,
       });

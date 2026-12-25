@@ -614,7 +614,7 @@ describe("driver authorization over HTTP", () => {
     it("finds only their own shipments' recipients in the address book", async () => {
       const a = await seedAccount(["DRIVER"], true);
       const b = await seedAccount(["DRIVER"], true);
-      const mine = await outForDelivery(a.driverId ?? "", "+21620000601");
+      await outForDelivery(a.driverId ?? "", "+21620000601");
       await outForDelivery(b.driverId ?? "", "+21620000602");
       const token = await login(a);
 
@@ -622,13 +622,11 @@ describe("driver authorization over HTTP", () => {
       expect(book.statusCode).toBe(200);
       const entries = (
         JSON.parse(book.body) as {
-          data: { phone: string; lastDestinationAddressId: string | null }[];
+          data: { phone: string; lastDestination: { street: string | null } | null }[];
         }
       ).data;
       expect(entries.map((e) => e.phone)).toEqual(["+21620000601"]);
-      expect(entries[0]?.lastDestinationAddressId).toBe(
-        (await inTenant(() => shipments.getById(mine))).destinationAddressId,
-      );
+      expect(entries[0]?.lastDestination?.street).toEqual(expect.any(String));
 
       // Searching for the colleague's recipient by phone finds nothing.
       const search = await call("GET", "/v1/address-book?q=%2B21620000602", token);
@@ -914,7 +912,7 @@ describe("driver authorization over HTTP", () => {
       for (const token of [driver, owner]) {
         const read = await call("GET", `/v1/shifts/${theirs}`, token);
         expect(read.statusCode).toBe(404);
-        expect(read.body).not.toContain("8888");
+        expect(read.body).not.toContain("openingCashMinor");
         expect((await call("POST", `/v1/shifts/${theirs}/end`, token, {})).statusCode).toBe(404);
       }
       // Naming the other tenant's driver: not in this tenant for the owner

@@ -16,7 +16,7 @@ import { z } from "zod";
 import { asTenantId } from "../../../shared/database/index.js";
 import { CurrencyService } from "../../../shared/money/index.js";
 import { NotFoundError } from "../../../shared/errors/index.js";
-import { zodBody } from "../../../shared/http/index.js";
+import { parseWithZod, zodBody } from "../../../shared/http/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
 import { AddressService } from "../../directory/index.js";
@@ -201,6 +201,17 @@ const documentQuerySchema = z.object({
   locale: z.string().trim().min(2).max(5).optional(),
 });
 
+/** One print run. Beyond this the page is too heavy for a depot PC to print. */
+const MAX_LABELS = 100;
+
+const labelsQuerySchema = z.strictObject({
+  ids: z
+    .string()
+    .transform((value) => value.split(","))
+    .pipe(z.array(z.uuid()).min(1).max(MAX_LABELS)),
+  locale: documentQuerySchema.shape.locale,
+});
+
 const statsQuerySchema = z.object({
   currency: z
     .string()
@@ -258,6 +269,20 @@ export class ShipmentController {
       distinct.map(async (code) => [code, await this.currencies.exponentOf(code)] as const),
     );
     return new Map(pairs);
+  }
+
+  /**
+   * Printable labels, one page per box, for one parcel or a whole import.
+   *
+   * Declared BEFORE `:id`, or Nest matches "labels" as a shipment id.
+   */
+  @Get("labels")
+  @RequirePermissions("shipment:label")
+  @Header("content-type", "text/html; charset=utf-8")
+  @Header("cache-control", "no-store")
+  async printLabels(@Query() query: unknown): Promise<string> {
+    const { ids, locale } = parseWithZod(labelsQuerySchema, query);
+    return this.documents.renderLabels(ids, locale);
   }
 
   /**
@@ -505,9 +530,16 @@ export class ShipmentController {
     return this.traceability.getAuditLog(id);
   }
 
+  /**
+   * Staff record a collection on a driver's behalf.
+   *
+   * `pickup:assign`, the permission that may name ANY collector. A merchant holds
+   * `shipment:update` for their own parcels, and with it could have put a parcel
+   * in the custody of a driver who never saw it.
+   */
   @Post(":id/pickup")
   @HttpCode(HttpStatus.OK)
-  @RequirePermissions("shipment:update")
+  @RequirePermissions("pickup:assign")
   async recordPickup(
     @Param("id") id: string,
     @Body(zodBody(recordPickupSchema)) body: z.infer<typeof recordPickupSchema>,

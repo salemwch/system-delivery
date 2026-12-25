@@ -33,7 +33,7 @@ import type { SubmitRemittanceDto } from "../domain/dtos.js";
 import { codRemittances } from "../domain/schema.js";
 import type { CodRemittance } from "../domain/schema.js";
 import { CodCollectionService } from "./cod-collection.service.js";
-import { assertNotOwnCash, driverOrThrow } from "./drivers.js";
+import { assertNotOwnCash, driverOfLogin, driverOrThrow } from "./drivers.js";
 import { LedgerService } from "./ledger.service.js";
 
 /** Who is performing a remittance command — recorded for audit and events. */
@@ -745,14 +745,7 @@ async function assertRemitsOwnCash(
   if (!ctx.actorIsDriver) {
     return;
   }
-  const rows = await tx.execute<{ id: string }>(
-    sql`select id from drivers where user_id = ${ctx.actorUserId}`,
-  );
-  const own = rows[0]?.id;
-  if (own === undefined) {
-    throw new ForbiddenError("This login is not linked to a driver.");
-  }
-  if (own !== driverId) {
+  if ((await driverOfLogin(tx, ctx.actorUserId)) !== driverId) {
     // Says nothing about the other driver: not whether they exist, nor their cash.
     throw new ForbiddenError("A driver may only remit their own cash.");
   }

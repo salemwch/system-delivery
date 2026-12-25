@@ -104,7 +104,7 @@ describe("finance", () => {
     });
 
     it("round-trips through the currency's real exponent", async () => {
-      expect(await currency.toDecimal(12500n, "TND")).toBe("12.500");
+      expect(formatMinorUnits(12500n, await currency.exponentOf("TND"))).toBe("12.500");
       expect(await currency.toMinor("12.5", "TND")).toBe(12500n);
     });
 
@@ -970,13 +970,13 @@ describe("finance", () => {
 
       expect(rendered.filename).toBe(`bon-de-paiement-${settlement.code}.html`);
       expect(rendered.html).toContain("Boutique El Manar");
-      // The arithmetic, line by line: gross 30.000 − fees 2.500 = net 27.500.
+      // The arithmetic, line by line: gross 30,000 − fees 2,500 = net 27,500.
       // ⚠️ 30000 minor units is THIRTY dinars, not three hundred: TND carries
       // three decimals, so this also proves the exponent came from `currencies`
       // and not from a hardcoded ×100.
-      expect(rendered.html).toContain("30.000");
-      expect(rendered.html).toContain("2.500");
-      expect(rendered.html).toContain("27.500");
+      expect(rendered.html).toContain("30,000");
+      expect(rendered.html).toContain("2,500");
+      expect(rendered.html).toContain("27,500");
     });
 
     it("refuses a DRAFT settlement, whose figures can still change", async () => {

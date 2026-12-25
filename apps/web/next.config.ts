@@ -11,6 +11,8 @@ import type { NextConfig } from "next";
 const config: NextConfig = {
   reactStrictMode: true,
   poweredByHeader: false,
+  // The repository has its own CLAUDE.md; `next dev` would write a second one here.
+  agentRules: false,
 
   /**
    * ⚠️ Content-Security-Policy is NOT here — it is built per request in

@@ -1,11 +1,11 @@
 import { Injectable } from "@nestjs/common";
 
-import { AddressService } from "../../directory/index.js";
+import { AddressService, addressLines } from "../../directory/index.js";
 import { DriverService, VehicleService } from "../../fleet/index.js";
 import { TenantService } from "../../platform/index.js";
 import { ShipmentService } from "../../shipment/index.js";
-import { CurrencyService, formatMinorUnits } from "../../../shared/money/index.js";
-import { toDocumentLocale } from "../../../shared/documents/index.js";
+import { CurrencyService } from "../../../shared/money/index.js";
+import { formatDocumentAmount, toDocumentLocale } from "../../../shared/documents/index.js";
 import { BusinessRuleError } from "../../../shared/errors/index.js";
 import { renderDistributionNote } from "../domain/distribution-note.js";
 import type { DistributionStop } from "../domain/distribution-note.js";
@@ -90,8 +90,12 @@ export class DistributionNoteService {
         trackingNumber: leg.trackingNumber,
         recipientName: leg.recipientName,
         recipientPhone: leg.recipientPhone,
-        addressLine: address === undefined || address === null ? "—" : addressLineOf(address),
-        codAmount: leg.codAmountMinor > 0n ? formatMinorUnits(leg.codAmountMinor, exponent) : null,
+        addressLine:
+          address === undefined || address === null ? "—" : addressLines(address).join(", "),
+        codAmount:
+          leg.codAmountMinor > 0n
+            ? formatDocumentAmount(leg.codAmountMinor, exponent, resolvedLocale)
+            : null,
       };
     });
 
@@ -109,7 +113,8 @@ export class DistributionNoteService {
       issuedAt: new Date(),
       timezone: profile.timezone,
       stops: manifest,
-      codTotal: codTotalMinor > 0n ? formatMinorUnits(codTotalMinor, exponent) : null,
+      codTotal:
+        codTotalMinor > 0n ? formatDocumentAmount(codTotalMinor, exponent, resolvedLocale) : null,
       currency,
     });
 
@@ -134,18 +139,4 @@ export class DistributionNoteService {
     const [currency] = currencies;
     return currency === undefined ? 0 : this.currency.exponentOf(currency);
   }
-}
-
-/** The address as one printable line. */
-function addressLineOf(address: {
-  readonly normalisedLine1: string | null;
-  readonly city: string | null;
-  readonly rawInput: string;
-}): string {
-  const parts = [address.normalisedLine1, address.city].filter(
-    (part): part is string => part !== null && part.trim().length > 0,
-  );
-  // The raw input is what a human typed; it is a better address on paper than a
-  // half-normalised one with a missing street.
-  return parts.length > 0 ? parts.join(", ") : address.rawInput;
 }

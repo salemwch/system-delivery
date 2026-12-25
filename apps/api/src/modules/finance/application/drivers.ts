@@ -40,6 +40,21 @@ export async function driverOrThrow(
 }
 
 /**
+ * The driver behind this login (I26). Never a driver named by the request: that
+ * is how one driver would read, or hand over, a colleague's cash.
+ */
+export async function driverOfLogin(tx: TenantTransaction, userId: string): Promise<string> {
+  const rows = await tx.execute<{ id: string }>(
+    sql`select id from drivers where user_id = ${userId}`,
+  );
+  const id = rows[0]?.id;
+  if (id === undefined) {
+    throw new ForbiddenError("This login is not linked to a driver.");
+  }
+  return id;
+}
+
+/**
  * Nobody counts, resolves or writes off the cash they are carrying themselves
  * (docs/05 §7: "not the submitting driver"). Checked on the login behind the
  * driver, so an owner who also drives is stopped too.

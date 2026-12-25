@@ -1,5 +1,7 @@
 import { Controller, Get, Query } from "@nestjs/common";
 
+import { AddressService, streetLine } from "../../directory/index.js";
+import type { AddressView } from "../../directory/index.js";
 import { RequirePermissions } from "../../identity/index.js";
 import { AddressBookService } from "../application/address-book.service.js";
 import type { AddressBookEntry } from "../application/address-book.service.js";
@@ -19,7 +21,8 @@ interface AddressBookEntryResponse {
   readonly phone: string;
   readonly fullName: string;
   readonly recipientId: string | null;
-  readonly lastDestinationAddressId: string | null;
+  /** Where their last parcel went, ready to put back in a form. */
+  readonly lastDestination: { readonly street: string; readonly city: string | null } | null;
   readonly totalShipments: number;
   readonly delivered: number;
   readonly returned: number;
@@ -33,25 +36,39 @@ interface PageResponse<T> {
 
 @Controller("v1/address-book")
 export class AddressBookController {
-  constructor(private readonly addressBook: AddressBookService) {}
+  constructor(
+    private readonly addressBook: AddressBookService,
+    private readonly addresses: AddressService,
+  ) {}
 
   @Get()
   @RequirePermissions("shipment:read")
   async list(@Query() query: unknown): Promise<PageResponse<AddressBookEntryResponse>> {
     const page = await this.addressBook.list(query);
+    const destinations = await this.addresses.getManyByIds(
+      page.items.flatMap((entry) => entry.lastDestinationAddressId ?? []),
+    );
     return {
-      data: page.items.map(toResponse),
+      data: page.items.map((entry) =>
+        toResponse(entry, destinations.get(entry.lastDestinationAddressId ?? "")),
+      ),
       page: { nextCursor: page.nextCursor, hasMore: page.nextCursor !== null },
     };
   }
 }
 
-function toResponse(entry: AddressBookEntry): AddressBookEntryResponse {
+function toResponse(
+  entry: AddressBookEntry,
+  destination: AddressView | undefined,
+): AddressBookEntryResponse {
   return {
     phone: entry.phone,
     fullName: entry.fullName,
     recipientId: entry.recipientId,
-    lastDestinationAddressId: entry.lastDestinationAddressId,
+    lastDestination:
+      destination === undefined
+        ? null
+        : { street: streetLine(destination), city: destination.city },
     totalShipments: entry.totalShipments,
     delivered: entry.delivered,
     returned: entry.returned,

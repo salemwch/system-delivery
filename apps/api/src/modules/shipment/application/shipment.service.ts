@@ -2,6 +2,7 @@ import { Injectable } from "@nestjs/common";
 import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
 
 import { AddressService, MerchantService, RecipientService } from "../../directory/index.js";
+import type { Merchant } from "../../directory/index.js";
 import { AuditService, OperatingConfigService, OutboxService } from "../../platform/index.js";
 import {
   DatabaseService,
@@ -206,17 +207,15 @@ export class ShipmentService {
     const scopedMerchantId = TenantContext.current()?.merchantId;
     const merchantId = scopedMerchantId ?? dto.merchantId;
 
-    if (merchantId !== undefined) {
-      const merchant = await this.merchants.getById(merchantId);
-      if (merchant.status !== "ACTIVE") {
-        throw new BusinessRuleError(
-          "MERCHANT_SUSPENDED",
-          "This merchant is suspended; new shipments cannot be created for it.",
-        );
-      }
+    const merchant = merchantId === undefined ? null : await this.merchants.getById(merchantId);
+    if (merchant !== null && merchant.status !== "ACTIVE") {
+      throw new BusinessRuleError(
+        "MERCHANT_SUSPENDED",
+        "This merchant is suspended; new shipments cannot be created for it.",
+      );
     }
 
-    const origin = await this.addresses.resolve(dto.origin);
+    const sender = await this.resolveSender(dto, merchant);
     const destination = await this.addresses.resolve(dto.destination);
     const recipientId = await this.resolveRecipient(dto);
 
@@ -246,10 +245,10 @@ export class ShipmentService {
                 tenantId,
                 trackingNumber,
                 recipientId,
-                originAddressId: origin.addressId,
+                originAddressId: sender.addressId,
                 destinationAddressId: destination.addressId,
-                senderName: dto.senderName,
-                senderPhone: dto.senderPhone,
+                senderName: sender.name,
+                senderPhone: sender.phone,
                 recipientName: dto.recipientName,
                 recipientPhone: dto.recipientPhone,
                 currency: dto.currency,
@@ -289,7 +288,7 @@ export class ShipmentService {
             status: "PLANNED",
             fromType: "ADDRESS",
             toType: "ADDRESS",
-            fromAddressId: origin.addressId,
+            fromAddressId: sender.addressId,
             toAddressId: destination.addressId,
           });
 
@@ -300,7 +299,7 @@ export class ShipmentService {
             occurredAt,
             outboxPayload: buildCreatedPayload(dto, shipment, {
               trackingNumber,
-              originAddressId: origin.addressId,
+              originAddressId: sender.addressId,
               destinationAddressId: destination.addressId,
               codAmount,
             }),
@@ -341,6 +340,38 @@ export class ShipmentService {
       "SHIPMENT_TRACKING_ALLOCATION_FAILED",
       "Could not allocate a unique tracking number; please retry.",
     );
+  }
+
+  /**
+   * Who sends the parcel, and where a refused one returns to.
+   *
+   * The merchant's record fills whatever the caller left out. A guess is worse
+   * than a refusal here: a parcel filed with a wrong origin is driven to the
+   * wrong door when it comes back.
+   */
+  private async resolveSender(
+    dto: CreateShipmentInput,
+    merchant: Merchant | null,
+  ): Promise<{ readonly name: string; readonly phone: string; readonly addressId: string }> {
+    const name = dto.senderName ?? merchant?.name;
+    const phone = dto.senderPhone ?? merchant?.contactPhone ?? undefined;
+    if (name === undefined || phone === undefined) {
+      throw new BusinessRuleError(
+        "SENDER_CONTACT_REQUIRED",
+        "Give the sender's name and phone, or record them on the merchant first.",
+      );
+    }
+    if (dto.origin !== undefined) {
+      return { name, phone, addressId: (await this.addresses.resolve(dto.origin)).addressId };
+    }
+    const onFile = merchant?.defaultPickupAddressId ?? null;
+    if (onFile === null) {
+      throw new BusinessRuleError(
+        "SENDER_ADDRESS_REQUIRED",
+        "Give the address the parcel is collected from, or record one on the merchant first.",
+      );
+    }
+    return { name, phone, addressId: onFile };
   }
 
   private async resolveRecipient(dto: CreateShipmentInput): Promise<string> {
@@ -1756,11 +1787,12 @@ function buildCreatedPayload(
   return {
     shipmentId: shipment.id,
     trackingNumber: extra.trackingNumber,
-    merchantId: dto.merchantId ?? null,
+    // From the row, not the request: a merchant's own parcel names no merchant.
+    merchantId: shipment.merchantId,
     externalReference: dto.externalReference ?? null,
     serviceLevel: shipment.serviceLevel,
-    senderName: dto.senderName,
-    senderPhone: dto.senderPhone,
+    senderName: shipment.senderName,
+    senderPhone: shipment.senderPhone,
     originAddressId: extra.originAddressId,
     recipientName: dto.recipientName,
     recipientPhone: dto.recipientPhone,

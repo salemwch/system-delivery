@@ -70,6 +70,7 @@ Clients branch on `code`, **never** on `detail` text (which is localised).
 | `NOTHING_TO_SETTLE` | 422 | No unsettled COD has reached a hub in the period |
 | `SETTLEMENT_STALE` | 409 | A parcel changed after the draft: cancel and draft again |
 | `COD_ALREADY_REVERSED` / `COD_HANDOVER_IN_PROGRESS` | 409 | Refund refused: already done, or its cash is being counted |
+| `SENDER_CONTACT_REQUIRED` / `SENDER_ADDRESS_REQUIRED` | 422 | A parcel with no sender given and none on the merchant's record |
 | `CAPACITY_EXCEEDED` | 422 | Vehicle capacity violated |
 | `GEOCODE_CONFIDENCE_TOO_LOW` | 422 | Address unusable for auto-dispatch |
 | `RATE_LIMITED` | 429 | With `Retry-After` |
@@ -233,6 +234,7 @@ Refresh token is set as an `HttpOnly; Secure; SameSite=Strict` cookie — never 
 - `destinationAddress` accepts **either** `addressId` **or** an inline address to resolve.
 - **`requiresReview: true`** is returned when `geocodeConfidence` is below the tenant threshold. The shipment is created but **blocked from auto-dispatch** — this is the MENA address-quality control surfacing in the API, not hidden in a background job.
 - `codAmountMinor` is rejected if `COD_ENABLED` is off for the tenant.
+- **`senderName`, `senderPhone` and `origin` are optional for a merchant's parcel** (as built the fields are flat). Whatever is left out comes from the merchant's own record: contact, phone and default pickup address. That address is also where a refused parcel returns to, so it is never guessed: with nothing on file the answer is `422 SENDER_CONTACT_REQUIRED` or `422 SENDER_ADDRESS_REQUIRED`.
 
 **Emits.** `shipment.created`
 
@@ -466,7 +468,7 @@ this page. Nothing is fetched at render time — CSS and the QR SVG are inline, 
 warehouse PC on a bad connection prints the same document as anyone else.
 
 The COD amount is formatted through the currency's real ISO 4217 exponent.
-**TND has three decimal places**, so this prints `45.500`, never `45.50`.
+**TND has three decimal places**, so this prints `45,500` in French and Arabic and `45.500` in English, never `45,50`.
 
 **Permission.** `shipment:label` — the same authority as printing the parcel
 label, and RLS plus the merchant scope apply, so a merchant cannot fetch a rival's
@@ -476,6 +478,20 @@ document.
 a return note on a parcel that is not `RETURN_PENDING` or `RETURNED` — that
 document would otherwise be signed as proof a merchant took back a parcel still
 out for delivery.
+
+---
+
+### `GET /v1/shipments/labels?ids=a,b&locale=fr`
+
+One 100 × 150 mm page per box, up to 100 parcels: tracking number, QR code, recipient, street and the cash to collect. A parcel of three boxes prints "1/3", "2/3", "3/3".
+
+**Permission.** `shipment:label`. **Errors.** `404` for the whole batch if any id is not visible to the caller: a missing label is a parcel that leaves without one.
+
+---
+
+### `POST /v1/shipments/{id}/pickup`
+
+**Permission.** `pickup:assign`. Puts the parcel in a named driver's custody without a scan, so it is for whoever directs drivers. A merchant hands parcels over through a pickup request, where the driver scans them.
 
 ---
 
@@ -781,6 +797,25 @@ Every amount is a decimal **string** of minor units, because a JSON number loses
 }
 ```
 `pendingMinor` is declared and waiting to be counted. `carriedMinor` is what no parcel explains: an old shortage (positive) or surplus (negative). At most 200 collections are listed, oldest first; `unremittedCount` is always the full number. Overdue means older than the tenant's `remittanceSlaHours` (billing settings, 24 by default).
+
+### `GET /v1/finance/me/cash` — the driver's own wallet
+
+**Auth.** `cod:collect`. The driver is the login (I26); the request names nobody. `403` for a login that is no driver.
+
+The shape above, plus:
+
+```json
+{
+  "toHandOver": { "amountMinor": "486500", "currency": "TND", "currencyExponent": 3 },
+  "handovers": [
+    { "id": "018f7c31-...", "code": "RM-20260723-004", "status": "CONFIRMED",
+      "expectedAmountMinor": "120000", "declaredAmountMinor": "120000",
+      "countedAmountMinor": "120000", "submittedAt": "2026-07-23T17:40:00Z" }
+  ],
+  "hubs": [ { "id": "018f7b00-...", "name": "Tunis Centre" } ]
+}
+```
+`toHandOver` is what a hub would expect now: held and not declared yet, never negative. Collections the ledger consumer has not reached are recorded first, exactly as a handover does, so the phone never shows less than the hub is about to expect. `hubs` lists the open ones, the driver's own first.
 
 ### `POST /v1/finance/drivers/{id}/cash-adjustments`
 
