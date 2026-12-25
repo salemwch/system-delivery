@@ -258,11 +258,12 @@ describe("driver authorization over HTTP", () => {
     const outbox = new OutboxService();
     addresses = new AddressService(db, new ManualGeocodingProvider());
     const recipients = new RecipientService(db);
+    const merchants = new MerchantService(db, outbox, new AuditService(db), addresses);
     shipments = new ShipmentService(
       db,
       new ShipmentEventService(outbox),
       outbox,
-      new MerchantService(db, outbox, new AuditService(db), addresses),
+      merchants,
       recipients,
       addresses,
       new OperatingConfigService(db),
@@ -313,6 +314,7 @@ describe("driver authorization over HTTP", () => {
         CurrencyService,
         { provide: ShipmentService, useValue: shipments },
         { provide: RecipientService, useValue: recipients },
+        { provide: MerchantService, useValue: merchants },
         { provide: AddressService, useValue: addresses },
         AddressCorrectionService,
         { provide: ShiftService, useValue: shiftsSvc },

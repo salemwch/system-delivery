@@ -1,5 +1,5 @@
 import { Injectable } from "@nestjs/common";
-import { and, asc, desc, eq, inArray, lt, sql } from "drizzle-orm";
+import { and, asc, desc, eq, ilike, inArray, like, lt, or, sql } from "drizzle-orm";
 
 import { AddressService, MerchantService, RecipientService } from "../../directory/index.js";
 import type { Merchant } from "../../directory/index.js";
@@ -7,6 +7,7 @@ import { AuditService, OperatingConfigService, OutboxService } from "../../platf
 import {
   DatabaseService,
   TenantContext,
+  containsPattern,
   generateUuidV7,
   isUniqueViolation,
 } from "../../../shared/database/index.js";
@@ -87,6 +88,10 @@ export interface ShipmentEventView {
   readonly routeId: string | null;
   readonly legId: string | null;
   readonly reasonCode: string | null;
+  /** The tenant's own wording for `reasonCode`, by locale. Null for a reason typed by hand. */
+  readonly reasonLabels: Readonly<Record<string, string>> | null;
+  readonly hubName: string | null;
+  readonly driverName: string | null;
   readonly idempotencyKey: string;
 }
 
@@ -147,6 +152,19 @@ const DEFAULT_PAGE_SIZE = 50;
 /** A leg that can still be planned, driven or cancelled (§3.7 lifecycle). */
 const OPEN_LEGS = ["PLANNED", "ASSIGNED", "IN_PROGRESS"];
 const TRACKING_ALLOCATION_RETRIES = 5;
+
+/** What someone at a counter types: a tracking number, a name, a phone, a reference. */
+function mentions(text: string) {
+  const pattern = containsPattern(text);
+  const digits = text.replace(/\D/gu, "");
+  return or(
+    ilike(shipments.trackingNumber, pattern),
+    ilike(shipments.recipientName, pattern),
+    ilike(shipments.externalReference, pattern),
+    // Phones are stored without the spaces people read them out with.
+    ...(digits.length < 4 ? [] : [like(shipments.recipientPhone, containsPattern(digits))]),
+  );
+}
 
 /** A geography point literal for INSERT — lng first, per PostGIS. */
 function pointOf(coordinates: { lat: number; lng: number }) {
@@ -1312,7 +1330,8 @@ export class ShipmentService {
     const limit = dto.limit ?? DEFAULT_PAGE_SIZE;
     return this.database.withTenant(async (tx) => {
       const conditions = [
-        ...(dto.status === undefined ? [] : [eq(shipments.status, dto.status)]),
+        ...(dto.statuses === undefined ? [] : [inArray(shipments.status, dto.statuses)]),
+        ...(dto.q === undefined ? [] : [mentions(dto.q)]),
         ...(dto.merchantId === undefined ? [] : [eq(shipments.merchantId, dto.merchantId)]),
         ...(dto.cursor === undefined ? [] : [lt(shipments.id, dto.cursor)]),
       ];
@@ -1353,9 +1372,15 @@ export class ShipmentService {
           routeId: shipmentEvents.routeId,
           legId: shipmentEvents.legId,
           reasonCode: shipmentEvents.reasonCode,
+          reasonLabels: sql<Record<string, string> | null>`fr.labels`,
+          hubName: sql<string | null>`h.name`,
+          driverName: sql<string | null>`d.full_name`,
           idempotencyKey: shipmentEvents.idempotencyKey,
         })
         .from(shipmentEvents)
+        .leftJoin(sql`hubs h`, sql`h.id = ${shipmentEvents.hubId}`)
+        .leftJoin(sql`drivers d`, sql`d.id = ${shipmentEvents.driverId}`)
+        .leftJoin(sql`failure_reasons fr`, sql`fr.code = ${shipmentEvents.reasonCode}`)
         .where(eq(shipmentEvents.shipmentId, id))
         .orderBy(asc(shipmentEvents.sequence));
     });

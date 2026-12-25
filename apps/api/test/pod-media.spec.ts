@@ -445,6 +445,15 @@ describe("POD media", () => {
       });
       expect(delivered.status).toBe("DELIVERED");
 
+      // The console shows both, and that neither picture has arrived yet.
+      expect(await asSystem(t, () => media.proofOf(shipmentId))).toMatchObject({
+        podType: "signature",
+        media: [
+          { id: signature.artifact.id, purpose: "POD_SIGNATURE", status: "PENDING_UPLOAD" },
+          { id: photo.artifact.id, purpose: "POD_PHOTO", status: "PENDING_UPLOAD" },
+        ],
+      });
+
       // Offline order: the delivery synced first; the photo uploads afterwards.
       expect(await upload(photo, jpegFixture())).toBe(200);
       expect((await asDriver(t, driver, () => media.complete(photo.artifact.id))).status).toBe(

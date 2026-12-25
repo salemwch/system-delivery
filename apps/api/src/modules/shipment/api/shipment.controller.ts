@@ -19,13 +19,15 @@ import { NotFoundError } from "../../../shared/errors/index.js";
 import { parseWithZod, zodBody } from "../../../shared/http/index.js";
 import { CurrentPrincipal, RequirePermissions } from "../../identity/index.js";
 import type { Principal } from "../../identity/index.js";
-import { AddressService } from "../../directory/index.js";
+import { AddressService, MerchantService } from "../../directory/index.js";
 import type { AddressView } from "../../directory/index.js";
 import { FeatureService } from "../../platform/index.js";
 import { BulkShipmentService } from "../application/bulk-shipment.service.js";
 import type { BulkCreateResult } from "../application/bulk-shipment.service.js";
 import { DocumentService } from "../application/document.service.js";
 import { LabelService } from "../application/label.service.js";
+import { PodMediaService } from "../application/pod-media.service.js";
+import type { ProofView } from "../application/pod-media.service.js";
 import { ParcelStateService } from "../application/parcel-state.service.js";
 import type { ParcelStateReport } from "../application/parcel-state.service.js";
 import { ShipmentStatsService } from "../application/shipment-stats.service.js";
@@ -57,17 +59,29 @@ import {
   recordPickupSchema,
 } from "../domain/dtos.js";
 
-const listQuerySchema = z.object({
-  limit: z.coerce.number().int().min(1).max(200).optional(),
-  cursor: z.string().min(1).optional(),
-  status: z.string().min(1).optional(),
-  merchantId: z.string().min(1).optional(),
-});
+const listQuerySchema = z
+  .strictObject({
+    limit: z.coerce.number().optional(),
+    cursor: z.string().optional(),
+    /** One status, or several separated by commas. */
+    status: z
+      .string()
+      .transform((value) => value.split(","))
+      .optional(),
+    merchantId: z.string().optional(),
+    q: z.string().optional(),
+  })
+  .transform(({ status, ...rest }) => ({
+    ...rest,
+    ...(status === undefined ? {} : { statuses: status }),
+  }));
 
 interface ShipmentResponse {
   readonly id: string;
   readonly trackingNumber: string;
   readonly merchantId: string | null;
+  /** Null on a command's response, and for a parcel no merchant on file sent. */
+  readonly merchantName: string | null;
   readonly externalReference: string | null;
   readonly recipientId: string | null;
   readonly status: string;
@@ -150,6 +164,14 @@ interface EventResponse {
   readonly routeId: string | null;
   readonly legId: string | null;
   readonly reasonCode: string | null;
+  readonly reasonLabels: Readonly<Record<string, string>> | null;
+  readonly hubName: string | null;
+  /** Null for a caller who may not read drivers: a merchant learns the step, not the person. */
+  readonly driverName: string | null;
+}
+
+interface ProofResponse extends Omit<ProofView, "capturedAt"> {
+  readonly capturedAt: string;
 }
 
 interface LookupResponse {
@@ -235,6 +257,8 @@ export class ShipmentController {
     private readonly documents: DocumentService,
     private readonly addresses: AddressService,
     private readonly currencies: CurrencyService,
+    private readonly merchants: MerchantService,
+    private readonly media: PodMediaService,
   ) {}
 
   /** One currency's minor-unit exponent. Cached per process by CurrencyService. */
@@ -269,6 +293,13 @@ export class ShipmentController {
       distinct.map(async (code) => [code, await this.currencies.exponentOf(code)] as const),
     );
     return new Map(pairs);
+  }
+
+  /** Who sent each parcel on a page, in one query. */
+  private async merchantNames(page: readonly Shipment[]): Promise<ReadonlyMap<string, string>> {
+    return this.merchants.namesByIds(
+      page.flatMap((shipment) => (shipment.merchantId === null ? [] : [shipment.merchantId])),
+    );
   }
 
   /**
@@ -459,16 +490,15 @@ export class ShipmentController {
   @Get()
   @RequirePermissions("shipment:read")
   async list(@Query() query: unknown): Promise<PageResponse<ShipmentResponse>> {
-    const parsed = listQuerySchema.parse(query);
-    const page = await this.shipments.list({
-      ...(parsed.limit === undefined ? {} : { limit: parsed.limit }),
-      ...(parsed.cursor === undefined ? {} : { cursor: parsed.cursor }),
-      ...(parsed.status === undefined ? {} : { status: parsed.status }),
-      ...(parsed.merchantId === undefined ? {} : { merchantId: parsed.merchantId }),
-    });
-    const exponents = await this.exponentsFor(page.items.map((item) => item.currency));
+    const page = await this.shipments.list(parseWithZod(listQuerySchema, query));
+    const [exponents, names] = await Promise.all([
+      this.exponentsFor(page.items.map((item) => item.currency)),
+      this.merchantNames(page.items),
+    ]);
     return {
-      data: page.items.map((item) => toResponse(item, exponents.get(item.currency) ?? 0)),
+      data: page.items.map((item) =>
+        toResponse(item, exponents.get(item.currency) ?? 0, nameIn(names, item)),
+      ),
       page: { nextCursor: page.nextCursor, hasMore: page.nextCursor !== null },
     };
   }
@@ -488,12 +518,14 @@ export class ShipmentController {
   @RequirePermissions("shipment:read")
   async getById(@Param("id") id: string): Promise<ShipmentDetailResponse> {
     const shipment = await this.shipments.getById(id);
-    const [origin, destination] = await Promise.all([
+    const [origin, destination, exponent, names] = await Promise.all([
       this.addresses.getById(shipment.originAddressId),
       this.addresses.getById(shipment.destinationAddressId),
+      this.exponentOf(shipment.currency),
+      this.merchantNames([shipment]),
     ]);
     return {
-      ...toResponse(shipment, await this.exponentOf(shipment.currency)),
+      ...toResponse(shipment, exponent, nameIn(names, shipment)),
       origin: toAddress(origin),
       destination: toAddress(destination),
     };
@@ -508,9 +540,23 @@ export class ShipmentController {
 
   @Get(":id/events")
   @RequirePermissions("shipment:read")
-  async getEvents(@Param("id") id: string): Promise<{ data: readonly EventResponse[] }> {
+  async getEvents(
+    @Param("id") id: string,
+    @CurrentPrincipal() principal: Principal,
+  ): Promise<{ data: readonly EventResponse[] }> {
     const events = await this.shipments.getEvents(id);
-    return { data: events.map(toEventResponse) };
+    const namesDrivers = principal.permissions.has("driver:read");
+    return { data: events.map((event) => toEventResponse(event, namesDrivers)) };
+  }
+
+  /** Who took the parcel and what they signed. `data` is null until it is delivered. */
+  @Get(":id/proof")
+  @RequirePermissions("shipment:read")
+  async getProof(@Param("id") id: string): Promise<{ data: ProofResponse | null }> {
+    const proof = await this.media.proofOf(id);
+    return {
+      data: proof === null ? null : { ...proof, capturedAt: proof.capturedAt.toISOString() },
+    };
   }
 
   @Get(":id/custody")
@@ -635,11 +681,20 @@ export class ShipmentController {
   }
 }
 
-function toResponse(s: Shipment, currencyExponent: number): ShipmentResponse {
+function nameIn(names: ReadonlyMap<string, string>, shipment: Shipment): string | null {
+  return shipment.merchantId === null ? null : (names.get(shipment.merchantId) ?? null);
+}
+
+function toResponse(
+  s: Shipment,
+  currencyExponent: number,
+  merchantName: string | null = null,
+): ShipmentResponse {
   return {
     id: s.id,
     trackingNumber: s.trackingNumber,
     merchantId: s.merchantId,
+    merchantName,
     externalReference: s.externalReference,
     recipientId: s.recipientId,
     status: s.status,
@@ -689,7 +744,7 @@ function toAddress(a: AddressView): AddressResponse {
   };
 }
 
-function toEventResponse(e: ShipmentEventView): EventResponse {
+function toEventResponse(e: ShipmentEventView, namesDrivers: boolean): EventResponse {
   return {
     id: e.id,
     sequence: e.sequence.toString(),
@@ -705,6 +760,9 @@ function toEventResponse(e: ShipmentEventView): EventResponse {
     routeId: e.routeId,
     legId: e.legId,
     reasonCode: e.reasonCode,
+    reasonLabels: e.reasonLabels,
+    hubName: e.hubName,
+    driverName: namesDrivers ? e.driverName : null,
   };
 }
 
