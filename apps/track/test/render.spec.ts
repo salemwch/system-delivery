@@ -106,9 +106,10 @@ describe("money", () => {
     expect(render({ codAmountMinor: 0 })).not.toContain("Préparez le montant exact");
   });
 
-  it("stops asking for money once the parcel is delivered or on its way back", () => {
+  it("stops asking for money and announcing an arrival once the parcel is delivered or on its way back", () => {
     for (const status of ["DELIVERED", "RETURN_PENDING", "RETURNED", "CANCELLED"]) {
       expect(render({ status }), status).not.toContain("12,500");
+      expect(render({ status }), status).not.toContain("Arrivée estimée");
     }
   });
 });
@@ -125,6 +126,10 @@ describe("localisation", () => {
     const html = render({}, "ar");
     expect(html).toContain("unicode-bidi:isolate");
     expect(html).toContain('class="tracking ltr"');
+  });
+
+  it("lets an Arabic date read in its own order", () => {
+    expect(render({}, "ar")).not.toMatch(/ltr">[^<]*جويلية/u);
   });
 
   it("marks the current language and links the other two", () => {

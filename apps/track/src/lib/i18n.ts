@@ -30,6 +30,8 @@ interface Messages {
   readonly title: string;
   readonly trackingNumber: string;
   readonly estimatedArrival: string;
+  /** Stands in front of a date: the parcel is promised by then. */
+  readonly before: string;
   readonly recipient: string;
   readonly toPay: string;
   readonly cash: string;
@@ -48,6 +50,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     title: "Suivi de colis",
     trackingNumber: "N° de suivi",
     estimatedArrival: "Arrivée estimée",
+    before: "Avant le",
     recipient: "Destinataire",
     toPay: "À payer",
     cash: "Espèces",
@@ -66,6 +69,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     title: "تتبع الطرد",
     trackingNumber: "رقم التتبع",
     estimatedArrival: "الوصول المتوقع",
+    before: "قبل",
     recipient: "المرسل إليه",
     toPay: "المبلغ المطلوب",
     cash: "نقدا",
@@ -82,6 +86,7 @@ export const MESSAGES: Readonly<Record<Locale, Messages>> = {
     title: "Parcel tracking",
     trackingNumber: "Tracking no.",
     estimatedArrival: "Estimated arrival",
+    before: "Before",
     recipient: "Recipient",
     toPay: "To pay",
     cash: "Cash",

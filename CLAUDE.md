@@ -20,7 +20,7 @@ Authorized 2026-07-22. Build within these limits:
 
 ## Current state (updated 2026-12-25)
 
-**Everything green:** `pnpm build` · `pnpm typecheck` (incl. `test/`) · `pnpm lint` · `pnpm lint:rules` 6/6 · `pnpm knip` · `pnpm format:check` · `pnpm docs:spell` · `pnpm sast` · `pnpm audit --audit-level high` · tests: 1814 (1526 api + 40 track + 54 merchant + 156 web + 38 driver). API tests: `pnpm test:api [shards] [files…]` (never two runs at once).
+**Everything green:** `pnpm build` · `pnpm typecheck` (incl. `test/`) · `pnpm lint` · `pnpm lint:rules` 6/6 · `pnpm knip` · `pnpm format:check` · `pnpm docs:spell` · `pnpm sast` · `pnpm audit --audit-level high` · tests: 1815 (1526 api + 41 track + 54 merchant + 156 web + 38 driver). API tests: `pnpm test:api [shards] [files…]` (never two runs at once).
 
 **Proven on the release images** (2026-12-25): one full courier day, two hubs, 36 parcels, COD reconciled to **zero variance**; a broken release rolled back with no failed request. **Still needs the owner:** SMS aggregator contract, DigitalOcean account + domain, Firebase project, driver field test on real phones, map tiles (`MAP_STYLE_URL`), INPDP registration.
 

@@ -134,7 +134,7 @@ export default async function ShipmentDetailPage({
                   <p className="text-sm font-medium">
                     {EVENT_LABELS[locale][event.eventType] ?? event.eventType}
                   </p>
-                  <p className="ltr-isolate text-xs text-slate-500">
+                  <p className="text-xs text-slate-500">
                     {formatDateTime(event.occurredAt, locale, tz)}
                   </p>
                 </div>

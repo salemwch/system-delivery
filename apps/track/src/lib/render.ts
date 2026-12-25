@@ -63,7 +63,8 @@ header{border-block-end:1px solid #e2e8f0;padding-block-end:.75rem}
 .courier{font-size:1.125rem;font-weight:700}
 .content{flex:1}
 /* A tracking number and an E.164 phone stay LTR inside an Arabic page —
-   mirrored, they get read back to a call centre wrong. */
+   mirrored, they get read back to a call centre wrong. A date is NOT: forced
+   LTR, an Arabic one comes out as "month, time day". */
 .ltr{direction:ltr;unicode-bidi:isolate}
 .tracking{font-family:ui-monospace,Consolas,monospace;font-size:.875rem;
   color:#64748b;margin-block-start:1rem}
@@ -117,21 +118,17 @@ interface RenderInput {
   readonly supportPhone: string;
 }
 
-const NOTHING_TO_PAY: ReadonlySet<string> = new Set([
-  "DELIVERED",
-  "RETURN_PENDING",
-  "RETURNED",
-  "CANCELLED",
-]);
+/** Delivered, or not coming any more: nothing left to wait for or to pay. */
+const OVER: ReadonlySet<string> = new Set(["DELIVERED", "RETURN_PENDING", "RETURNED", "CANCELLED"]);
 
 export function renderTrackingPage(input: RenderInput): string {
   const { view, locale, timezone } = input;
   const messages = MESSAGES[locale];
   const e = escapeHtml;
   const status = view.statusLabel[locale] ?? view.status;
-  const window = formatWindow(view.promisedFrom, view.promisedTo, locale, timezone);
-  // Once it is delivered, or on its way back, there is nothing left to prepare.
-  const hasCod = view.codAmountMinor > 0 && !NOTHING_TO_PAY.has(view.status);
+  const coming = !OVER.has(view.status);
+  const window = coming ? formatWindow(view.promisedFrom, view.promisedTo, locale, timezone) : null;
+  const hasCod = view.codAmountMinor > 0 && coming;
 
   const body = `
   ${view.courierName === "" ? "" : `<header><p class="courier">${e(view.courierName)}</p></header>`}
@@ -144,7 +141,7 @@ export function renderTrackingPage(input: RenderInput): string {
       window === null
         ? ""
         : `<h2>${e(messages.estimatedArrival)}</h2>
-    <p class="window ltr">${e(window)}</p>`
+    <p class="window">${e(window)}</p>`
     }
     ${renderTimeline(view, locale, timezone)}
     <section class="details">
@@ -187,7 +184,7 @@ function renderTimeline(view: TrackingView, locale: Locale, timezone: string): s
       const done = index < last || view.status === "DELIVERED";
       return `<li><span class="dot${done ? "" : " pending"}" aria-hidden="true"></span>
       <div><p class="step">${e(labels[entry.type] ?? entry.type)}</p>
-      <p class="when ltr">${e(formatDateTime(entry.occurredAt, locale, timezone))}</p></div></li>`;
+      <p class="when">${e(formatDateTime(entry.occurredAt, locale, timezone))}</p></div></li>`;
     })
     .join("");
 
