@@ -10,6 +10,7 @@ import { pick } from "./form-data";
 import type { FormState } from "./form-state";
 import { toLocale } from "./i18n";
 import { invalid, runCommand } from "./run-command";
+import { readScan, sendScan } from "./scan-command";
 import { requiredText } from "./schemas";
 
 export async function openManifest(
@@ -52,15 +53,12 @@ export async function openManifest(
   });
 }
 
-/** One scanned label, sent as it is read. */
-const label = requiredText(100).transform((value) => value.toUpperCase());
-
 export async function loadParcel(
   locale: string,
   manifestId: string,
   code: string,
 ): Promise<FormState> {
-  return scanned(locale, manifestId, code, "items");
+  return sendScan(locale, manifestId, code, (id) => `/v1/manifests/${id}/items`);
 }
 
 export async function receiveParcel(
@@ -68,32 +66,12 @@ export async function receiveParcel(
   manifestId: string,
   code: string,
 ): Promise<FormState> {
-  return scanned(locale, manifestId, code, "receive");
-}
-
-async function scanned(
-  locale: string,
-  manifestId: string,
-  code: string,
-  what: "items" | "receive",
-): Promise<FormState> {
-  const parsed = z.object({ id: z.uuid(), code: label }).safeParse({ id: manifestId, code });
-  if (!parsed.success) {
-    return invalid(parsed.error);
-  }
-  const state = await runCommand(locale, () =>
-    apiFetch(`/v1/manifests/${parsed.data.id}/${what}`, {
-      method: "POST",
-      body: { idempotencyKey: randomUUID(), trackingNumber: parsed.data.code },
-    }),
-  );
-  // The manifest is on screen, so what was not found is the parcel.
-  return state.error === "NOT_FOUND" ? { ...state, error: "SHIPMENT_NOT_FOUND" } : state;
+  return sendScan(locale, manifestId, code, (id) => `/v1/manifests/${id}/receive`);
 }
 
 /** A parcel brought in without a manifest. */
 export async function bookIn(locale: string, hubId: string, code: string): Promise<FormState> {
-  const parsed = z.object({ id: z.uuid(), code: label }).safeParse({ id: hubId, code });
+  const parsed = readScan(hubId, code);
   if (!parsed.success) {
     return invalid(parsed.error);
   }

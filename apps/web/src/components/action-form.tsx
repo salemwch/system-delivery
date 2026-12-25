@@ -64,6 +64,12 @@ const TONES = {
     "inline-flex min-h-11 items-center justify-center rounded-lg border border-red-300 bg-white px-4 py-2 text-sm font-semibold text-red-700 transition hover:bg-red-50 disabled:cursor-not-allowed disabled:opacity-60",
 } as const;
 
+const COLUMNS = {
+  1: "space-y-4",
+  2: "grid gap-4 sm:grid-cols-2",
+  3: "grid gap-4 sm:grid-cols-3",
+} as const;
+
 export function ActionForm({
   action,
   locale,
@@ -86,7 +92,7 @@ export function ActionForm({
   note?: string | undefined;
   /** Shown after it worked, for a form that stays on screen. */
   done?: string | undefined;
-  columns?: 1 | 2;
+  columns?: keyof typeof COLUMNS;
   children?: React.ReactNode;
 }) {
   const id = useId();
@@ -110,7 +116,7 @@ export function ActionForm({
         <input key={name} type="hidden" name={name} value={value} />
       ))}
       {inputs.length === 0 ? null : (
-        <div className={columns === 2 ? "grid gap-4 sm:grid-cols-2" : "space-y-4"}>
+        <div className={COLUMNS[columns]}>
           {inputs.map((input) => (
             <Field
               key={input.name}

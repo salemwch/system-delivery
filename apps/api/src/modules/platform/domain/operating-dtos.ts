@@ -10,10 +10,10 @@ import { parseTimeToMinutes } from "./working-calendar.js";
  * parcel created afterwards.
  */
 
-export const FAILURE_FAULTS = ["RECIPIENT", "COURIER", "MERCHANT", "EXTERNAL"] as const;
+const FAILURE_FAULTS = ["RECIPIENT", "COURIER", "MERCHANT", "EXTERNAL"] as const;
 
 /** Exactly `shipments_service_level_chk`. */
-export const SERVICE_LEVELS = ["STANDARD", "EXPRESS", "SCHEDULED"] as const;
+const SERVICE_LEVELS = ["STANDARD", "EXPRESS", "SCHEDULED"] as const;
 
 /** Stable: it is written on every failed attempt, so it can never be renamed. */
 export const failureCodeSchema = z

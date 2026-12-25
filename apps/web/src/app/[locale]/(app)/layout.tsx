@@ -56,6 +56,7 @@ export default async function AppLayout({
     fleet: "⊟",
     network: "◉",
     merchants: "◧",
+    recipients: "◍",
     applications: "✚",
     pickups: "◨",
     custody: "⊡",

@@ -1,8 +1,6 @@
 import { StatCard } from "@/components/ui";
 import { formatMoney, formatRate } from "@/lib/format";
 import { MESSAGES, toLocale } from "@/lib/i18n";
-import { hasPermission, readSession } from "@/lib/session";
-import { P } from "@/lib/permissions";
 import { fetchDashboard } from "@/lib/queries";
 import type { DashboardStats } from "@/lib/queries";
 
@@ -10,11 +8,7 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
   const { locale: raw } = await params;
   const locale = toLocale(raw);
   const messages = MESSAGES[locale];
-  const session = await readSession();
-
   const stats = await fetchDashboard();
-
-  const canReadCod = session !== null && hasPermission(session, P.COD_READ_AMOUNT);
 
   return (
     <div className="space-y-6">
@@ -74,20 +68,13 @@ export default async function DashboardPage({ params }: { params: Promise<{ loca
           }
           value={String(stats.totalShipments)}
         />
-        {canReadCod ? (
+        {stats.codPendingMinor === null ? null : (
           <StatCard
             label={
               locale === "ar" ? "COD معلق" : locale === "fr" ? "COD en attente" : "Pending COD"
             }
             value={formatMoney(BigInt(stats.codPendingMinor), stats.currencyExponent, locale)}
             tone="money"
-          />
-        ) : (
-          <StatCard
-            label={
-              locale === "ar" ? "COD معلق" : locale === "fr" ? "COD en attente" : "Pending COD"
-            }
-            value="—"
           />
         )}
       </div>

@@ -435,7 +435,69 @@ export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
     "At least one owner must remain.",
   ],
 
+  // Pickups
+  PICKUP_INVALID_TRANSITION: [
+    "تغيّر هذا الطلب. حدّث الصفحة.",
+    "Ce ramassage a changé entre-temps. Actualisez la page.",
+    "This pickup has changed since. Refresh the page.",
+  ],
+  WEEK_WITHOUT_WORK: [
+    "اختر يوم عمل واحدًا على الأقل.",
+    "Gardez au moins un jour travaillé.",
+    "Keep at least one working day.",
+  ],
+  PICKUP_WINDOW_INVALID: [
+    "يجب أن تكون النهاية بعد البداية.",
+    "La fin doit être après le début.",
+    "The end must be after the start.",
+  ],
+  PICKUP_OUTSIDE_WORKING_HOURS: [
+    "لا أحد يعمل في هذا الوقت. اختر موعدًا داخل يوم عمل واحد.",
+    "Personne ne travaille à cette heure. Choisissez un créneau dans une même journée ouvrée.",
+    "Nobody works at that time. Choose a window inside one working day.",
+  ],
+  PICKUP_ALREADY_SCANNED: [
+    "بدأ مسح الطرود، فلا يمكن تغيير السائق.",
+    "Des colis sont déjà scannés : on ne peut plus changer de chauffeur.",
+    "Parcels have been scanned, so the driver can no longer be changed.",
+  ],
+  SHIPMENT_OF_ANOTHER_MERCHANT: [
+    "هذا الطرد لتاجر آخر.",
+    "Ce colis appartient à un autre expéditeur.",
+    "This parcel belongs to another merchant.",
+  ],
+  BARCODE_NOT_IN_PICKUP: [
+    "هذا الطرد ليس في هذا الطلب.",
+    "Ce colis ne fait pas partie de ce ramassage.",
+    "This parcel is not on this pickup.",
+  ],
+  SCAN_CONFLICT_DIFFERENT_DRIVER: [
+    "مسح شخص آخر هذا الطرد من قبل.",
+    "Quelqu'un d'autre a déjà scanné ce colis.",
+    "Someone else has already scanned this parcel.",
+  ],
+  PICKUP_NOT_ASSIGNED: [
+    "لم يعد من الممكن المسح في هذا الطلب.",
+    "On ne peut plus scanner sur ce ramassage.",
+    "This pickup is no longer open for scanning.",
+  ],
+  OUTCOME_REASON_REQUIRED: [
+    "لم يُمسح أي طرد: اذكر السبب.",
+    "Aucun colis scanné : indiquez pourquoi.",
+    "No parcel was scanned: say why.",
+  ],
+
   // Complaints
+  COMPLAINT_ABOUT_NOTHING: [
+    "حدد طردًا أو تاجرًا أو سائقًا.",
+    "Indiquez un colis, un expéditeur ou un chauffeur.",
+    "Name a parcel, a merchant or a driver.",
+  ],
+  COMPLAINT_ASSIGNEE_CANNOT_RESOLVE: [
+    "لا يستطيع هذا الشخص متابعة الشكاوى.",
+    "Cette personne ne peut pas traiter les réclamations.",
+    "This person cannot handle complaints.",
+  ],
   COMPLAINT_ALREADY_CLOSED: [
     "أُغلقت هذه الشكوى من قبل.",
     "Cette réclamation est déjà close.",

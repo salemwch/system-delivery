@@ -150,6 +150,7 @@ const LABELS = {
   scan: {
     EXPECTED: ["غير ممسوح", "Non scanné", "Not scanned"],
     SCANNED: ["تم المسح", "Scanné", "Scanned"],
+    MISSING: ["لم يُسلَّم", "Non remis", "Not handed over"],
   },
   discrepancy: {
     MISSING: ["مفقود", "Manquant", "Missing"],
@@ -162,6 +163,18 @@ const LABELS = {
     COLLECTED: ["تم الجمع", "Collecté", "Collected"],
     COMPLETED: ["منتهٍ", "Terminé", "Completed"],
     CANCELLED: ["ملغى", "Annulé", "Cancelled"],
+  },
+  /** Why a visit to a merchant brought back nothing, or less than expected. */
+  pickupOutcome: {
+    MERCHANT_NOT_READY: ["التاجر غير جاهز", "Expéditeur pas prêt", "Merchant not ready"],
+    NO_PARCELS_AVAILABLE: ["لا توجد طرود", "Aucun colis", "No parcels"],
+    MERCHANT_CANCELLED: ["ألغى التاجر", "Annulé par l'expéditeur", "Merchant cancelled"],
+    ADDRESS_ISSUE: ["مشكلة في العنوان", "Problème d'adresse", "Address problem"],
+    DRIVER_FAILED: [
+      "لم يصل السائق",
+      "Le chauffeur n'est pas passé",
+      "The driver did not get there",
+    ],
   },
   remittance: {
     DRAFT: ["مسودة", "Brouillon", "Draft"],
@@ -212,6 +225,11 @@ const LABELS = {
     DRIVER_CONDUCT: ["سلوك السائق", "Comportement du chauffeur", "Driver conduct"],
     COD_DISPUTE: ["نزاع على مبلغ التحصيل", "Litige sur l'encaissement", "Cash dispute"],
     OTHER: ["أخرى", "Autre", "Other"],
+  },
+  complaintRaiser: {
+    RECIPIENT: ["المستلم", "Le destinataire", "The recipient"],
+    MERCHANT: ["التاجر", "L'expéditeur", "The merchant"],
+    STAFF: ["أحد الموظفين", "Un collègue", "A colleague"],
   },
   severity: {
     LOW: ["منخفضة", "Faible", "Low"],
@@ -264,6 +282,12 @@ const LABELS = {
     ar: ["العربية", "العربية", "العربية"],
     fr: ["Français", "Français", "Français"],
     en: ["English", "English", "English"],
+  },
+  fault: {
+    RECIPIENT: ["المستلم", "Le destinataire", "The recipient"],
+    COURIER: ["نحن", "Nous", "Us"],
+    MERCHANT: ["التاجر", "Le commerçant", "The merchant"],
+    EXTERNAL: ["ظرف خارجي", "Une cause extérieure", "Something else"],
   },
   serviceLevel: {
     EXPRESS: ["سريع", "Express", "Express"],

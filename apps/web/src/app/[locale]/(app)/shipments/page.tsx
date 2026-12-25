@@ -135,7 +135,7 @@ export default async function ShipmentsPage({
               </td>
               {seesCod ? (
                 <td className="px-4 py-3 text-sm">
-                  {parcel.codAmountMinor === "0" ? (
+                  {parcel.codAmountMinor === null || parcel.codAmountMinor === "0" ? (
                     "—"
                   ) : (
                     <Money

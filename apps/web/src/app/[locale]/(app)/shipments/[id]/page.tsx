@@ -6,6 +6,7 @@ import { AmendmentPanel } from "@/components/amendment-panel";
 import { Remarks } from "@/components/remarks";
 import { BackLink, Disclosure, Facts, Money, Panel, PrintLink, StatusBadge } from "@/components/ui";
 import { amendmentLines } from "@/lib/amendment-lines";
+import { COMPLAINTS } from "@/lib/complaint-copy";
 import { timezone } from "@/lib/config";
 import { inLocale, translate } from "@/lib/copy";
 import { offlineSeconds } from "@/lib/dates";
@@ -88,6 +89,14 @@ export default async function ShipmentDetailPage({
       <div className="flex flex-wrap items-center gap-4">
         <h1 className="ltr-isolate font-mono text-xl font-bold">{shipment.trackingNumber}</h1>
         <StatusBadge kind="shipment" status={shipment.status} locale={locale} />
+        {can(P.COMPLAINT_CREATE) ? (
+          <Link
+            href={`/${locale}/complaints/new?parcel=${shipment.trackingNumber}`}
+            className="ms-auto text-sm font-medium text-brand hover:underline"
+          >
+            {inLocale(COMPLAINTS.raise, locale)}
+          </Link>
+        ) : null}
       </div>
 
       {can(P.SHIPMENT_LABEL) ? (
@@ -162,16 +171,17 @@ export default async function ShipmentDetailPage({
             },
             {
               label: t.cod,
-              value: !can(P.COD_READ_AMOUNT) ? null : shipment.codAmountMinor === "0" ? (
-                "—"
-              ) : (
-                <Money
-                  minor={shipment.codAmountMinor}
-                  currency={shipment.currency}
-                  exponent={shipment.currencyExponent}
-                  locale={locale}
-                />
-              ),
+              value:
+                shipment.codAmountMinor === null ? null : shipment.codAmountMinor === "0" ? (
+                  "—"
+                ) : (
+                  <Money
+                    minor={shipment.codAmountMinor}
+                    currency={shipment.currency}
+                    exponent={shipment.currencyExponent}
+                    locale={locale}
+                  />
+                ),
             },
             { label: t.codStatus, value: labelOf("cod", shipment.codStatus, locale) },
             {

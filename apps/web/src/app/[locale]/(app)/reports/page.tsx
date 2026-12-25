@@ -44,6 +44,8 @@ export default async function ReportsPage({
     notFound();
   }
 
+  const seesCod = hasPermission(session, P.COD_READ_AMOUNT);
+
   const period = monthBounds(query.from, query.to, timezone());
 
   const [report, merchants] = await Promise.all([
@@ -145,8 +147,7 @@ export default async function ReportsPage({
           messages.parcels,
           ...SHOWN_STATUSES.map((status) => statusLabel(status, locale)),
           messages.deliveryRate,
-          messages.codCollected,
-          messages.codPending,
+          ...(seesCod ? [messages.codCollected, messages.codPending] : []),
         ]}
       >
         {report.rows.map((row) => (
@@ -161,12 +162,16 @@ export default async function ReportsPage({
             <td className="px-4 py-3 text-end text-sm tabular-nums">
               {formatRate(row.deliveryRate, locale, 1)}
             </td>
-            <td className="px-4 py-3 text-end text-sm tabular-nums ltr-isolate">
-              {formatMoney(BigInt(row.codCollectedMinor), row.currencyExponent, locale)}
-            </td>
-            <td className="px-4 py-3 text-end text-sm tabular-nums ltr-isolate text-amber-900">
-              {formatMoney(BigInt(row.codPendingMinor), row.currencyExponent, locale)}
-            </td>
+            {row.codCollectedMinor === null || row.codPendingMinor === null ? null : (
+              <>
+                <td className="px-4 py-3 text-end text-sm tabular-nums ltr-isolate">
+                  {formatMoney(BigInt(row.codCollectedMinor), row.currencyExponent, locale)}
+                </td>
+                <td className="px-4 py-3 text-end text-sm tabular-nums ltr-isolate text-amber-900">
+                  {formatMoney(BigInt(row.codPendingMinor), row.currencyExponent, locale)}
+                </td>
+              </>
+            )}
           </tr>
         ))}
       </DataTable>

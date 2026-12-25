@@ -54,6 +54,26 @@ export function formatDateTime(iso: string, locale: Locale, timeZone: string): s
   }).format(new Date(iso));
 }
 
+/** A calendar day, `YYYY-MM-DD`: the same day wherever it is read. */
+export function formatDay(day: string, locale: Locale): string {
+  return new Intl.DateTimeFormat(LOCALE_TAGS[locale], {
+    timeZone: "UTC",
+    weekday: "short",
+    day: "numeric",
+    month: "long",
+    year: "numeric",
+  }).format(new Date(`${day}T00:00:00Z`));
+}
+
+/** 1 = Monday … 7 = Sunday, as ISO 8601 numbers them. */
+export function weekdayName(isoDay: number, locale: Locale): string {
+  // 1 January 2024 was a Monday.
+  return new Intl.DateTimeFormat(LOCALE_TAGS[locale], {
+    timeZone: "UTC",
+    weekday: "long",
+  }).format(new Date(Date.UTC(2024, 0, isoDay)));
+}
+
 export function formatRate(rate: number, locale: Locale, fractionDigits = 0): string {
   return new Intl.NumberFormat(LOCALE_TAGS[locale], {
     style: "percent",

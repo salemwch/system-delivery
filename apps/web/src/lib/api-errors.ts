@@ -29,6 +29,10 @@ export const FIELD_FOR_ERROR: Readonly<Record<string, string>> = {
   HUB_CODE_TAKEN: "code",
   HUB_PARENT_CYCLE: "parentHubId",
   SHIPMENT_EXTERNAL_REF_TAKEN: "externalRef",
+  PICKUP_WINDOW_INVALID: "to",
+  PICKUP_OUTSIDE_WORKING_HOURS: "from",
+  OUTCOME_REASON_REQUIRED: "outcomeReason",
+  COMPLAINT_ASSIGNEE_CANNOT_RESOLVE: "assignedToUserId",
   VARIANCE_REASON_REQUIRED: "varianceReason",
   OVER_REMITTANCE_REASON_REQUIRED: "notes",
   ADJUSTMENT_EXCEEDS_DIFFERENCE: "amount",
@@ -47,8 +51,6 @@ export function apiErrorMessage(code: string, locale: Locale): string {
     case "FORBIDDEN":
     case "PERMISSION_DENIED":
       return messages.errorForbidden;
-    case "PICKUP_INVALID_TRANSITION":
-      return messages.pickupNotClaimable;
     case "validation":
       return messages.errorValidation;
     default: {

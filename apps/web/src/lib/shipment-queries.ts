@@ -16,7 +16,8 @@ export interface ShipmentSummary {
   readonly merchantName: string | null;
   readonly currency: string;
   /** Minor units as a decimal STRING. A bigint; parsing it as a number rounds. */
-  readonly codAmountMinor: string;
+  /** Null for somebody who may not read amounts; "0" when there is nothing to collect. */
+  readonly codAmountMinor: string | null;
   /** ISO 4217 exponent for `currency`. TND is 3, so never hardcode it. */
   readonly currencyExponent: number;
   readonly createdAt: string;

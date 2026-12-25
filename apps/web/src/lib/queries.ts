@@ -79,8 +79,8 @@ export interface MerchantStats {
   readonly deliveryRate: number;
   readonly avgAttemptsPerDelivery: number;
   /** Minor units as a decimal STRING — a bigint that would lose precision as a number. */
-  readonly totalCodMinor: string;
-  readonly deliveredCodMinor: string;
+  readonly totalCodMinor: string | null;
+  readonly deliveredCodMinor: string | null;
   readonly currency: string;
   /** ISO 4217 minor-unit exponent from the API. TND is 3, never assume 2. */
   readonly currencyExponent: number;
@@ -116,21 +116,6 @@ export interface UserSummary {
   readonly createdAt: string;
 }
 
-export interface ComplaintSummary {
-  readonly id: string;
-  readonly code: string;
-  readonly type: string;
-  readonly status: string;
-  /** The API calls this SEVERITY. There is no `priority` field. */
-  readonly severity: string;
-  readonly shipmentId: string | null;
-  readonly merchantId: string | null;
-  readonly description: string;
-  readonly slaDueAt: string | null;
-  readonly slaBreached: boolean;
-  readonly createdAt: string;
-}
-
 /**
  * An audit entry as `GET /v1/audit` returns it.
  *
@@ -162,26 +147,6 @@ export interface AuditEntry {
  * is real now — the list route resolves it through directory in one batched
  * lookup — but it is NULLABLE, so render a fallback rather than assuming.
  */
-export interface PickupSummary {
-  readonly id: string;
-  /** Tenant-facing reference, e.g. PU-4K2M-9XQ1. */
-  readonly code: string;
-  readonly merchantId: string;
-  /** Null when the merchant is outside the caller's scope. Never assume a name. */
-  readonly merchantName: string | null;
-  readonly status: string;
-  readonly contactName: string;
-  readonly contactPhone: string;
-  readonly requestedWindowFrom: string;
-  readonly requestedWindowTo: string;
-  readonly estimatedParcelCount: number;
-  /** Null until the run is collected — then it is what was actually scanned. */
-  readonly actualParcelCount: number | null;
-  /** Who is going to collect. Not necessarily a driver — a commercial may claim it. */
-  readonly assignedDriverId: string | null;
-  readonly createdAt: string;
-}
-
 /**
  * `GET /v1/shipments/dashboard`.
  *
@@ -200,12 +165,12 @@ export interface DashboardStats {
   readonly deliveryRate: number;
   readonly avgAttemptsPerDelivery: number;
   /** Minor units as decimal STRINGS — bigints that would round as numbers. */
-  readonly codCollectedMinor: string;
-  readonly codPendingMinor: string;
+  readonly codCollectedMinor: string | null;
+  readonly codPendingMinor: string | null;
   /** Collected and not yet paid to the merchants. */
-  readonly codOwedMinor: string;
+  readonly codOwedMinor: string | null;
   /** Already paid to the merchants. */
-  readonly codSettledMinor: string;
+  readonly codSettledMinor: string | null;
   readonly currency: string;
   readonly currencyExponent: number;
 }
@@ -346,25 +311,11 @@ export async function fetchCommercials(): Promise<PaginatedResult<UserSummary>> 
   return fetchPage<UserSummary>("/v1/users", null, 100, { role: "COMMERCIAL" });
 }
 
-export async function fetchComplaints(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<ComplaintSummary>> {
-  return fetchPage<ComplaintSummary>("/v1/complaints", cursor, limit);
-}
-
 export async function fetchAudit(
   cursor?: string | null,
   limit = 25,
 ): Promise<PaginatedResult<AuditEntry>> {
   return fetchPage<AuditEntry>("/v1/audit", cursor, limit);
-}
-
-export async function fetchPickups(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<PickupSummary>> {
-  return fetchPage<PickupSummary>("/v1/pickups", cursor, limit);
 }
 
 /**
@@ -890,8 +841,8 @@ interface ParcelStateRow {
   readonly byStatus: Readonly<Record<string, number>>;
   readonly deliveryRate: number;
   /** Minor units as decimal STRINGS — bigints a JSON number would round. */
-  readonly codCollectedMinor: string;
-  readonly codPendingMinor: string;
+  readonly codCollectedMinor: string | null;
+  readonly codPendingMinor: string | null;
   readonly currency: string;
   readonly currencyExponent: number;
 }
@@ -988,8 +939,17 @@ export async function fetchCurrency(): Promise<{
   readonly code: string;
   readonly exponent: number;
 }> {
-  const { currency } = await apiFetch<{
-    readonly currency: { readonly code: string; readonly exponent: number };
-  }>("/v1/config/bootstrap");
-  return currency;
+  return (await fetchBootstrap()).currency;
+}
+
+/** The days nobody works: 1 = Monday … 7 = Sunday. */
+export async function fetchWeekend(): Promise<readonly number[]> {
+  return (await fetchBootstrap()).weekendDays;
+}
+
+async function fetchBootstrap(): Promise<{
+  readonly currency: { readonly code: string; readonly exponent: number };
+  readonly weekendDays: readonly number[];
+}> {
+  return apiFetch("/v1/config/bootstrap");
 }

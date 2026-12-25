@@ -26,6 +26,7 @@ export const P = {
   PICKUP_CLAIM: "pickup:claim",
   /** Name who will go. Held by dispatch, deliberately not by a commercial. */
   PICKUP_ASSIGN: "pickup:assign",
+  PICKUP_COLLECT: "pickup:collect",
 
   MERCHANT_READ: "merchant:read",
   MERCHANT_CREATE: "merchant:create",
@@ -38,6 +39,8 @@ export const P = {
   MERCHANT_DECIDE_APPLICATION: "merchant:decide_application",
 
   RECIPIENT_READ: "recipient:read",
+  RECIPIENT_UPDATE: "recipient:update",
+  RECIPIENT_BLOCK: "recipient:block",
 
   /** Decide a driver pin correction held for moving more than 2 km. Never a driver. */
   ADDRESS_REVIEW: "address:review",
@@ -105,6 +108,7 @@ export const P = {
 
   AUDIT_READ: "audit:read",
   FEATURE_MANAGE: "feature:manage",
+  TENANT_UPDATE: "tenant:update",
 } as const;
 
 /**
@@ -120,6 +124,7 @@ export const NAV_GATES = {
   fleet: P.DRIVER_READ,
   network: P.HUB_READ,
   merchants: P.MERCHANT_READ,
+  recipients: P.RECIPIENT_READ,
   applications: P.MERCHANT_READ,
   amendments: P.SHIPMENT_READ,
   corrections: P.ADDRESS_REVIEW,
