@@ -36,3 +36,9 @@ variable "allowed_origins" {
   type        = list(string)
   description = "Origins permitted to upload POD media directly. Never '*'."
 }
+
+variable "deploy_ssh_public_keys" {
+  type        = list(string)
+  default     = []
+  description = "Public half of the key the deploy workflow signs in with."
+}

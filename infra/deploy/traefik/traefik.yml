@@ -1,0 +1,21 @@
+# Traefik, start-up settings. TLS ends at the load balancer, so this speaks HTTP
+# inside the private network only.
+entryPoints:
+  web:
+    address: ":8080"
+    # The load balancer says who the visitor is. Nobody else is believed: the
+    # sign-in log and rate limits use this address.
+    forwardedHeaders:
+      trustedIPs: ["10.0.0.0/8", "172.16.0.0/12", "192.168.0.0/16"]
+
+providers:
+  file:
+    filename: /etc/traefik/routes.yml
+    watch: false
+
+# No dashboard, no API, no telemetry.
+global:
+  checkNewVersion: false
+  sendAnonymousUsage: false
+log:
+  level: WARN

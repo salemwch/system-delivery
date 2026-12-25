@@ -1,0 +1,16 @@
+# Only what the images are built from. Everything else, secrets first, never
+# reaches the build context.
+*
+!package.json
+!pnpm-lock.yaml
+!pnpm-workspace.yaml
+!tsconfig.base.json
+!apps
+**/.env*
+**/node_modules
+**/dist
+**/.next
+**/test
+**/*.tsbuildinfo
+apps/driver/*
+!apps/driver/package.json

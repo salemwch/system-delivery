@@ -5,6 +5,7 @@ import { AppConfigModule } from "../config/config.module.js";
 import { AppConfigService } from "../config/index.js";
 import { DatabaseService } from "./database.service.js";
 import { POSTGRES_CLIENT } from "./database.tokens.js";
+import { NO_TENANT_YET } from "./tenant-context.js";
 
 /**
  * Database module.
@@ -32,6 +33,7 @@ import { POSTGRES_CLIENT } from "./database.tokens.js";
             // hostage — the role-level default in 02-roles.sql is the backstop,
             // this makes the intent explicit per connection.
             statement_timeout: config.get("DATABASE_STATEMENT_TIMEOUT_MS"),
+            ...NO_TENANT_YET,
           },
         }),
     },

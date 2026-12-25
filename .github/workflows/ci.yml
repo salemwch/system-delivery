@@ -181,6 +181,37 @@ jobs:
       - name: Semgrep
         run: semgrep --config=p/typescript --config=p/security-audit --config=.semgrep.yml --error --skip-unknown-extensions .
 
+  # The images a release would ship, built and scanned on every change, so that a
+  # broken Dockerfile or a vulnerable base is found here and not on release day.
+  images:
+    name: Image ${{ matrix.name }}
+    runs-on: ubuntu-24.04
+    timeout-minutes: 20
+    strategy:
+      matrix:
+        include:
+          - { name: api, target: api }
+          - { name: web, target: web }
+          - { name: merchant, target: web }
+          - { name: track, target: web }
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          persist-credentials: false
+
+      - name: Build
+        env:
+          NAME: ${{ matrix.name }}
+          TARGET: ${{ matrix.target }}
+        run: docker build --target "$TARGET" --build-arg "APP=$NAME" --tag "delivery-$NAME:ci" .
+
+      - name: Scan for known vulnerabilities
+        env:
+          NAME: ${{ matrix.name }}
+        run: |
+          docker run --rm -v /var/run/docker.sock:/var/run/docker.sock aquasec/trivy:0.77.0 \
+            image --exit-code 1 --severity HIGH,CRITICAL --ignore-unfixed "delivery-$NAME:ci"
+
   terraform:
     name: Terraform format and validate
     runs-on: ubuntu-24.04
@@ -222,7 +253,7 @@ jobs:
   ci-passed:
     name: CI passed
     runs-on: ubuntu-24.04
-    needs: [static-analysis, test, secret-scan, dependency-audit, sast, terraform]
+    needs: [static-analysis, test, secret-scan, dependency-audit, sast, images, terraform]
     if: always()
     steps:
       - name: Fail if any required job did not succeed

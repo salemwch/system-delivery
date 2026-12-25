@@ -79,6 +79,16 @@ const postgresUrlSchema = z.string().refine(
   { message: "must be a postgresql:// URL including a database name" },
 );
 
+/** Checked by name too, since a deployment need not hand us the other URL to compare. */
+function ownsTheSchema(url: string): boolean {
+  try {
+    return new URL(url).username === "dp_migrator";
+  } catch {
+    // Not a URL at all: `postgresUrlSchema` reports that one.
+    return false;
+  }
+}
+
 const port = (fallback: number) => z.coerce.number().int().min(1).max(65_535).default(fallback);
 
 const durationSeconds = (fallback: number) => z.coerce.number().int().positive().default(fallback);
@@ -108,7 +118,11 @@ export const configSchema = z
     // WITHOUT BYPASSRLS, migrations as an elevated role. See
     // docs/07-security-architecture.md §5.
     DATABASE_URL: postgresUrlSchema,
-    MIGRATION_DATABASE_URL: postgresUrlSchema,
+    //
+    // Optional, because the running services never use it: a deployment gives it
+    // to the migration container only, so nobody who takes over the API finds the
+    // schema owner's password there.
+    MIGRATION_DATABASE_URL: postgresUrlSchema.optional(),
     // The outbox relay connects as `dp_relay`: a login role with SELECT+UPDATE on
     // `outbox` ONLY and a permissive RLS policy scoped to that one table, so it
     // can read every tenant's events (the relay is cross-tenant by nature) while
@@ -370,6 +384,10 @@ export const configSchema = z
   // highest-severity failure this platform can have. The app role must not have
   // migration privileges; the relay role must have neither, holding only
   // cross-tenant access to the one `outbox` table.
+  .refine((config) => !ownsTheSchema(config.DATABASE_URL), {
+    message: "DATABASE_URL must not sign in as dp_migrator: the schema owner can switch RLS off",
+    path: ["DATABASE_URL"],
+  })
   .refine((config) => config.DATABASE_URL !== config.MIGRATION_DATABASE_URL, {
     message:
       "DATABASE_URL and MIGRATION_DATABASE_URL must differ — the app role must not have migration privileges (RLS depends on it)",

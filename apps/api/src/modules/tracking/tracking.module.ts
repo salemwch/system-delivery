@@ -6,6 +6,7 @@ import postgres from "postgres";
 import type { Sql } from "postgres";
 
 import { AppConfigService } from "../../shared/config/index.js";
+import { NO_TENANT_YET } from "../../shared/database/index.js";
 import { ConnectionErrorLog } from "../../shared/valkey/index.js";
 import { FleetModule } from "../fleet/index.js";
 import { IdentityModule } from "../identity/index.js";
@@ -54,6 +55,7 @@ import { REALTIME_SUBSCRIBER, TELEMETRY_POSTGRES_CLIENT } from "./tracking.token
           connection: {
             application_name: `${config.get("OTEL_SERVICE_NAME")}-telemetry`,
             statement_timeout: config.get("DATABASE_STATEMENT_TIMEOUT_MS"),
+            ...NO_TENANT_YET,
           },
         }),
     },

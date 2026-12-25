@@ -28,6 +28,14 @@ export function asTenantId(value: string): TenantId {
 export const NO_TENANT = asTenantId("00000000-0000-0000-0000-000000000000");
 
 /**
+ * The same default, set by each connection for itself: a managed cluster lets
+ * nobody set it on the role. Without it the setting falls back to an empty
+ * string after the first transaction, and the next unscoped query fails on the
+ * cast instead of finding nothing.
+ */
+export const NO_TENANT_YET = { "app.current_tenant_id": NO_TENANT };
+
+/**
  * The driver scope of a DRIVER-role login with no `drivers` record. A real UUID
  * that names no driver, so the I28 predicates match zero rows: fail closed,
  * exactly like {@link NO_TENANT}.

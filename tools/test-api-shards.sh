@@ -40,6 +40,7 @@ for n in $(seq 1 "$SHARDS"); do
   psql_in -d postgres -c "CREATE DATABASE delivery_shard_$n"
   psql_in -d "delivery_shard_$n" -f /docker-entrypoint-initdb.d/01-extensions.sql
   psql_in -d "delivery_shard_$n" -f /docker-entrypoint-initdb.d/02-roles.sql
+  psql_in -d "delivery_shard_$n" -f /docker-entrypoint-initdb.d/03-privileges.sql
 done
 
 pids=()

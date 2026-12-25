@@ -77,7 +77,8 @@ module "compute" {
   app_droplet_tag     = local.app_tag
   compute_droplet_tag = local.compute_tag
 
-  ssh_key_fingerprints = var.ssh_key_fingerprints
+  ssh_key_fingerprints   = var.ssh_key_fingerprints
+  deploy_ssh_public_keys = var.deploy_ssh_public_keys
 }
 
 module "storage" {

@@ -99,6 +99,10 @@ resource "digitalocean_database_cluster" "valkey" {
   size       = var.valkey_size
   node_count = var.valkey_node_count
 
+  # Event streams and the job schedule live here, not only a cache: a full
+  # Valkey must refuse a write, never throw out an event nobody has read.
+  eviction_policy = "noeviction"
+
   private_network_uuid = var.vpc_id
 
   maintenance_window {

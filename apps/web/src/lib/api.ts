@@ -218,6 +218,15 @@ async function canPersistCookies(session: Session): Promise<boolean> {
   }
 }
 
+/**
+ * Who is really asking. The API records an address with each sign-in and each
+ * audited change, and would otherwise record this server's own.
+ */
+async function visitor(): Promise<Record<string, string>> {
+  const chain = (await headers()).get("x-forwarded-for");
+  return chain === null ? {} : { "x-forwarded-for": chain };
+}
+
 /** The locale and path the proxy recorded for this request. */
 async function requestContext(): Promise<{ locale: string; path: string }> {
   const requestHeaders = await headers();
@@ -246,7 +255,11 @@ export async function refresh(session: Session): Promise<Session | null> {
   try {
     const response = await fetch(`${apiBaseUrl()}/v1/auth/refresh`, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        ...(await visitor()),
+      },
       body: JSON.stringify({
         tenantId: session.tenantId,
         refreshToken: session.refreshToken,
@@ -268,6 +281,7 @@ async function callWith<T>(accessToken: string, path: string, options: RequestOp
   const headers: Record<string, string> = {
     accept: "application/json",
     authorization: `Bearer ${accessToken}`,
+    ...(await visitor()),
   };
   if (options.body !== undefined) {
     headers["content-type"] = "application/json";
@@ -336,7 +350,11 @@ export async function login(
   const id = await resolveTenantId();
   const response = await fetch(`${apiBaseUrl()}/v1/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     body: JSON.stringify({
       tenantId: id,
       email,
@@ -376,7 +394,11 @@ export async function login(
 export async function verifyMfa(challenge: string, code: string): Promise<Session> {
   const response = await fetch(`${apiBaseUrl()}/v1/auth/mfa/challenge`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     body: JSON.stringify({ challenge, code }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: "no-store",
@@ -393,7 +415,11 @@ export async function bootstrapMfaEnrol(
 ): Promise<{ uri: string; secret: string; qrSvg: string }> {
   const response = await fetch(`${apiBaseUrl()}/v1/auth/mfa/bootstrap/enrol`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     // ⚠️ The challenge goes in the BODY. It was sent as `Authorization: Bearer`
     // with no body at all, which the endpoint's strict schema rejected — so
     // every privileged sign-in died here and the login page reported it as
@@ -424,7 +450,11 @@ export async function bootstrapMfaEnrol(
 export async function bootstrapMfaConfirm(challenge: string, code: string): Promise<Session> {
   const response = await fetch(`${apiBaseUrl()}/v1/auth/mfa/bootstrap/confirm`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     // Both fields in the body, as the endpoint's strict schema requires. The
     // challenge was previously a Bearer header the endpoint never reads.
     body: JSON.stringify({ challenge, code }),

@@ -22,7 +22,7 @@ variable "vpc_cidr" {
 variable "droplet_image" {
   type        = string
   description = "Base image slug. Pinned, never `latest`."
-  default     = "docker-20-04"
+  default     = "ubuntu-24-04-x64"
 }
 
 variable "app_droplet_count" {
@@ -76,8 +76,8 @@ variable "ssh_key_fingerprints" {
   default     = []
 }
 
-variable "cloud_init" {
-  type        = string
-  description = "cloud-config run at first boot. Never contains a secret — those arrive at runtime."
-  default     = ""
+variable "deploy_ssh_public_keys" {
+  type        = list(string)
+  default     = []
+  description = "Public keys that may sign in as `deploy`, the account a release uses. Root cannot sign in at all."
 }

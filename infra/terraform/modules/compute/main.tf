@@ -9,6 +9,20 @@ terraform {
   }
 }
 
+locals {
+  # Security updates may need a reboot. An hour apart, so that one machine always
+  # answers; before 05:00 in Tunis, when nobody is delivering.
+  cloud_init = [
+    for time in ["01:30", "02:30"] : templatefile("${path.module}/cloud-init.yaml.tftpl", {
+      deploy_ssh_public_keys = var.deploy_ssh_public_keys
+      docker_version         = "5:29.10.2-1~ubuntu.24.04~noble"
+      containerd_version     = "2.4.3-1~ubuntu.24.04~noble"
+      compose_version        = "5.8.1-1~ubuntu.24.04~noble"
+      reboot_time            = time
+    })
+  ]
+}
+
 # ─────────────────────────────────────────────────────────────────────────────
 # Application droplets.
 #
@@ -43,7 +57,13 @@ resource "digitalocean_droplet" "app" {
   # would only preserve drift that should not exist.
   backups = false
 
-  user_data = var.cloud_init
+  user_data = local.cloud_init[count.index % length(local.cloud_init)]
+
+  # Read at first boot only, yet any edit to it would replace every droplet in
+  # one apply. Rebuild them one at a time instead: terraform apply -replace=…
+  lifecycle {
+    ignore_changes = [user_data]
+  }
 }
 
 # ─────────────────────────────────────────────────────────────────────────────
@@ -72,7 +92,13 @@ resource "digitalocean_droplet" "compute" {
   monitoring = true
   backups    = false
 
-  user_data = var.cloud_init
+  user_data = local.cloud_init[count.index % length(local.cloud_init)]
+
+  # Read at first boot only, yet any edit to it would replace every droplet in
+  # one apply. Rebuild them one at a time instead: terraform apply -replace=…
+  lifecycle {
+    ignore_changes = [user_data]
+  }
 }
 
 # ─────────────────────────────────────────────────────────────────────────────

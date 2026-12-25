@@ -229,6 +229,15 @@ async function canPersistCookies(session: Session): Promise<boolean> {
   }
 }
 
+/**
+ * Who is really asking. The API records an address with each sign-in and each
+ * audited change, and would otherwise record this server's own.
+ */
+async function visitor(): Promise<Record<string, string>> {
+  const chain = (await headers()).get("x-forwarded-for");
+  return chain === null ? {} : { "x-forwarded-for": chain };
+}
+
 /** The locale and path the proxy recorded for this request. */
 async function requestContext(): Promise<{ locale: string; path: string }> {
   const requestHeaders = await headers();
@@ -256,7 +265,11 @@ export async function refresh(session: Session): Promise<Session | null> {
   try {
     const response = await fetch(`${apiBaseUrl()}/v1/auth/refresh`, {
       method: "POST",
-      headers: { "content-type": "application/json", accept: "application/json" },
+      headers: {
+        "content-type": "application/json",
+        accept: "application/json",
+        ...(await visitor()),
+      },
       body: JSON.stringify({
         tenantId: session.tenantId,
         refreshToken: session.refreshToken,
@@ -281,6 +294,7 @@ async function callWith<T>(accessToken: string, path: string, options: RequestOp
   const headers: Record<string, string> = {
     accept: "application/json",
     authorization: `Bearer ${accessToken}`,
+    ...(await visitor()),
   };
   if (options.body !== undefined) {
     headers["content-type"] = "application/json";
@@ -355,7 +369,11 @@ export async function login(email: string, password: string): Promise<Session> {
   const id = await tenantId();
   const response = await fetch(`${apiBaseUrl()}/v1/auth/login`, {
     method: "POST",
-    headers: { "content-type": "application/json", accept: "application/json" },
+    headers: {
+      "content-type": "application/json",
+      accept: "application/json",
+      ...(await visitor()),
+    },
     body: JSON.stringify({ tenantId: id, email, password }),
     signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS),
     cache: "no-store",
