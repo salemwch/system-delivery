@@ -28,6 +28,7 @@ export interface FormInput {
     | "number"
     | "date"
     | "datetime-local"
+    | "time"
     | "tel"
     | "email"
     | "textarea"
@@ -129,7 +130,11 @@ export function ActionForm({
       {note === undefined ? null : <p className="text-sm text-amber-800">{note}</p>}
       <div className="flex flex-wrap items-center gap-3">
         <Submit label={submit} pending={MESSAGES[locale].loading} className={TONES[tone]} />
-        {state.done && done !== undefined ? (
+        {!state.done ? null : state.notice !== undefined ? (
+          <p role="status" className="text-sm font-medium text-amber-800">
+            {state.notice}
+          </p>
+        ) : done !== undefined ? (
           <p role="status" className="text-sm font-medium text-emerald-700">
             {done}
           </p>

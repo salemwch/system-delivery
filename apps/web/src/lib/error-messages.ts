@@ -98,16 +98,53 @@ export const ERROR_MESSAGES: Readonly<Record<string, Copy>> = {
     "A parcel's cash changed since this was drafted. Cancel it and draft it again.",
   ],
 
+  // Addresses
+  POSITION_UNREADABLE: [
+    "لم نجد إحداثيات هنا. افتح الرابط المختصر في المتصفح ثم انسخ العنوان الكامل.",
+    "Aucune position trouvée. Ouvrez un lien court dans le navigateur, puis copiez l'adresse complète.",
+    "No position found here. Open a short link in your browser, then copy the full address.",
+  ],
+
   // Routes
+  ROUTE_EMPTY: [
+    "أضف محطة واحدة على الأقل قبل النشر.",
+    "Ajoutez au moins un arrêt avant de publier.",
+    "Add at least one stop before publishing.",
+  ],
+  ROUTE_NOT_PUBLISHED: [
+    "يمكن تخطي محطة في جولة منشورة أو جارية فقط.",
+    "Un arrêt ne peut être ignoré que sur une tournée publiée ou en cours.",
+    "A stop can only be skipped on a published route or one under way.",
+  ],
+  STOP_NOT_OPEN: [
+    "انتهت هذه المحطة من قبل.",
+    "Cet arrêt est déjà terminé.",
+    "This stop is already finished.",
+  ],
+  STOP_ORDER_INCOMPLETE: [
+    "تغيرت محطات الجولة. حدّث الصفحة ثم أعد الترتيب.",
+    "Les arrêts ont changé entre-temps. Actualisez la page puis réordonnez.",
+    "The stops changed in the meantime. Refresh the page, then set the order again.",
+  ],
+  SHIPMENT_NOT_PLANNABLE: [
+    "أحد الطرود لم يعد قابلًا للتخطيط: سُلّم أو أُلغي أو هو في الطريق.",
+    "Un des colis ne peut plus être planifié : livré, annulé ou déjà en route.",
+    "One of the parcels can no longer be planned: delivered, cancelled or already on its way.",
+  ],
+  DRIVER_COD_FROZEN: [
+    "نقد هذا السائق محل نزاع: لا يمكن إعطاؤه طرودًا للتحصيل حتى تسويته.",
+    "La caisse de ce chauffeur est contestée : pas de colis à encaisser avant sa résolution.",
+    "This driver's cash is disputed: no parcels with cash to collect until that is settled.",
+  ],
   ROUTE_NOT_DRAFT: [
     "لم تعد الجولة مسودة، ولا يمكن تغييرها.",
     "La tournée n'est plus un brouillon et ne peut plus être modifiée.",
     "The route is no longer a draft and cannot be changed.",
   ],
   ROUTE_NOT_ASSIGNABLE: [
-    "لا يمكن إسناد هذه الجولة في حالتها الحالية.",
-    "Cette tournée ne peut pas être assignée dans son état actuel.",
-    "This route cannot be assigned in its current state.",
+    "اختر سائقًا ومركبة للجولة قبل نشرها.",
+    "Choisissez un chauffeur et un véhicule avant de publier la tournée.",
+    "Choose a driver and a vehicle before publishing the route.",
   ],
   ROUTE_NOT_STARTABLE: [
     "لا يمكن بدء الجولة: يجب نشرها أولًا.",

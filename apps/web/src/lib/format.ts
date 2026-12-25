@@ -75,3 +75,37 @@ export function formatDistance(metres: number | null): string {
   }
   return `${(metres / 1000).toFixed(1)} km`;
 }
+
+/** Grams as kilograms: `4.2 kg`. */
+export function formatWeight(grams: number): string {
+  return `${(grams / 1000).toFixed(1)} kg`;
+}
+
+/** Seconds as hours and minutes: `6 h 04`, or an em dash when unknown. */
+export function formatDuration(seconds: number | null): string {
+  if (seconds === null) {
+    return "—";
+  }
+  const minutes = Math.round(seconds / 60);
+  return `${String(Math.floor(minutes / 60))} h ${String(minutes % 60).padStart(2, "0")}`;
+}
+
+/** The hour and minute of an instant, on the courier's clock. */
+export function formatTime(iso: string, timeZone: string): string {
+  return new Intl.DateTimeFormat("en-GB", {
+    timeZone,
+    hourCycle: "h23",
+    hour: "2-digit",
+    minute: "2-digit",
+  }).format(new Date(iso));
+}
+
+/** Street and city on one line. A city already typed in the street is not repeated. */
+export function formatPlace(street: string | null, city: string | null): string {
+  if (street === null || street === "") {
+    return city ?? "—";
+  }
+  return city === null || street.toLowerCase().includes(city.toLowerCase())
+    ? street
+    : `${street}, ${city}`;
+}

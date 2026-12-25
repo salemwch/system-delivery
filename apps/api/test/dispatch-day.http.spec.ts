@@ -190,7 +190,7 @@ describe("a dispatcher's day over HTTP", () => {
     readonly contactPhone: string;
     readonly merchantName: string;
     readonly located: boolean;
-    readonly heldAt: { readonly type: string } | null;
+    readonly heldAt: { readonly type: string; readonly id: string } | null;
     readonly attemptCount: number;
   }
 
@@ -300,7 +300,7 @@ describe("a dispatcher's day over HTTP", () => {
     expect(waiting[0]).toMatchObject({
       merchantName: "Boutique Farah",
       located: true,
-      heldAt: { type: "HUB" },
+      heldAt: { type: "HUB", id: hubId },
     });
 
     const routeId = await publish([first, second]);
@@ -800,7 +800,7 @@ describe("a dispatcher's day over HTTP", () => {
       ready: 1,
       notCollected: 1,
       inTransit: 0,
-      unlocated: 0,
+      addressesToCheck: 0,
       outWithoutRoute: 0,
       lateRoutes: 0,
       openExceptions: 0,

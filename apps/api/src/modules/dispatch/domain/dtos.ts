@@ -75,7 +75,7 @@ const legStages = ["READY", "NOT_COLLECTED", "IN_TRANSIT"] as const;
 export const workQueueSchema = z.strictObject({
   limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.string().min(1).max(200).optional(),
-  /** READY by default: what a driver could take today. */
+  /** READY is what a driver could take today. Every stage when absent. */
   stage: z.enum(legStages).optional(),
   /** The parcels held at one hub. */
   hubId: z.uuid().optional(),

@@ -147,21 +147,6 @@ export interface HubSummary {
   readonly status: string;
 }
 
-export interface RouteSummary {
-  readonly id: string;
-  readonly code: string;
-  readonly status: string;
-  /** No driver NAME — the route carries an id only. */
-  readonly driverId: string | null;
-  readonly vehicleId: string | null;
-  readonly plannedDate: string;
-  readonly stopCount: number;
-  /** Metres, and null until the route is optimised. */
-  readonly plannedDistanceM: number | null;
-  readonly actualDistanceM: number | null;
-  readonly createdAt: string;
-}
-
 export interface ManifestSummary {
   readonly id: string;
   readonly code: string;
@@ -347,15 +332,27 @@ export async function fetchShipmentEvents(id: string): Promise<readonly Shipment
 export async function fetchDrivers(
   cursor?: string | null,
   limit = 50,
+  status?: string,
 ): Promise<PaginatedResult<DriverSummary>> {
-  return fetchPage<DriverSummary>("/v1/drivers", cursor, limit);
+  return fetchPage<DriverSummary>(
+    "/v1/drivers",
+    cursor,
+    limit,
+    status === undefined ? {} : { status },
+  );
 }
 
 export async function fetchVehicles(
   cursor?: string | null,
   limit = 50,
+  status?: string,
 ): Promise<PaginatedResult<VehicleSummary>> {
-  return fetchPage<VehicleSummary>("/v1/vehicles", cursor, limit);
+  return fetchPage<VehicleSummary>(
+    "/v1/vehicles",
+    cursor,
+    limit,
+    status === undefined ? {} : { status },
+  );
 }
 
 export async function fetchMerchants(
@@ -383,13 +380,6 @@ export async function fetchMerchantStats(id: string): Promise<MerchantStats> {
 
 export async function fetchHubs(): Promise<PaginatedResult<HubSummary>> {
   return fetchPage<HubSummary>("/v1/hubs", null, 100);
-}
-
-export async function fetchRoutes(
-  cursor?: string | null,
-  limit = 25,
-): Promise<PaginatedResult<RouteSummary>> {
-  return fetchPage<RouteSummary>("/v1/routes", cursor, limit);
 }
 
 export async function fetchManifests(

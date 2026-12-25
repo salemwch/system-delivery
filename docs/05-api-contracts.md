@@ -611,7 +611,7 @@ Job result:
 
 Added 2026-12-25. Permission `route:create`.
 
-- **`work-queue`** lists every leg nobody has planned, in due order: `stage` is `READY` (at a hub, or with a driver after a failed attempt), `NOT_COLLECTED` or `IN_TRANSIT`. Filters: `hubId`, `city`, `needsReview` (the pin is a guess, so the parcel cannot be planned), `q` (tracking number, name or phone). Keyset cursor.
+- **`work-queue`** lists every leg nobody has planned, in due order: `stage` is `READY` (at a hub, or with a driver after a failed attempt), `NOT_COLLECTED` or `IN_TRANSIT`, every one of them when it is absent. Filters: `hubId`, `city`, `needsReview` (the pin is a guess, so the parcel cannot be planned), `q` (tracking number, name or phone). Keyset cursor.
 - **`exceptions`** lists what a dispatcher must decide, open ones by default. `POST /exceptions/{id}/resolve` `{ "resolution": "..." }` closes one; the text is audited.
 - **`suggest-routes`** `POST { "legIds": [...], "plannedDate": "..." }` ranks that day's drafts by the distance they would gain, each with its reasons.
 - **`overview`** counts the queue by stage, the routes by status and the open exceptions.

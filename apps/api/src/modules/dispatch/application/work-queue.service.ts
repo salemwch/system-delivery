@@ -46,7 +46,11 @@ export interface WorkQueueItem {
   readonly weightGrams: number;
   readonly attemptCount: number;
   readonly dueAt: Date;
-  readonly heldAt: { readonly type: "HUB" | "DRIVER"; readonly name: string } | null;
+  readonly heldAt: {
+    readonly type: "HUB" | "DRIVER";
+    readonly id: string;
+    readonly name: string;
+  } | null;
   readonly codAmountMinor: bigint;
   readonly currency: string;
 }
@@ -61,8 +65,8 @@ export interface DispatchOverview {
   readonly ready: number;
   readonly notCollected: number;
   readonly inTransit: number;
-  /** Planned nowhere and impossible to plan until the address is placed. */
-  readonly unlocated: number;
+  /** Waiting, and impossible to plan until somebody places the address. */
+  readonly addressesToCheck: number;
   /** Out for delivery on no route on the road: cancelled, skipped or left open. */
   readonly outWithoutRoute: number;
   readonly lateRoutes: number;
@@ -104,6 +108,10 @@ const UNPLANNED = sql`
        and rs.status in ('PENDING', 'ARRIVED')
        and r.status in ('DRAFT', 'OPTIMIZING', 'PUBLISHED', 'IN_PROGRESS'))`;
 
+/** No position, or one the geocoder only guessed: it cannot go on a route yet. */
+const NEEDS_REVIEW = sql`
+  (a.location is null or coalesce(a.geocode_confidence, 0) < ${AUTO_DISPATCH_CONFIDENCE_FLOOR})`;
+
 /** When it should be out: the agreed retry, else the promise, else oldest first. */
 const DUE = sql`coalesce(s.next_attempt_at, s.promised_to, s.created_at)`;
 
@@ -140,10 +148,10 @@ export class WorkQueueService {
                case when l.leg_type = 'RETURN' then s.sender_phone else s.recipient_phone end
                  as contact_phone,
                a.id as address_id, a.location is not null as located,
-               coalesce(a.geocode_confidence, 0) < ${AUTO_DISPATCH_CONFIDENCE_FLOOR} as needs_review,
+               ${NEEDS_REVIEW} as needs_review,
                s.parcel_count, s.weight_grams, s.attempt_count,
                to_char(${DUE} at time zone 'UTC', 'YYYY-MM-DD"T"HH24:MI:SS.US"Z"') as due_at,
-               s.current_custody_type as custody_type,
+               s.current_custody_type as custody_type, s.current_custody_id as custody_id,
                coalesce(h.name, d.full_name) as custody_name,
                case when l.leg_type = 'RETURN' then 0 else s.cod_amount_minor end::text
                  as cod_amount_minor,
@@ -184,8 +192,9 @@ export class WorkQueueService {
           dueAt: new Date(row.due_at),
           heldAt:
             (row.custody_type === "HUB" || row.custody_type === "DRIVER") &&
+            row.custody_id !== null &&
             row.custody_name !== null
-              ? { type: row.custody_type, name: row.custody_name }
+              ? { type: row.custody_type, id: row.custody_id, name: row.custody_name }
               : null,
           codAmountMinor: BigInt(row.cod_amount_minor),
           currency: row.currency,
@@ -202,13 +211,13 @@ export class WorkQueueService {
         ready: number;
         not_collected: number;
         in_transit: number;
-        unlocated: number;
+        addresses_to_check: number;
         out_without_route: number;
         late_routes: number;
         open_exceptions: number;
       }>(sql`
         with waiting as (
-          select s.status, a.location is null as unlocated
+          select s.status, ${NEEDS_REVIEW} as needs_review
             from shipment_legs l
             join shipments s on s.id = l.shipment_id
             left join addresses a on a.id = ${TARGET_ADDRESS}
@@ -216,7 +225,7 @@ export class WorkQueueService {
         select count(*) filter (where ${statusIn("READY")})::int as ready,
                count(*) filter (where ${statusIn("NOT_COLLECTED")})::int as not_collected,
                count(*) filter (where ${statusIn("IN_TRANSIT")})::int as in_transit,
-               count(*) filter (where status <> 'OUT_FOR_DELIVERY' and unlocated)::int as unlocated,
+               count(*) filter (where ${statusIn()} and needs_review)::int as addresses_to_check,
                count(*) filter (where status = 'OUT_FOR_DELIVERY')::int as out_without_route,
                (select count(*) from routes r
                  where (r.status = 'PUBLISHED' and r.planned_start_at < now() - interval '15 minutes')
@@ -236,7 +245,7 @@ export class WorkQueueService {
       ready: row.ready,
       notCollected: row.not_collected,
       inTransit: row.in_transit,
-      unlocated: row.unlocated,
+      addressesToCheck: row.addresses_to_check,
       outWithoutRoute: row.out_without_route,
       lateRoutes: row.late_routes,
       openExceptions: row.open_exceptions,
@@ -336,30 +345,30 @@ interface QueueRow extends Record<string, unknown> {
   readonly attempt_count: number;
   readonly due_at: string;
   readonly custody_type: string | null;
+  readonly custody_id: string | null;
   readonly custody_name: string | null;
   readonly cod_amount_minor: string;
   readonly currency: string;
 }
 
-function statusIn(stage: LegStage): SQL {
+/** Parcels at one stage, or at any of them. */
+function statusIn(stage?: LegStage): SQL {
+  const statuses =
+    stage === undefined ? Object.values(STAGE_STATUSES).flat() : STAGE_STATUSES[stage];
   return sql`status in (${sql.join(
-    STAGE_STATUSES[stage].map((status) => sql`${status}`),
+    statuses.map((status) => sql`${status}`),
     sql`, `,
   )})`;
 }
 
 function filtersOf(dto: WorkQueueInput): SQL {
   const filters: SQL[] = [
-    sql`s.${statusIn(dto.stage ?? "READY")}`,
+    sql`s.${statusIn(dto.stage)}`,
     ...(dto.hubId === undefined
       ? []
       : [sql`s.current_custody_type = 'HUB' and s.current_custody_id = ${dto.hubId}`]),
     ...(dto.city === undefined ? [] : [sql`lower(a.city) = lower(${dto.city})`]),
-    ...(dto.needsReview === "true"
-      ? [
-          sql`(a.location is null or coalesce(a.geocode_confidence, 0) < ${AUTO_DISPATCH_CONFIDENCE_FLOOR})`,
-        ]
-      : []),
+    ...(dto.needsReview === "true" ? [NEEDS_REVIEW] : []),
   ];
   if (dto.q !== undefined) {
     const like = containsPattern(dto.q);

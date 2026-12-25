@@ -3,6 +3,8 @@ import type { ZodError } from "zod";
 export interface FormState {
   readonly error: string | null;
   readonly fieldErrors: Readonly<Record<string, string>>;
+  /** What happened, when it worked but not in the usual way. */
+  readonly notice?: string;
 }
 
 export const INITIAL_STATE: FormState = { error: null, fieldErrors: {} };

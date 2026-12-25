@@ -88,6 +88,52 @@ const LABELS = {
     HUB_UNLOAD: ["تفريغ في المركز", "Déchargement au hub", "Unload at hub"],
     BREAK: ["استراحة", "Pause", "Break"],
   },
+  // Why a stop ended without a delivery, when the system decided it. A person's
+  // own reason is a sentence, and is shown as written.
+  stopReason: {
+    NO_PARCEL_DELIVERED: ["لم يُسلّم أي طرد", "Aucun colis livré", "No parcel delivered"],
+    PARCEL_NOT_ON_BOARD: [
+      "الطرد لم يكن في المركبة",
+      "Colis absent du véhicule",
+      "Parcel was not on board",
+    ],
+    PARCEL_CANCELLED: ["أُلغي الطرد", "Colis annulé", "Parcel cancelled"],
+  },
+  exception: {
+    OFFLINE_ITEM_REFUSED: [
+      "عملية سجّلها السائق ورفضها النظام",
+      "Action du chauffeur refusée par le système",
+      "Something the driver recorded was refused",
+    ],
+    STOP_SKIPPED: ["تم تخطي محطة", "Arrêt ignoré", "A stop was skipped"],
+    PARCEL_LEFT_BEHIND: [
+      "طرد لم يخرج مع جولته",
+      "Colis resté en arrière",
+      "A parcel did not leave with its route",
+    ],
+    MANIFEST_DISCREPANCY: [
+      "بيان نقل غير مطابق",
+      "Écart sur un manifeste",
+      "A manifest does not match",
+    ],
+    POD_FAR_FROM_ADDRESS: [
+      "تسليم سُجّل بعيدًا عن العنوان",
+      "Livraison enregistrée loin de l'adresse",
+      "Delivery recorded far from the address",
+    ],
+  },
+  leftBehind: {
+    HELD_BY_ANOTHER_DRIVER: ["مع سائق آخر", "Chez un autre chauffeur", "With another driver"],
+    AT_ANOTHER_HUB: ["في مركز آخر", "Dans un autre hub", "At another hub"],
+    IN_TRANSIT: ["ما زال بين المراكز", "Encore entre deux hubs", "Still between hubs"],
+    BACK_AT_HUB: ["أُعيد إلى المركز", "Revenu au hub", "Brought back to the hub"],
+  },
+  driverAction: {
+    DELIVERED: ["تسليم", "Livraison", "Delivery"],
+    FAILED: ["محاولة فاشلة", "Échec de livraison", "Failed attempt"],
+    RETURN_COMPLETED: ["إرجاع إلى التاجر", "Retour au commerçant", "Return to the merchant"],
+    ADDRESS_CORRECTED: ["تصحيح موقع", "Correction de position", "Position correction"],
+  },
   manifest: {
     OPEN: ["قيد التعبئة", "En préparation", "Being filled"],
     SEALED: ["مختوم", "Scellé", "Sealed"],
