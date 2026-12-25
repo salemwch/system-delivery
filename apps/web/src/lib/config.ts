@@ -40,6 +40,16 @@ export function timezone(): string {
   return optional("WEB_TIMEZONE", "Africa/Tunis");
 }
 
+/**
+ * The street map drawn under the pins: any MapLibre style, from whichever tile
+ * provider the courier has an account with. Unset, the pins are drawn on a plain
+ * ground, which still shows who is where relative to the hubs and the stops.
+ */
+export function mapStyleUrl(): string | null {
+  const url = optional("MAP_STYLE_URL", "");
+  return url === "" ? null : new URL(url).href;
+}
+
 export function isProduction(): boolean {
   return process.env["NODE_ENV"] === "production";
 }

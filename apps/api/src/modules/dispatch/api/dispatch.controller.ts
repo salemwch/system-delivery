@@ -11,11 +11,13 @@ import type { ExceptionView } from "../application/exception.service.js";
 import { mayReadCod } from "../application/manifest-response.js";
 import { WorkQueueService } from "../application/work-queue.service.js";
 import type {
+  DispatchMap,
   DispatchOverview,
   RouteSuggestion,
   WorkQueueItem,
 } from "../application/work-queue.service.js";
 import {
+  dispatchMapSchema,
   listExceptionsSchema,
   resolveExceptionSchema,
   suggestRoutesSchema,
@@ -51,6 +53,14 @@ export class DispatchController {
   @RequirePermissions("route:create")
   async overview(): Promise<DispatchOverview> {
     return this.queue.overview();
+  }
+
+  @Get("map")
+  @RequirePermissions("route:create")
+  async map(
+    @Query(zodBody(dispatchMapSchema)) query: z.infer<typeof dispatchMapSchema>,
+  ): Promise<DispatchMap> {
+    return this.queue.map(query);
   }
 
   @Get("work-queue")

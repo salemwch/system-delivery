@@ -19,6 +19,8 @@ export { POSITION_SOURCES } from "./domain/dtos.js";
 export type { PositionSource, PositionInput, IngestTelemetryInput } from "./domain/dtos.js";
 
 export { RealtimeGateway } from "./realtime/realtime.gateway.js";
+export { RealtimeEventHandler } from "./realtime/realtime-event.handler.js";
+export { RealtimePublishingModule } from "./realtime/realtime-publishing.module.js";
 export { registerRealtime } from "./realtime/realtime.plugin.js";
 export { RealtimeConnection } from "./realtime/realtime-connection.js";
 export type { Socket, DriverPositionUpdate } from "./realtime/realtime-connection.js";

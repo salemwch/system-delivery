@@ -20,7 +20,7 @@ import {
   ShipmentModule,
 } from "./modules/shipment/index.js";
 import { SupportModule } from "./modules/support/index.js";
-import { TrackingModule } from "./modules/tracking/index.js";
+import { RealtimeEventHandler, TrackingModule } from "./modules/tracking/index.js";
 import { AppConfigModule } from "./shared/config/config.module.js";
 import { AppConfigService } from "./shared/config/index.js";
 import { CryptoModule } from "./shared/crypto/crypto.module.js";
@@ -139,6 +139,7 @@ import { DatabaseModule } from "./shared/database/database.module.js";
         LedgerEventHandler,
         CodStatusEventHandler,
         DispatchEventHandler,
+        RealtimeEventHandler,
       ],
       useFactory: (
         notification: NotificationEventHandler,
@@ -146,7 +147,8 @@ import { DatabaseModule } from "./shared/database/database.module.js";
         ledger: LedgerEventHandler,
         codStatus: CodStatusEventHandler,
         dispatch: DispatchEventHandler,
-      ) => [notification, pickupScan, ledger, codStatus, dispatch],
+        realtime: RealtimeEventHandler,
+      ) => [notification, pickupScan, ledger, codStatus, dispatch, realtime],
     },
   ],
 })

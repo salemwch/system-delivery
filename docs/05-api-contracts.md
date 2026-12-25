@@ -607,14 +607,15 @@ Job result:
 
 **Amounts follow the permission (2026-12-25).** Without `cod:read_amount` (a dispatcher), `cod` and `summary.codExpected` are absent here and in the route summary; the distribution note prints a tick where cash is due. The driver of the route sees them: they collect it.
 
-### `GET /v1/dispatch/overview` · `/work-queue` · `/exceptions` — the board
+### `GET /v1/dispatch/overview` · `/map` · `/work-queue` · `/exceptions` — the board
 
 Added 2026-12-25. Permission `route:create`.
 
 - **`work-queue`** lists every leg nobody has planned, in due order: `stage` is `READY` (at a hub, or with a driver after a failed attempt), `NOT_COLLECTED` or `IN_TRANSIT`, every one of them when it is absent. Filters: `hubId`, `city`, `needsReview` (the pin is a guess, so the parcel cannot be planned), `q` (tracking number, name or phone). Keyset cursor.
 - **`exceptions`** lists what a dispatcher must decide, open ones by default. `POST /exceptions/{id}/resolve` `{ "resolution": "..." }` closes one; the text is audited.
 - **`suggest-routes`** `POST { "legIds": [...], "plannedDate": "..." }` ranks that day's drafts by the distance they would gain, each with its reasons.
-- **`overview`** counts the queue by stage, the routes by status and the open exceptions.
+- **`overview`** counts the queue by stage, the addresses to place, the late routes, the parcels out on no route and the open exceptions.
+- **`map?plannedDate=`** gives the positions for the live map: hubs, unplanned parcels that have one, and the stops of that day's routes. At most 2,000 of each, `truncated` when there were more. No names of recipients and no phones.
 
 ### `GET /v1/shipments/{id}/legs`
 
@@ -1021,11 +1022,11 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 
 ## 10. WebSocket (dispatcher)
 
-**`wss://api.<domain>/v1/realtime`** — JWT in handshake, re-validated on refresh.
+**`wss://api.<domain>/v1/realtime`** — access token in the handshake (`Authorization: Bearer`). The socket is closed with `4401` when that token expires; reconnect with a new one. Needs `driver:location:read_live`.
 
 **Client → server**
 ```json
-{ "op": "subscribe", "channels": ["drivers:viewport"], "viewport": { "bbox": [10.10, 36.79, 10.28, 36.90] } }
+{ "op": "subscribe", "channels": ["drivers:viewport"], "viewport": [10.10, 36.79, 10.28, 36.90] }
 { "op": "subscribe", "channels": ["route:018f7f10-...", "shipment:018f7b22-..."] }
 ```
 
@@ -1034,11 +1035,12 @@ Approve is rejected with `403 FORBIDDEN` when the approver created the draft —
 { "op": "positions", "ts": "2026-07-23T14:02:03Z",
   "drivers": [ { "id": "018f7a99-...", "lat": 36.8622, "lon": 10.1953, "hdg": 148, "spd": 5.1, "bat": 74 } ] }
 
-{ "op": "shipment_updated", "shipment": { "id": "018f7b22-...", "status": "DELIVERED", "etaAt": null } }
+{ "op": "shipment_updated", "shipment": { "id": "018f7b22-...", "trackingNumber": "SD-8K3M-92XQ", "status": "DELIVERED" } }
 
-{ "op": "alert", "severity": "warning", "code": "DRIVER_OFFLINE",
-  "driverId": "018f7a99-...", "lastSeenAt": "2026-07-23T13:42:00Z", "stopsRemaining": 14 }
+{ "op": "alert", "severity": "warning", "code": "MANIFEST_DISCREPANCY", "manifestId": "018f7a99-..." }
 ```
+
+`shipment_updated` carries the parcel's present status, not the one of the event that caused it, and goes to every dispatcher of the tenant. The worker's `realtime` consumer sends both.
 
 **Rules.** One coalesced `positions` frame per second per client (never one per driver) · viewport-scoped · server verifies tenant ownership of every subscription · under backpressure, drop superseded `positions` frames but **never** `shipment_updated` or `alert`.
 

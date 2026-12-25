@@ -13,9 +13,8 @@ import { ShiftService } from "../src/modules/fleet/application/shift.service.js"
 import type { ShiftContext } from "../src/modules/fleet/application/shift.service.js";
 import { VehicleService } from "../src/modules/fleet/application/vehicle.service.js";
 import { HubService } from "../src/modules/network/application/hub.service.js";
-import { TokenService } from "../src/modules/identity/application/token.service.js";
 import { OutboxService } from "../src/modules/platform/application/outbox.service.js";
-import { RealtimeGateway } from "../src/modules/tracking/realtime/realtime.gateway.js";
+import { RealtimePublisher } from "../src/modules/tracking/realtime/realtime.publisher.js";
 import { GeofenceMonitor } from "../src/modules/tracking/telemetry/geofence-monitor.js";
 import { PresenceService } from "../src/modules/tracking/telemetry/presence.service.js";
 import { TelemetryService } from "../src/modules/tracking/telemetry/telemetry.service.js";
@@ -31,7 +30,6 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
-import { stubConfig } from "./config.stub.js";
 
 /** A config stub — the real AppConfigService demands a fully valid environment. */
 function testConfig(overrides: Record<string, unknown> = {}) {
@@ -62,7 +60,6 @@ describe("tracking", () => {
   let db: DatabaseService;
   let telemetrySql: Sql;
   let valkey: Redis;
-  let realtimeSubscriber: Redis;
 
   let telemetry: TelemetryService;
   let writer: TelemetryWriter;
@@ -242,22 +239,12 @@ describe("tracking", () => {
     writer = new TelemetryWriter(telemetrySql, testConfig(), testLogger());
     presence = new PresenceService(valkey, testConfig());
     monitor = new GeofenceMonitor(db, outbox, valkey);
-    realtimeSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
-      maxRetriesPerRequest: null,
-    });
-    const realtime = new RealtimeGateway(
-      new TokenService(stubConfig()),
-      db,
-      valkey,
-      realtimeSubscriber,
-      testLogger(),
-    );
     telemetry = new TelemetryService(
       writer,
       presence,
       monitor,
       shifts,
-      realtime,
+      new RealtimePublisher(valkey, testLogger()),
       valkey,
       testConfig(),
     );
@@ -280,7 +267,6 @@ describe("tracking", () => {
 
   afterAll(async () => {
     await telemetrySql.end({ timeout: 5 });
-    await realtimeSubscriber.quit();
     await valkey.quit();
     await database.close();
   });

@@ -1,6 +1,7 @@
 import Link from "next/link";
 
 import { ExceptionList } from "@/components/exception-list";
+import { LiveMap } from "@/components/live-map";
 import { QueuePlanner } from "@/components/queue-planner";
 import { RouteDelay, RouteProgress } from "@/components/route-progress";
 import {
@@ -14,13 +15,15 @@ import {
   StatusBadge,
   Tabs,
 } from "@/components/ui";
-import { timezone } from "@/lib/config";
+import { mapStyleUrl, timezone } from "@/lib/config";
 import { translate } from "@/lib/copy";
 import { dayIn, toDay } from "@/lib/dates";
 import { DISPATCH } from "@/lib/dispatch-copy";
 import {
+  fetchDispatchMap,
   fetchDispatchOverview,
   fetchExceptions,
+  fetchLivePositions,
   fetchRouteChoices,
   fetchRoutes,
   fetchWorkQueue,
@@ -94,12 +97,14 @@ export default async function DispatchPage({
     ...((query.q ?? "").trim().length < 2 ? {} : filled("q", query.q)),
     ...(query.needsReview === "true" ? { needsReview: "true" } : {}),
   };
-  const [overview, waiting, exceptions, routes, choices] = await Promise.all([
+  const [overview, waiting, exceptions, routes, choices, places, positions] = await Promise.all([
     fetchDispatchOverview(),
     fetchWorkQueue(query.cursor, { ...(stage === ALL_STAGES ? {} : { stage }), ...filters }),
     fetchExceptions("OPEN", undefined, 5),
     fetchRoutes({ plannedDate: day }, undefined, 100),
     fetchRouteChoices(),
+    fetchDispatchMap(day),
+    hasPermission(session, P.DRIVER_LOCATION_LIVE) ? fetchLivePositions() : null,
   ]);
   const link = (change: Record<string, string>) =>
     `${base}?${new URLSearchParams({ day, stage, ...filters, ...change }).toString()}`;
@@ -147,6 +152,15 @@ export default async function DispatchPage({
           tone={overview.addressesToCheck === 0 ? "plain" : "attention"}
         />
       </div>
+
+      <LiveMap
+        places={places}
+        positions={positions}
+        driverNames={Object.fromEntries(choices.drivers.map((d) => [d.value, d.label]))}
+        styleUrl={mapStyleUrl()}
+        locale={locale}
+        timeZone={tz}
+      />
 
       <div className="grid items-start gap-6 xl:grid-cols-[minmax(0,3fr)_minmax(0,2fr)]">
         <section className="space-y-3">

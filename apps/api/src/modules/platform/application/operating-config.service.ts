@@ -89,7 +89,7 @@ const setSlaTemplateSchema = z.strictObject({
 });
 
 const holidaySchema = z.strictObject({
-  day: z.string().regex(/^\d{4}-\d{2}-\d{2}$/u, "must be YYYY-MM-DD"),
+  day: z.iso.date("must be YYYY-MM-DD"),
   label: z.string().trim().max(200).optional(),
 });
 

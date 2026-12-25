@@ -2,10 +2,11 @@
 
 import { randomUUID } from "node:crypto";
 
+import { refresh } from "next/cache";
 import { redirect, unstable_rethrow } from "next/navigation";
 import { z } from "zod";
 
-import { ApiError, apiFetch } from "./api";
+import { ApiError, apiFetch, ensureSession } from "./api";
 import { timezone } from "./config";
 import { inLocale } from "./copy";
 import { DISPATCH } from "./dispatch-copy";
@@ -32,6 +33,16 @@ const idList = z
   .transform((value) => value.split(","))
   .pipe(z.array(z.uuid()).min(1));
 const time = z.string().regex(/^\d{2}:\d{2}$/u, "format");
+
+/**
+ * Redraws the board with what is true now. An action rather than a render,
+ * because only an action can renew the session: a board left open all morning
+ * would otherwise throw away a half-filled form when its token expired.
+ */
+export async function refreshBoard(): Promise<void> {
+  await ensureSession();
+  refresh();
+}
 
 /** Puts the chosen parcels on a draft, or on a new route, and opens it. */
 export async function planParcels(

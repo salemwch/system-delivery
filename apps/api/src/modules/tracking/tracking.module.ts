@@ -12,6 +12,7 @@ import { IdentityModule } from "../identity/index.js";
 import { NetworkModule } from "../network/index.js";
 import { PlatformModule } from "../platform/index.js";
 import { DriverPositionController, TelemetryController } from "./api/telemetry.controller.js";
+import { RealtimePublishingModule } from "./realtime/realtime-publishing.module.js";
 import { RealtimeGateway } from "./realtime/realtime.gateway.js";
 import { GeofenceMonitor } from "./telemetry/geofence-monitor.js";
 import { PresenceService } from "./telemetry/presence.service.js";
@@ -36,7 +37,7 @@ import { REALTIME_SUBSCRIBER, TELEMETRY_POSTGRES_CLIENT } from "./tracking.token
  * business logic — which is why it depends only on platform, fleet, and network.
  */
 @Module({
-  imports: [PlatformModule, IdentityModule, FleetModule, NetworkModule],
+  imports: [PlatformModule, IdentityModule, FleetModule, NetworkModule, RealtimePublishingModule],
   controllers: [TelemetryController, DriverPositionController],
   providers: [
     {
@@ -83,7 +84,7 @@ import { REALTIME_SUBSCRIBER, TELEMETRY_POSTGRES_CLIENT } from "./tracking.token
     RealtimeGateway,
     TelemetryService,
   ],
-  exports: [TelemetryService, PresenceService, RealtimeGateway],
+  exports: [TelemetryService, PresenceService, RealtimeGateway, RealtimePublishingModule],
 })
 export class TrackingModule implements OnApplicationShutdown {
   constructor(

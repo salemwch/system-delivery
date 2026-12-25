@@ -10,10 +10,7 @@ import { z } from "zod";
 
 const nonEmpty = (label: string) => z.string().trim().min(1, `${label} is required`);
 
-const isoDate = z
-  .string()
-  .trim()
-  .regex(/^\d{4}-\d{2}-\d{2}$/u, "must be an ISO date, YYYY-MM-DD");
+const isoDate = z.iso.date("must be an ISO date, YYYY-MM-DD");
 
 export const createRouteSchema = z.strictObject({
   plannedDate: isoDate,
@@ -60,7 +57,7 @@ export const cancelRouteSchema = z.strictObject({
 export type CancelRouteInput = z.infer<typeof cancelRouteSchema>;
 
 export const listRoutesSchema = z.strictObject({
-  limit: z.number().int().min(1).max(200).optional(),
+  limit: z.coerce.number().int().min(1).max(200).optional(),
   cursor: z.uuid().optional(),
   status: z
     .enum(["DRAFT", "OPTIMIZING", "PUBLISHED", "IN_PROGRESS", "COMPLETED", "CANCELLED"])
@@ -86,6 +83,8 @@ export const workQueueSchema = z.strictObject({
   q: z.string().trim().min(2).max(100).optional(),
 });
 export type WorkQueueInput = z.infer<typeof workQueueSchema>;
+
+export const dispatchMapSchema = z.strictObject({ plannedDate: isoDate });
 
 export const suggestRoutesSchema = z.strictObject({
   legIds: z.array(z.uuid()).min(1).max(200),

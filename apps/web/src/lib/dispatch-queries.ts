@@ -193,6 +193,61 @@ export interface Choice {
 }
 
 /** Who can drive, with what, from where: only what can work today. */
+/** Where everything of the day is, for the live map. */
+export interface DispatchMap {
+  readonly hubs: readonly {
+    readonly id: string;
+    readonly name: string;
+    readonly lat: number;
+    readonly lng: number;
+  }[];
+  readonly waiting: readonly {
+    readonly shipmentId: string;
+    readonly trackingNumber: string;
+    readonly needsReview: boolean;
+    readonly lat: number;
+    readonly lng: number;
+  }[];
+  readonly stops: readonly {
+    readonly id: string;
+    readonly routeId: string;
+    readonly routeCode: string;
+    readonly driverName: string | null;
+    readonly sequence: number;
+    readonly status: string;
+    readonly lat: number;
+    readonly lng: number;
+  }[];
+  readonly truncated: boolean;
+}
+
+/** A driver's latest position. `bat` is a percentage; `at` when it was measured. */
+export interface LivePosition {
+  readonly driverId: string;
+  readonly lat: number;
+  readonly lon: number;
+  readonly hdg: number | null;
+  readonly bat: number | null;
+  readonly at: string;
+}
+
+export async function fetchDispatchMap(plannedDate: string): Promise<DispatchMap> {
+  return apiFetch<DispatchMap>(`/v1/dispatch/map?plannedDate=${plannedDate}`);
+}
+
+/** Every driver online, and when the list was made. */
+export interface LivePositions {
+  readonly at: string;
+  readonly positions: readonly LivePosition[];
+}
+
+export async function fetchLivePositions(): Promise<LivePositions> {
+  // Before asking: a move during the request is newer than this list.
+  const at = new Date().toISOString();
+  const { data } = await apiFetch<{ data: readonly LivePosition[] }>("/v1/drivers/positions/live");
+  return { at, positions: data };
+}
+
 export async function fetchRouteChoices(): Promise<{
   readonly drivers: readonly Choice[];
   readonly vehicles: readonly Choice[];

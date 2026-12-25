@@ -9,7 +9,7 @@ import { VALKEY_CLIENT } from "../../../shared/valkey/index.js";
 import { ShiftService } from "../../fleet/index.js";
 import { ingestTelemetrySchema, sourceCode } from "../domain/dtos.js";
 import type { PositionInput } from "../domain/dtos.js";
-import { RealtimeGateway } from "../realtime/realtime.gateway.js";
+import { RealtimePublisher } from "../realtime/realtime.publisher.js";
 import { GeofenceMonitor } from "./geofence-monitor.js";
 import { PresenceService } from "./presence.service.js";
 import { TelemetryWriter } from "./telemetry-writer.js";
@@ -65,7 +65,7 @@ export class TelemetryService {
     private readonly presence: PresenceService,
     private readonly geofences: GeofenceMonitor,
     private readonly shifts: ShiftService,
-    private readonly realtime: RealtimeGateway,
+    private readonly realtime: RealtimePublisher,
     @Inject(VALKEY_CLIENT) private readonly valkey: Redis,
     config: AppConfigService,
   ) {

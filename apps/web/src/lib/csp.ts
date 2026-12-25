@@ -1,4 +1,4 @@
-import { isProduction } from "./config";
+import { isProduction, mapStyleUrl } from "./config";
 
 /**
  * The Content-Security-Policy, built per request around a fresh nonce.
@@ -32,6 +32,10 @@ export function newNonce(): string {
 
 export function contentSecurityPolicy(nonce: string): string {
   const dev = !isProduction();
+  const mapStyle = mapStyleUrl();
+  // The style, its tiles, sprites and fonts, all fetched by MapLibre. A style
+  // that keeps its tiles on another host needs that host here as well.
+  const mapHost = mapStyle === null ? "" : ` ${new URL(mapStyle).origin}`;
 
   const directives = [
     "default-src 'none'",
@@ -64,8 +68,9 @@ export function contentSecurityPolicy(nonce: string): string {
 
     // `ws:` for Turbopack HMR, which is a different scheme from `'self'` and is
     // therefore not covered by it.
-    `connect-src 'self'${dev ? " ws: http://localhost:*" : ""}`,
+    `connect-src 'self'${mapHost}${dev ? " ws: http://localhost:*" : ""}`,
 
+    // MapLibre parses tiles in a worker, served by this app.
     "worker-src 'self' blob:",
     "form-action 'self'",
     "base-uri 'none'",

@@ -2,7 +2,9 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
+import { TokenService, permissionsForRoles } from "../src/modules/identity/index.js";
 import { ShipmentService } from "../src/modules/shipment/index.js";
+import { RealtimeGateway } from "../src/modules/tracking/index.js";
 import { TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
 import { startTestApp } from "./app.harness.js";
 import type { TestApp, TestCaller } from "./app.harness.js";
@@ -776,7 +778,7 @@ describe("a dispatcher's day over HTTP", () => {
     const id = await atHub();
     const routeId = await publish([id]);
     for (const caller of [driverCaller, { tenantId, roles: ["MERCHANT"] as const, merchantId }]) {
-      for (const path of ["overview", "work-queue", "exceptions"]) {
+      for (const path of ["overview", "work-queue", "exceptions", "map?plannedDate=2026-12-25"]) {
         expect(await refused(caller, "GET", `/v1/dispatch/${path}`)).toBe("FORBIDDEN");
       }
     }
@@ -792,6 +794,87 @@ describe("a dispatcher's day over HTTP", () => {
     expect(await note(dispatcher)).not.toContain("45,000");
     expect(await note(owner)).toContain("45,000");
   });
+
+  it("puts what is waiting and the day's stops on the map", async () => {
+    const [planned, waiting] = [await atHub(), await atHub({ to: LA_MARSA })];
+    const routeId = await publish([planned]);
+    const map = await ok<{
+      hubs: { id: string }[];
+      waiting: object[];
+      stops: object[];
+      truncated: boolean;
+    }>(dispatcher, "GET", `/v1/dispatch/map?plannedDate=${tunisToday()}`);
+
+    expect(map.hubs.map((hub) => hub.id)).toEqual([hubId]);
+    expect(map.waiting).toEqual([
+      {
+        shipmentId: waiting,
+        trackingNumber: (await shipment(waiting)).trackingNumber,
+        needsReview: false,
+        lat: expect.closeTo(LA_MARSA.lat, 5) as number,
+        lng: expect.closeTo(LA_MARSA.lng, 5) as number,
+      },
+    ]);
+    expect(map.stops).toMatchObject([{ routeId, sequence: 0, status: "PENDING" }]);
+    expect(map.truncated).toBe(false);
+    // A date nobody can be given is refused, not passed to the database.
+    expect(await refused(dispatcher, "GET", "/v1/dispatch/map?plannedDate=2026-02-31")).toBe(
+      "VALIDATION_FAILED",
+    );
+    expect(await refused(dispatcher, "GET", "/v1/routes?plannedDate=2026-02-31")).toBe(
+      "VALIDATION_FAILED",
+    );
+  });
+
+  it("tells the dispatchers watching when a parcel moves, and no other courier's", async () => {
+    const gateway = app.nest.get(RealtimeGateway, { strict: false });
+    const elsewhere = await createTenant(app.database.migrator, "elsewhere");
+    tenants.push(elsewhere);
+    const mine = await watch(gateway, tenantId);
+    const theirs = await watch(gateway, elsewhere);
+
+    const id = await atHub();
+    await app.deliverEvents(tenantId);
+    await expect
+      .poll(() => {
+        gateway.flushAll(new Date());
+        return mine;
+      })
+      .toContainEqual({
+        op: "shipment_updated",
+        shipment: {
+          id,
+          trackingNumber: (await shipment(id)).trackingNumber,
+          status: "AT_HUB",
+        },
+      });
+    expect(theirs).toEqual([]);
+  });
+
+  /** Everything a dispatcher's open socket is sent. */
+  async function watch(gateway: RealtimeGateway, watcherTenant: string): Promise<unknown[]> {
+    const received: unknown[] = [];
+    const { token } = await app.nest.get(TokenService, { strict: false }).issueAccessToken({
+      userId: randomUUID(),
+      tenantId: watcherTenant,
+      actorType: "user",
+      roles: ["DISPATCHER"],
+      permissions: permissionsForRoles(["DISPATCHER"]),
+      hubScope: [],
+      merchantId: null,
+      sessionId: randomUUID(),
+    });
+    const connection = await gateway.accept(
+      {
+        send: (data) => received.push(JSON.parse(data)),
+        close: () => undefined,
+        bufferedAmount: 0,
+      },
+      token,
+    );
+    expect(connection).not.toBeNull();
+    return received;
+  }
 
   it("counts what needs attention", async () => {
     await atHub();

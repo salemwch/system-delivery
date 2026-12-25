@@ -2,11 +2,9 @@ import websocket from "@fastify/websocket";
 import type { WebSocket } from "@fastify/websocket";
 import type { FastifyInstance, FastifyRequest } from "fastify";
 
+import { CLOSE_UNAUTHORIZED } from "./realtime-connection.js";
 import type { RealtimeConnection } from "./realtime-connection.js";
 import type { RealtimeGateway } from "./realtime.gateway.js";
-
-/** Close codes. 4401 is the conventional application-level "unauthorized". */
-const CLOSE_UNAUTHORIZED = 4_401;
 
 /**
  * Registers `GET /v1/realtime` as a WebSocket endpoint.

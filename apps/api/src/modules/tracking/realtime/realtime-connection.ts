@@ -2,6 +2,9 @@ import type { Principal } from "../../identity/index.js";
 import { withinBbox } from "./protocol.js";
 import type { Bbox, PositionFrameEntry, ServerMessage } from "./protocol.js";
 
+/** Close code: 4401 is the conventional application-level "unauthorized". */
+export const CLOSE_UNAUTHORIZED = 4_401;
+
 /** The transport, narrowed to what a connection actually needs. */
 export interface Socket {
   send(data: string): void;
@@ -62,6 +65,8 @@ export class RealtimeConnection {
   constructor(
     readonly principal: Principal,
     private readonly socket: Socket,
+    /** When the access token that opened this socket stops being valid. */
+    readonly expiresAt: Date,
   ) {}
 
   get tenantId(): string {

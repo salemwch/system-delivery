@@ -52,6 +52,8 @@ interface AccessTokenClaims {
   /** The merchant a MERCHANT user is scoped to. Absent for every other role. */
   readonly mid?: string;
   readonly sid: string;
+  /** Seconds since the epoch (RFC 7519 §4.1.4). */
+  readonly exp: number;
 }
 
 /**
@@ -193,13 +195,14 @@ export class TokenService {
     try {
       const payload = await this.verify(token, ACCESS_TOKEN_TYPE);
 
-      const { sub, tid, typ, rol, hub, mid, sid } = payload as Record<string, unknown>;
+      const { sub, tid, typ, rol, hub, mid, sid, exp } = payload as Record<string, unknown>;
 
       if (
         typeof sub !== "string" ||
         typeof tid !== "string" ||
         (typ !== "user" && typ !== "driver") ||
         typeof sid !== "string" ||
+        typeof exp !== "number" ||
         !Array.isArray(rol) ||
         !Array.isArray(hub)
       ) {
@@ -221,6 +224,7 @@ export class TokenService {
         tid,
         typ,
         sid,
+        exp,
         rol: roles,
         hub: hub.filter((value): value is string => typeof value === "string"),
         ...(typeof mid === "string" ? { mid } : {}),
@@ -243,20 +247,30 @@ export class TokenService {
    * and carrying an unknown role are all indistinguishable to the caller.
    */
   async authenticate(token: string): Promise<Principal | null> {
+    return (await this.authenticateUntil(token))?.principal ?? null;
+  }
+
+  /** The same, for a caller that outlives one request and must stop at expiry. */
+  async authenticateUntil(
+    token: string,
+  ): Promise<{ readonly principal: Principal; readonly expiresAt: Date } | null> {
     const claims = await this.verifyAccessToken(token);
     if (claims === null) {
       return null;
     }
     const roles = claims.rol.filter((role): role is Role => KNOWN_ROLES.has(role));
     return {
-      userId: claims.sub,
-      tenantId: claims.tid,
-      actorType: claims.typ,
-      roles,
-      permissions: permissionsForRoles(roles),
-      hubScope: claims.hub,
-      merchantId: claims.mid ?? null,
-      sessionId: claims.sid,
+      principal: {
+        userId: claims.sub,
+        tenantId: claims.tid,
+        actorType: claims.typ,
+        roles,
+        permissions: permissionsForRoles(roles),
+        hubScope: claims.hub,
+        merchantId: claims.mid ?? null,
+        sessionId: claims.sid,
+      },
+      expiresAt: new Date(claims.exp * 1_000),
     };
   }
 

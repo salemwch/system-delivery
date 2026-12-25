@@ -9,6 +9,7 @@ import type { Principal } from "../src/modules/identity/application/token.servic
 import { permissionsForRoles } from "../src/modules/identity/domain/permissions.js";
 import type { Role } from "../src/modules/identity/domain/permissions.js";
 import { RealtimeGateway } from "../src/modules/tracking/realtime/realtime.gateway.js";
+import { RealtimePublisher } from "../src/modules/tracking/realtime/realtime.publisher.js";
 import { RealtimeConnection } from "../src/modules/tracking/realtime/realtime-connection.js";
 import type { Socket } from "../src/modules/tracking/realtime/realtime-connection.js";
 import { withinBbox } from "../src/modules/tracking/realtime/protocol.js";
@@ -27,6 +28,8 @@ function testLogger(): PinoLogger {
  * A socket that records what was written, with a settable `bufferedAmount` so
  * backpressure is asserted deterministically rather than by flooding a real one.
  */
+const IN_AN_HOUR = new Date(Date.now() + 3_600_000);
+
 class FakeSocket implements Socket {
   readonly sent: ServerMessage[] = [];
   bufferedAmount = 0;
@@ -56,6 +59,7 @@ describe("realtime", () => {
   let db: DatabaseService;
   let tokens: TokenService;
   let gateway: RealtimeGateway;
+  let publisher: RealtimePublisher;
   let valkey: Redis;
   let subscriber: Redis;
   let createdTenants: string[] = [];
@@ -86,7 +90,7 @@ describe("realtime", () => {
 
   /** A connection wired to a fake socket, bypassing the HTTP upgrade. */
   function connect(tenantId: string, socket: FakeSocket): RealtimeConnection {
-    return new RealtimeConnection(principalFor(tenantId), socket);
+    return new RealtimeConnection(principalFor(tenantId), socket, IN_AN_HOUR);
   }
 
   beforeAll(async () => {
@@ -96,7 +100,8 @@ describe("realtime", () => {
     valkey = new Redis(url);
     subscriber = new Redis(url, { maxRetriesPerRequest: null });
     tokens = new TokenService(stubConfig());
-    gateway = new RealtimeGateway(tokens, db, valkey, subscriber, testLogger());
+    gateway = new RealtimeGateway(tokens, db, subscriber, testLogger());
+    publisher = new RealtimePublisher(valkey, testLogger());
   }, 240_000);
 
   afterEach(async () => {
@@ -424,6 +429,20 @@ describe("realtime", () => {
       }
     });
 
+    it("ends with the token that opened it, so withdrawn access stops the map too", async () => {
+      const socket = new FakeSocket();
+      const connection = await gateway.accept(socket, await tokenFor(await seedTenant("rt-exp")));
+      if (connection === null) throw new Error("expected a connection");
+      const open = gateway.connectionCount;
+
+      gateway.flushAll(new Date(connection.expiresAt.getTime() - 1));
+      expect(socket.closed).toBe(false);
+
+      gateway.flushAll(connection.expiresAt);
+      expect(socket.closeCode).toBe(4_401);
+      expect(gateway.connectionCount).toBe(open - 1);
+    });
+
     it("rejects a missing, malformed, or foreign-signed token", async () => {
       const tenantId = await seedTenant("rt-reject");
       const otherIssuer = new TokenService(stubConfig({ JWT_SIGNING_KEY: testSigningKey() }));
@@ -544,7 +563,7 @@ describe("realtime", () => {
       const otherSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
         maxRetriesPerRequest: null,
       });
-      const otherInstance = new RealtimeGateway(tokens, db, valkey, otherSubscriber, testLogger());
+      const otherInstance = new RealtimeGateway(tokens, db, otherSubscriber, testLogger());
       otherInstance.onModuleInit();
 
       try {
@@ -554,7 +573,7 @@ describe("realtime", () => {
         connection.subscribe(["drivers:viewport"], undefined);
 
         const driverId = randomUUID();
-        gateway.publishPosition(tenantId, {
+        publisher.publishPosition(tenantId, {
           driverId,
           lat: 36.8,
           lon: 10.18,
@@ -583,7 +602,7 @@ describe("realtime", () => {
       const otherSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
         maxRetriesPerRequest: null,
       });
-      const instance = new RealtimeGateway(tokens, db, valkey, otherSubscriber, testLogger());
+      const instance = new RealtimeGateway(tokens, db, otherSubscriber, testLogger());
       instance.onModuleInit();
 
       try {
@@ -592,7 +611,7 @@ describe("realtime", () => {
         if (connectionB === null) throw new Error("expected a connection");
         connectionB.subscribe(["drivers:viewport"], undefined);
 
-        instance.publishPosition(tenantA, {
+        publisher.publishPosition(tenantA, {
           driverId: randomUUID(),
           lat: 36.8,
           lon: 10.18,
@@ -644,7 +663,7 @@ describe("realtime", () => {
       const otherSubscriber = new Redis(process.env["VALKEY_URL"] ?? "redis://localhost:6379", {
         maxRetriesPerRequest: null,
       });
-      const instance = new RealtimeGateway(tokens, db, valkey, otherSubscriber, testLogger());
+      const instance = new RealtimeGateway(tokens, db, otherSubscriber, testLogger());
       instance.onModuleInit();
 
       const socket = new FakeSocket();

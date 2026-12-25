@@ -15,10 +15,7 @@ const e164 = z
   .trim()
   .regex(/^\+[1-9]\d{6,14}$/u, "must be an E.164 phone number, e.g. +21620123456");
 
-const isoDate = z
-  .string()
-  .trim()
-  .regex(/^\d{4}-\d{2}-\d{2}$/u, "must be an ISO date, YYYY-MM-DD");
+const isoDate = z.iso.date("must be an ISO date, YYYY-MM-DD");
 
 const locale = z.enum(["ar", "fr", "en"]);
 

@@ -24,6 +24,7 @@ import {
   PickupScanEventHandler,
   ShipmentModule,
 } from "./modules/shipment/index.js";
+import { RealtimeEventHandler, RealtimePublishingModule } from "./modules/tracking/index.js";
 import { AppConfigModule } from "./shared/config/config.module.js";
 import { AppConfigService } from "./shared/config/index.js";
 import { CryptoModule } from "./shared/crypto/crypto.module.js";
@@ -135,6 +136,8 @@ const CONSUMERS = [
   streamConsumer("cod-status", CodStatusEventHandler),
   // What happened to a parcel → the stop it was on, and the dispatcher's queue.
   streamConsumer("dispatch", DispatchEventHandler),
+  // Anything a parcel did → the dispatchers watching the board.
+  streamConsumer("realtime", RealtimeEventHandler),
 ];
 
 /**
@@ -167,6 +170,7 @@ const CONSUMERS = [
     FinanceModule,
     ShipmentModule,
     DispatchModule,
+    RealtimePublishingModule,
     LoggerModule.forRootAsync({
       imports: [AppConfigModule],
       inject: [AppConfigService],

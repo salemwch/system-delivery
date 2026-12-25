@@ -14,7 +14,7 @@ import type { PlanningLeg } from "../../shipment/index.js";
 import { DatabaseService, containsPattern } from "../../../shared/database/index.js";
 import { ValidationError } from "../../../shared/errors/index.js";
 import { parseWithZod } from "../../../shared/http/index.js";
-import { suggestRoutesSchema, workQueueSchema } from "../domain/dtos.js";
+import { dispatchMapSchema, suggestRoutesSchema, workQueueSchema } from "../domain/dtos.js";
 import type { WorkQueueInput } from "../domain/dtos.js";
 import { haversineMetres } from "../domain/geo.js";
 import type { LatLng } from "../domain/geo.js";
@@ -73,6 +73,32 @@ export interface DispatchOverview {
   readonly openExceptions: number;
 }
 
+/** What the live map draws around the drivers (docs/08 §4.2). */
+export interface DispatchMap {
+  readonly hubs: readonly { id: string; name: string; lat: number; lng: number }[];
+  /** Parcels nobody has planned. Those without a position are not here. */
+  readonly waiting: readonly {
+    readonly shipmentId: string;
+    readonly trackingNumber: string;
+    readonly needsReview: boolean;
+    readonly lat: number;
+    readonly lng: number;
+  }[];
+  /** The day's stops, on every route still to be driven or being driven. */
+  readonly stops: readonly {
+    readonly id: string;
+    readonly routeId: string;
+    readonly routeCode: string;
+    readonly driverName: string | null;
+    readonly sequence: number;
+    readonly status: string;
+    readonly lat: number;
+    readonly lng: number;
+  }[];
+  /** More pins than a map can usefully show: the oldest are drawn. */
+  readonly truncated: boolean;
+}
+
 /** A draft these parcels could join, with the reasons to choose it or not. */
 export interface RouteSuggestion {
   readonly routeId: string;
@@ -91,6 +117,9 @@ export interface RouteSuggestion {
 }
 
 const DEFAULT_PAGE_SIZE = 50;
+
+/** Pins of one kind on the map (docs/08 §12 asks for 2,000 at 60 fps). */
+const MAX_PINS = 2_000;
 
 /** Statuses a parcel can be planned from, by where it is. */
 const STAGE_STATUSES: Readonly<Record<LegStage, readonly string[]>> = {
@@ -250,6 +279,72 @@ export class WorkQueueService {
       lateRoutes: row.late_routes,
       openExceptions: row.open_exceptions,
     };
+  }
+
+  /** Positions only, no names or phones: the list beside the map has those. */
+  async map(input: unknown): Promise<DispatchMap> {
+    const { plannedDate } = parseWithZod(dispatchMapSchema, input);
+    return this.database.withTenant(async (tx) => {
+      const hubs = await tx.execute<{ id: string; name: string; lat: number; lng: number }>(sql`
+        select id, name, ST_Y(location::geometry) as lat, ST_X(location::geometry) as lng
+          from hubs where status = 'ACTIVE' order by name limit ${MAX_PINS}`);
+      const waiting = await tx.execute<{
+        shipment_id: string;
+        tracking_number: string;
+        needs_review: boolean;
+        lat: number;
+        lng: number;
+      }>(sql`
+        select s.id as shipment_id, s.tracking_number, ${NEEDS_REVIEW} as needs_review,
+               ST_Y(a.location::geometry) as lat, ST_X(a.location::geometry) as lng
+          from shipment_legs l
+          join shipments s on s.id = l.shipment_id
+          join addresses a on a.id = ${TARGET_ADDRESS}
+         where ${UNPLANNED} and s.${statusIn()} and a.location is not null
+         order by ${DUE}, l.id
+         limit ${MAX_PINS + 1}`);
+      const stops = await tx.execute<{
+        id: string;
+        route_id: string;
+        code: string;
+        driver_name: string | null;
+        sequence: number;
+        status: string;
+        lat: number;
+        lng: number;
+      }>(sql`
+        select rs.id, r.id as route_id, r.code, d.full_name as driver_name, rs.sequence, rs.status,
+               ST_Y(rs.location::geometry) as lat, ST_X(rs.location::geometry) as lng
+          from route_stops rs
+          join routes r on r.id = rs.route_id
+          left join drivers d on d.id = r.driver_id
+         where r.planned_date = ${plannedDate}
+           and r.status in ('DRAFT', 'OPTIMIZING', 'PUBLISHED', 'IN_PROGRESS')
+           and rs.location is not null
+         order by r.code, rs.sequence
+         limit ${MAX_PINS + 1}`);
+      return {
+        hubs,
+        waiting: waiting.slice(0, MAX_PINS).map((row) => ({
+          shipmentId: row.shipment_id,
+          trackingNumber: row.tracking_number,
+          needsReview: row.needs_review,
+          lat: row.lat,
+          lng: row.lng,
+        })),
+        stops: stops.slice(0, MAX_PINS).map((row) => ({
+          id: row.id,
+          routeId: row.route_id,
+          routeCode: row.code,
+          driverName: row.driver_name,
+          sequence: row.sequence,
+          status: row.status,
+          lat: row.lat,
+          lng: row.lng,
+        })),
+        truncated: waiting.length > MAX_PINS || stops.length > MAX_PINS,
+      };
+    });
   }
 
   /**

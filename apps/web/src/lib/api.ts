@@ -193,6 +193,11 @@ async function currentSession(): Promise<Session> {
   return redirectToRefresh();
 }
 
+/** Renews the session when it is about to end. For a Server Action only. */
+export async function ensureSession(): Promise<void> {
+  await currentSession();
+}
+
 /**
  * Whether this context may write cookies — true in a Server Action or Route
  * Handler, false during a render.

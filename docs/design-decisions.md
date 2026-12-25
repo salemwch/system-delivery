@@ -33,6 +33,7 @@ Read this file before proposing changes to a module. These decisions were made d
 
 ## Identity & Auth
 
+- A realtime socket ends when the token that opened it expires (`4401`). It used to live as long as the page, so somebody whose access was withdrawn kept watching the drivers
 - `TokenService.authenticate()` is the ONE implementation of "bearer token → Principal". Both `AuthGuard` and the WebSocket handshake call it
 - **TWO roles are scoped BELOW the tenant, in two different shapes.** MERCHANT → one merchant, `app.current_merchant_id` from the token's `mid` (0020, I24). COMMERCIAL → a *set* of merchants, `app.current_account_manager_id` (0030, I25). Both in RLS, never a `WHERE` clause
 - A merchant token without `mid`, or a non-merchant token carrying one, is **rejected outright** by `TokenService`
