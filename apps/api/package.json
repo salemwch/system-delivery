@@ -35,16 +35,17 @@
     "@nestjs/platform-fastify": "11.2.7",
     "@node-rs/argon2": "2.0.2",
     "@opentelemetry/api": "1.9.1",
-    "@opentelemetry/core": "2.10.0",
-    "@opentelemetry/exporter-trace-otlp-http": "0.221.0",
+    "@opentelemetry/core": "2.11.0",
+    "@opentelemetry/exporter-trace-otlp-http": "0.222.0",
     "@opentelemetry/instrumentation-fastify": "0.57.0",
-    "@opentelemetry/instrumentation-http": "0.221.0",
+    "@opentelemetry/instrumentation-http": "0.222.0",
     "@opentelemetry/instrumentation-ioredis": "0.68.0",
-    "@opentelemetry/resources": "2.10.0",
-    "@opentelemetry/sdk-node": "0.221.0",
+    "@opentelemetry/resources": "2.11.0",
+    "@opentelemetry/sdk-node": "0.222.0",
     "@opentelemetry/semantic-conventions": "1.43.0",
+    "bullmq": "6.9.2",
     "drizzle-orm": "0.45.2",
-    "fastify": "5.12.5",
+    "fastify": "5.12.10",
     "ioredis": "5.11.1",
     "jose": "6.2.4",
     "nestjs-pino": "4.6.1",
@@ -56,7 +57,7 @@
     "qrcode": "1.5.4",
     "reflect-metadata": "0.2.2",
     "rxjs": "7.8.2",
-    "zod": "4.1.13"
+    "zod": "4.6.7"
   },
   "devDependencies": {
     "@nestjs/cli": "11.0.24",
@@ -74,6 +75,6 @@
     "testcontainers": "12.0.4",
     "typescript": "5.9.3",
     "unplugin-swc": "1.5.7",
-    "vitest": "4.1.11"
+    "vitest": "4.1.12"
   }
 }
