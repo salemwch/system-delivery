@@ -68,6 +68,7 @@ import {
 import type { TestDatabase } from "./database.harness.js";
 import { dispatchServices } from "./dispatch.harness.js";
 import { driverService } from "./fleet.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * The driver app's offline sync over HTTP (docs/05 §5, docs/08 §8.1): real
@@ -110,7 +111,7 @@ describe("driver sync over HTTP", () => {
         const drivers = await tx<{ id: string }[]>`
           insert into drivers (tenant_id, user_id, employee_code, full_name, phone, status, employment_type)
           values (${tenant}, ${user.id}, ${`D-${randomUUID().slice(0, 6)}`}, 'Driver',
-                  ${`+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`},
+                  ${nextPhone()},
                   'ACTIVE', 'EMPLOYEE')
           returning id`;
         driverId = drivers[0]?.id ?? null;
@@ -152,7 +153,7 @@ describe("driver sync over HTTP", () => {
           senderPhone: "+21620000001",
           origin: { rawInput: "Tunis", countryCode: "TN", coordinates: { lat: 36.8, lng: 10.18 } },
           recipientName: "Recipient",
-          recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+          recipientPhone: nextPhone(),
           destination: {
             rawInput: "Sfax",
             countryCode: "TN",
@@ -195,7 +196,7 @@ describe("driver sync over HTTP", () => {
           senderPhone: "+21620000001",
           origin: { rawInput: "Tunis", countryCode: "TN", coordinates: { lat: 36.8, lng: 10.18 } },
           recipientName: "Route recipient",
-          recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+          recipientPhone: nextPhone(),
           destination: {
             rawInput: "Ariana",
             city: "Ariana",

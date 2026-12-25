@@ -2,7 +2,6 @@ import { randomUUID } from "node:crypto";
 
 import { afterAll, beforeAll, beforeEach, describe, expect, it } from "vitest";
 
-import { TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
 import { startTestApp } from "./app.harness.js";
 import type { TestApp, TestCaller } from "./app.harness.js";
 import {

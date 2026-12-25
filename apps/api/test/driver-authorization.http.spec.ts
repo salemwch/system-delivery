@@ -90,6 +90,7 @@ import { jpegFixture } from "./media.fixtures.js";
 import { createTestStorage } from "./storage.harness.js";
 import type { TestStorage } from "./storage.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * Driver authorization end to end over HTTP (invariants I26, I28, I29).
@@ -161,7 +162,7 @@ describe("driver authorization over HTTP", () => {
         const drivers = await tx<{ id: string }[]>`
           insert into drivers (tenant_id, user_id, employee_code, full_name, phone, status, employment_type)
           values (${tenantId}, ${user.id}, ${`D-${randomUUID().slice(0, 6)}`}, 'Driver',
-                  ${`+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`},
+                  ${nextPhone()},
                   'ACTIVE', 'EMPLOYEE')
           returning id`;
         driverId = drivers[0]?.id ?? null;

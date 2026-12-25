@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { ShipmentService } from "../src/modules/shipment/index.js";
 import { TenantContext, asTenantId } from "../src/shared/database/tenant-context.js";
 import type { TestApp } from "./app.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /** A parcel collected from its merchant, in this driver's hands, at the recipient's door. */
 export async function parcelAtTheDoor(
@@ -32,7 +33,7 @@ export async function parcelAtTheDoor(
           coordinates: { lat: 36.8, lng: 10.18 },
         },
         recipientName: "Ahmed",
-        recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+        recipientPhone: nextPhone(),
         destination: {
           rawInput: "Sfax",
           countryCode: "TN",

@@ -121,7 +121,7 @@ describe("moving parcels between hubs over HTTP", () => {
 
     expect(await add(manifest.id, parcel.trackingNumber)).toMatchObject({
       shipmentId: parcel.id,
-      recipientName: expect.any(String),
+      recipientName: expect.any(String) as string,
       scanStatus: "EXPECTED",
     });
     await ok(inTunis, "POST", `/v1/manifests/${manifest.id}/seal`, send());

@@ -16,6 +16,7 @@ import {
   withTenantContext,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * Nouveaux clients — the queue of shippers asking to be taken on.
@@ -74,7 +75,7 @@ describe("merchant applications", () => {
     return {
       businessName: "Boutique Yasmine",
       contactName: "Yasmine Ben Ali",
-      contactPhone: `+2162${Math.floor(1_000_000 + Math.random() * 8_999_999)}`,
+      contactPhone: nextPhone(),
       ...overrides,
     };
   }

@@ -33,6 +33,7 @@ import {
 import type { TestDatabase } from "./database.harness.js";
 import { dispatchServices } from "./dispatch.harness.js";
 import { driverService } from "./fleet.harness.js";
+import { nextCode, nextPhone } from "./unique.stub.js";
 
 /**
  * Dispatch module: routes, stops, the deterministic sequencer, publish/assign,
@@ -141,7 +142,7 @@ describe("dispatch", () => {
   ): Promise<string> {
     return asTenant(tenantId, async () => {
       const v = await vehicles.create({
-        plateNumber: `TUN-${Math.floor(Math.random() * 100000)}`,
+        plateNumber: nextCode("TUN"),
         type: "VAN",
         capacityParcels: 60,
         capacityWeightGrams: 500_000,
@@ -157,9 +158,9 @@ describe("dispatch", () => {
   ): Promise<string> {
     return asTenant(tenantId, async () => {
       const d = await drivers.create({
-        employeeCode: `D-${Math.floor(Math.random() * 100000)}`,
+        employeeCode: nextCode("D"),
         fullName: "Karim Trabelsi",
-        phone: `+2162${Math.floor(1000000 + Math.random() * 8999999)}`,
+        phone: nextPhone(),
         employmentType: "EMPLOYEE",
         ...overrides,
       });

@@ -29,6 +29,7 @@ import type { DriverLogin, TestDatabase } from "./database.harness.js";
 import { jpegFixture, pngFixture } from "./media.fixtures.js";
 import { createTestStorage } from "./storage.harness.js";
 import type { TestStorage } from "./storage.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * POD media end to end on a real database and a real S3 store (migration
@@ -77,7 +78,7 @@ describe("POD media", () => {
           senderPhone: "+21620000001",
           origin: { rawInput: "Tunis", countryCode: "TN", coordinates: { lat: 36.8, lng: 10.18 } },
           recipientName: "Recipient",
-          recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+          recipientPhone: nextPhone(),
           destination: {
             rawInput: "Sfax",
             countryCode: "TN",

@@ -26,6 +26,7 @@ import {
   seedStaffUser,
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * Complaints / réclamations (docs/02-domain-model.md §3.20).
@@ -86,7 +87,7 @@ describe("complaints", () => {
       (tx) => tx<{ id: string }[]>`
         insert into drivers (tenant_id, employee_code, full_name, phone, status, employment_type)
         values (${tenantId}, ${`D-${randomUUID().slice(0, 6)}`}, 'Test Driver',
-                ${`+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`},
+                ${nextPhone()},
                 'ACTIVE', 'EMPLOYEE')
         returning id
       `,

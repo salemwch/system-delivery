@@ -36,6 +36,7 @@ import type { DriverLogin, TestDatabase } from "./database.harness.js";
 import { dispatchServices } from "./dispatch.harness.js";
 import { driverService } from "./fleet.harness.js";
 import { workingWindow } from "./working-window.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * Driver read scope (invariant I28, migration 0045).
@@ -369,7 +370,7 @@ describe("driver read scope (I28)", () => {
               coordinates: { lat: 36.8, lng: 10.18 },
             },
             recipientName: "Route recipient",
-            recipientPhone: `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`,
+            recipientPhone: nextPhone(),
             destination: {
               rawInput: "Ariana",
               city: "Ariana",

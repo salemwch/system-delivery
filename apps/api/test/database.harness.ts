@@ -11,6 +11,7 @@ import {
 } from "../src/modules/platform/domain/operating-defaults.js";
 import { runMigrations } from "../src/shared/database/migrator.js";
 import { env } from "./test-services.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * Integration-test database harness.
@@ -165,7 +166,7 @@ export function seedStaffUser(migrator: Sql, tenantId: string): Promise<string> 
  */
 export async function seedDriverLogin(migrator: Sql, tenantId: string): Promise<DriverLogin> {
   const suffix = Math.random().toString(36).slice(2, 10);
-  const phone = `+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`;
+  const phone = nextPhone();
   return migrator.begin(async (tx) => {
     await tx`select set_config('app.current_tenant_id', ${tenantId}, true)`;
     const userId = await insertUser(tx, tenantId, "Test Driver");

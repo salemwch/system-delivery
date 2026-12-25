@@ -20,6 +20,7 @@ import {
 } from "./database.harness.js";
 import type { DriverLogin } from "./database.harness.js";
 import { tunisToday } from "./finance.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 const ARIANA = { lat: 36.8665, lng: 10.1647 };
 const LA_MARSA = { lat: 36.8782, lng: 10.3247 };
@@ -114,8 +115,7 @@ describe("a dispatcher's day over HTTP", () => {
   }
 
   async function parcel(options: ParcelOptions = {}): Promise<string> {
-    const phone =
-      options.phone ?? `+2162${String(Math.floor(Math.random() * 10_000_000)).padStart(7, "0")}`;
+    const phone = options.phone ?? nextPhone();
     const shipment = await ok<{ id: string }>(dispatcher, "POST", "/v1/shipments", {
       idempotencyKey: randomUUID(),
       merchantId,

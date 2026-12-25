@@ -30,6 +30,7 @@ import {
 } from "./database.harness.js";
 import type { DriverLogin, TestDatabase } from "./database.harness.js";
 import { workingWindow } from "./working-window.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 interface SeededShipment {
   readonly id: string;
@@ -1171,7 +1172,7 @@ describe("pickup", () => {
         (tx) => tx<{ id: string }[]>`
           insert into drivers (tenant_id, user_id, employee_code, full_name, phone, status, employment_type)
           values (${tenantId}, ${userId}, ${`D-${randomUUID().slice(0, 6)}`}, 'Driver',
-                  ${`+2162${String(Math.floor(Math.random() * 1_000_000)).padStart(6, "0")}`},
+                  ${nextPhone()},
                   ${status}, 'EMPLOYEE')
           returning id`,
       );

@@ -30,6 +30,7 @@ import {
 } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
 import { driverService } from "./fleet.harness.js";
+import { nextCode, nextPhone } from "./unique.stub.js";
 
 /** A config stub — the real AppConfigService demands a fully valid environment. */
 function testConfig(overrides: Record<string, unknown> = {}) {
@@ -112,7 +113,7 @@ describe("tracking", () => {
 
     return asTenant(tenantId, async () => {
       const vehicle = await vehicles.create({
-        plateNumber: `TUN-${Math.floor(Math.random() * 9000) + 1000}`,
+        plateNumber: nextCode("TUN"),
         type: "VAN",
         capacityWeightGrams: 500_000,
         capacityVolumeCm3: 4_000_000,
@@ -121,7 +122,7 @@ describe("tracking", () => {
       const driver = await driversSvc.create({
         employeeCode: `D-${Math.random().toString(36).slice(2, 8)}`,
         fullName: "Ali Ben Salah",
-        phone: `+2162${Math.floor(Math.random() * 9_000_000) + 1_000_000}`,
+        phone: nextPhone(),
         employmentType: "EMPLOYEE",
         userId,
       });
@@ -153,7 +154,7 @@ describe("tracking", () => {
       const driver = await driversSvc.create({
         employeeCode: `D-${Math.random().toString(36).slice(2, 8)}`,
         fullName: "Sami Trabelsi",
-        phone: `+2162${Math.floor(Math.random() * 9_000_000) + 1_000_000}`,
+        phone: nextPhone(),
         employmentType: "EMPLOYEE",
         userId,
       });

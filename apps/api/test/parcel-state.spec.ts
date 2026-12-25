@@ -25,6 +25,7 @@ import { TenantContext, asTenantId } from "../src/shared/database/tenant-context
 import { ValidationError } from "../src/shared/errors/index.js";
 import { createTenant, createTestDatabase, deleteTenants } from "./database.harness.js";
 import type { TestDatabase } from "./database.harness.js";
+import { nextPhone } from "./unique.stub.js";
 
 /**
  * État Colis (Entreprise) — every merchant's parcels, by status, over a period.
@@ -136,7 +137,7 @@ describe("parcel state report", () => {
               coordinates: { lat: 36.8, lng: 10.18 },
             },
             recipientName: "Sonia Gharbi",
-            recipientPhone: `+2162098${Math.floor(1000 + Math.random() * 8999)}`,
+            recipientPhone: nextPhone(),
             destination: {
               rawInput: "Rue de la Liberté, Ariana",
               countryCode: "TN",
